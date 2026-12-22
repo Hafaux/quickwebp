@@ -93,6 +93,7 @@ def summarize(runs, kind, names):
     players = timing(first[names[0]], kind)
     npx = sum(first[s]["w"] * first[s]["h"] for s in names)
     elapsed = {}
+    identical = {}
     table = {}
     for player in players:
         # Give each independent run equal weight, even for small files
@@ -102,59 +103,82 @@ def summarize(runs, kind, names):
         ]
         elapsed[player] = ms = [median(v) for v in zip(*samples)]
         f = table[player] = dict(
-            ms=sum(ms), passes_ms=list(map(sum, samples)), mp_s=npx / (1000 * sum(ms))
+            ms=sum(ms),
+            passes_ms=list(map(sum, samples)),
+            mp_s=npx / (1000 * sum(ms)),
+            median_image_ms=median(ms),
+            p95_image_ms=sorted(ms)[math.ceil(len(ms) * 0.95) - 1],
         )
         if kind == "encode":
             data = [first[s]["encode"][player] for s in names]
             error = sum(d["sse"] for d in data)
+            identical[player] = [
+                all(
+                    run[s]["encode"][player]["rgba"]
+                    == run[s]["encode"]["Google1"]["rgba"]
+                    for run in runs
+                )
+                for s in names
+            ]
+            size = sum(d["bytes"] for d in data)
             f.update(
-                bytes=sum(d["bytes"] for d in data),
+                bytes=size,
+                bits_per_pixel=8 * size / npx,
                 psnr=10 * math.log10(3 * 255**2 * npx / error) if error else None,
                 ssim=sum(
                     d["ssim"] * first[s]["w"] * first[s]["h"]
                     for s, d in zip(names, data)
                 )
                 / npx,
-                different=sum(
-                    any(
-                        run[s]["encode"][player]["rgba"]
-                        != run[s]["encode"]["Google1"]["rgba"]
-                        for run in runs
-                    )
-                    for s in names
-                ),
                 changed_files=sum(
                     any(run[s]["encode"][player]["sha"] != d["sha"] for run in runs)
                     for s, d in zip(names, data)
                 ),
             )
         else:
-            f.update(
-                different=sum(
-                    any(player in run[s]["decode"][kind]["different"] for run in runs)
-                    for s in names
-                )
-            )
+            identical[player] = [
+                all(player not in run[s]["decode"][kind]["different"] for run in runs)
+                for s in names
+            ]
+        f["different"] = identical[player].count(False)
     quick = elapsed["Quick"]
     for k, item in table.items():
         item.update(
             speedup=item["ms"] / table["Quick"]["ms"],
             quick_wins=sum(a < b for a, b in zip(quick, elapsed[k])),
+            ties=sum(a == b for a, b in zip(quick, elapsed[k])),
         )
     eligible = [
         k for k, v in table.items() if not k.startswith("Quick") and not v["different"]
     ]
     result = dict(count=len(names), pixels=npx, players=table)
     if eligible:
-        # This is an upper bound on choosing among the measured controls,
-        # since it knows each winner in advance and pays nothing to switch.
-        best = [min(elapsed[k][i] for k in eligible) for i in range(len(names))]
+        # A fixed control must match on the whole subset. The per-image best
+        # can use any control on an input it gets right in every pass, even
+        # if it misses elsewhere. Give it free selection in hindsight.
+        competitors = [k for k in table if not k.startswith("Quick")]
+        best = [
+            min(elapsed[k][i] for k in competitors if identical[k][i])
+            for i in range(len(names))
+        ]
         result["matching"] = dict(
             fastest=min(eligible, key=lambda k: table[k]["ms"]),
             per_image_ms=sum(best),
             per_image_speedup=sum(best) / sum(quick),
             per_image_wins=sum(a < b for a, b in zip(quick, best)),
+            per_image_ties=sum(a == b for a, b in zip(quick, best)),
         )
+        # The single-worker group here includes the configurations forced
+        # to one worker through their respective native WebP APIs.
+        single = [k for k in ("Head1", "Google1", "WPD1") if k in eligible]
+        if single and "Quick1" in elapsed:
+            fastest = min(single, key=lambda k: table[k]["ms"])
+            result["single_worker"] = dict(
+                controls=single,
+                fastest=fastest,
+                speedup=table[fastest]["ms"] / table["Quick1"]["ms"],
+                wins=sum(a < b for a, b in zip(elapsed["Quick1"], elapsed[fastest])),
+            )
     return result
 
 
