@@ -44,21 +44,40 @@ The base comparisons open files made by libwebp method 0, libwebp method 4 and Q
 
 [inputs.py](inputs.py) verifies the public [QOI benchmark archive](https://qoiformat.org/benchmark/) and prepares straight RGBA from the original PNGs. It checks dimensions, excludes duplicates and overlaps with the development images, and verifies the [fixed split](../../evidence/diagnostic-split.json) before writing an index. Raw RGBA hashes are checked again on every pass. The `diagnostic` group has 256 images, `reserved` has 2,565, `photos` selects the reserved photo collections, and `all` has 2,821. This split was already used for the lossless study. The lossy development work uses the development and diagnostic groups.
 
+To repeat the [v0.2.0 comparison](../../docs/lossy.md), run these commands after building the controls. Preparing the image collection is only necessary for the reserved run.
+
 ```sh
 "$PYTHON" workbench/vp8/inputs.py
-for seed in 132491 315067 677560; do
-  "$PYTHON" workbench/vp8/race.py core ".work/vp8/core-$seed.jsonl.gz" \
-    --group reserved --rounds 1 --ms 0 --quality 75 --seed "$seed"
-done
-"$PYTHON" workbench/vp8/summarize.py .work/vp8/core-*.jsonl.gz
-"$PYTHON" workbench/vp8/summarize.py .work/vp8/core-*.jsonl.gz --subset alpha --json
+out=.work/vp8/evidence
+mkdir -p "$out"
+"$PYTHON" workbench/vp8/race.py core "$out/core-132491.jsonl.gz" \
+  --group reserved --rounds 3 --ms 0 --quality 75 --seed 132491
+"$PYTHON" workbench/vp8/summarize.py "$out"/core-*.jsonl.gz
+"$PYTHON" workbench/vp8/summarize.py "$out"/core-*.jsonl.gz --subset alpha --json
 ```
+
+The other three suites extend the comparison to additional implementations and externally produced files. Run them with the same build.
+
+```sh
+for seed in 132491 315067 677560; do
+  "$PYTHON" workbench/vp8/race.py wpd "$out/wpd-$seed.jsonl.gz" \
+    --rounds 9 --ms 1 --seed "$seed"
+done
+for suite in field video; do
+  "$PYTHON" workbench/vp8/race.py "$suite" "$out/$suite.jsonl.gz" \
+    --rounds 3 --ms .2 --quality 75 --seed 132491
+done
+"$PYTHON" workbench/vp8/report.py "$out" .work/release/QuickWebP-results.html \
+  --summary "$out/summary.json"
+```
+
+[report.py](report.py) reads all six compressed records with the Python standard library. The offline chart covers the reserved group. The JSON file also includes the other suites. To rebuild both from the downloaded [benchmark archive](https://github.com/Hafaux/quickwebp/releases/download/v0.2.0/QuickWebP-benchmarks.zip), run the last command inside the extracted QuickWebP folder with `out=records/vp8` and `PYTHON=python3`.
 
 Optional supplementary collections cover small transparent icons, image codec test files and game and editor screenshots. After preparing the main collection, run `"$PYTHON" workbench/vp8/inputs.py --extras`. This checks the archives or Git object IDs from [additional.py](../additional.py) and [scenes.py](../scenes.py). The runner then accepts `--group twemoji`, `--group testdata` and `--group scenes`. These are separate workloads. Some icons were used to evaluate changes to small-image decoding.
 
 ## What the timer includes
 
-- Each pass independently shuffles inputs and interleaves the codecs on each input. Each codec processes the input for validation before timing. A warm call sets a repetition count to approach the `--ms` target. With `--ms 0` the runner skips the separate calibration and measures one call per round. The reserved run uses three separately shuffled passes of one call per image and implementation. Small per-image differences are sensitive to noise. Each sample reports time per image. The runner records all samples, including warm-up times, build hashes, input hashes, pixel hashes and tool versions.
+- Each pass independently shuffles inputs and interleaves the codecs on each input. Each codec processes the input for validation before timing. A warm call sets a repetition count to approach the `--ms` target. With `--ms 0` the runner skips the separate calibration and measures one call per round. The reserved run uses one shuffled pass with three rounds per image. Each round reshuffles the implementations. Small per-image differences are sensitive to noise. Each sample reports time per image. The runner records the samples, calibration times when applicable, build hashes, input hashes, pixel hashes and tool versions.
 - Encoding starts with an RGBA buffer. It includes import, encoding, transparency, the complete WebP container and output release. Decoding starts with an in-memory WebP and ends with straight RGBA pixels in a caller-provided buffer. Each codec can reuse its own context. The Go helper times its calls inside its own process. Disk access, interprocess transport, Python, validation and quality metrics stay outside the measured interval.
 - The runner checks that each file contains a single VP8 image, preserves alpha exactly and can be decoded independently. QuickWebP must match libwebp 1.6.0 method 0 in all four decoded channels and produce identical bytes with one and automatic workers. The decoder must match libwebp on every byte, including colors behind transparency. Other implementations with different pixels are listed separately in the results.
 - The supplemental metrics in [quality.c](quality.c) measure visible RGB composited onto black. PSNR pools squared error over all channels and pixels. SSIM uses full-range BT.601 luma, non-overlapping 8×8 windows, population moments and pixel weighting. Partial edge windows are included. These metrics help compare different reconstructions. The exact RGBA checks also cover hidden colors.

@@ -2,7 +2,7 @@
 
 Encode and decode **lossy and lossless still WebP** and build sprite sheets from Python or C. QuickWebP keeps transparency exact in all three modes. Its lossless modes also preserve every color, including RGB under fully transparent pixels. QuickSprites packs, rotates, resizes and composites images in memory. The two libraries can also run independently.
 
-[Downloads](https://github.com/Hafaux/quickwebp/releases/latest) · [Codec guide](docs/codec.md) · [Sprite guide](sprites/README.md) · [Benchmarks](docs/benchmarks.md) · [Tests](tests/README.md)
+[Downloads](https://github.com/Hafaux/quickwebp/releases/latest) · [Codec guide](docs/codec.md) · [Sprite guide](sprites/README.md) · [Lossy results](docs/lossy.md) · [All benchmarks](docs/benchmarks.md) · [Tests](tests/README.md)
 
 | Packed sheet | Frames restored from the sheet |
 | :---: | :---: |

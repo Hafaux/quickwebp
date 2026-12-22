@@ -1,5 +1,26 @@
 # Local checks
 
+## Quick check for lossy changes
+
+After changing the VP8 codec on Apple Silicon, rebuild just the codec with `./build-native.sh`. From the project root or an extracted Mac release, run the focused checks for color, transparency, worker consistency and output bounds.
+
+```sh
+python3 - <<'PY'
+import sys
+sys.path.insert(0, "tests")
+from check_codec import lossy, quickwebp
+
+outputs = []
+for workers in (0, 1, 2, 4, 8):
+    with quickwebp.Codec(threads=workers) as codec:
+        outputs.append(lossy(codec))
+assert all(data == outputs[0] for data in outputs)
+print("Lossy files and decoded pixels matched across all five settings.")
+PY
+```
+
+## Full local suite
+
 Run these commands from the project root on Apple Silicon. The first command builds both native libraries and needs Apple command line tools and Python 3.10 or later. It does not fetch packages or images.
 
 ```sh

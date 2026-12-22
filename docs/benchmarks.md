@@ -1,10 +1,14 @@
 # Performance and correctness
 
+[Lossy WebP results for v0.2.0](lossy.md) cover saving and opening ordinary VP8 images, exact transparency, file sizes and where another decoder wins. The [lossy workbench](../workbench/vp8/README.md) contains the reproduction commands.
+
+## Lossless and sprite measurements from v0.1.0
+
 These are in-memory measurements on one 12-core Apple M6 with 16 GB of RAM. They describe this machine, the listed implementations and the tested workloads. Windows builds were checked for correctness under Wine with CPU emulation. No Windows speed result is available.
 
 [Download the raw measurements and measured sources](https://github.com/Hafaux/quickwebp/releases/download/v0.1.0/QuickWebP-benchmarks.zip) · [Codec results](https://github.com/Hafaux/quickwebp/releases/download/v0.1.0/QuickWebP-results.html) · [Sprite explorer](https://github.com/Hafaux/quickwebp/releases/download/v0.1.0/QuickSprites-demo.html)
 
-## Lossless WebP
+### Lossless WebP
 
 The [QOI benchmark collection](https://qoiformat.org/benchmark/) supplied 2,821 eligible originals. Encoding used each original once per pass. Decoding used five external encodings of each original, for 14,105 jobs. The table shows the sum of per-image median times for a typical pass. The comparison column uses the fastest tested external implementation across the workload.
 
@@ -18,7 +22,7 @@ Fast reproduced WLL Fast byte for byte. Compact used 791,990,524 bytes across th
 
 QuickWebP used automatic scheduling. WLL Fast runs serially. With a one-worker cap, QuickWebP Fast took 1.567 seconds on the same images. Total CPU time and wall time answer different questions. The archive includes single-worker timings and separate CPU measurements.
 
-## Sprite sheets
+### Sprite sheets
 
 The full operation loads individual WebPs, chooses positions, rotates frames, extends edges and exports a new lossless WebP plus a JSON map. The tests use variable-size synthetic sprites and verify the decoded pixels and the map. All times are milliseconds per sheet. Lower is faster.
 

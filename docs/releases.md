@@ -8,9 +8,9 @@ Get the [latest private release](https://github.com/Hafaux/quickwebp/releases/la
 | `QuickWebP-Mac-M6.zip` | Optimized for the Apple M6 test host, targeting macOS 27.2 |
 | `QuickWebP-Windows-x64.zip` | Windows x64, with SSE2, SSSE3 and AVX2 versions |
 | `QuickWebP-Windows-x64-benchmark.zip` | The same Windows build plus the optional comparison libraries and timing tool |
-| `QuickWebP-benchmarks.zip` | Raw benchmark samples, reports, measured sources and a checksum manifest |
-| `QuickWebP-results.html` | Offline codec results by image collection |
-| `QuickSprites-demo.html` | Interactive sprite sheet, draw calls and timing comparisons |
+| `QuickWebP-benchmarks.zip` | Lossy benchmark samples, measured sources, summaries and a checksum manifest |
+| `QuickWebP-results.html` | Offline lossy WebP results by operation and image group |
+| `QuickSprites-demo.html` | Interactive sprite sheet from the lossless release, with its original draw calls and timing comparisons |
 | `SHA256SUMS.txt` | SHA-256 hashes of the seven files above |
 
 ## Verify a download
@@ -44,7 +44,20 @@ Each command builds in an isolated folder and writes to `.work/release`. The sec
 
 For normal development, `./build-native.sh` and `./build-sprites.sh` target the local CPU. Set `QUICKWEBP_CPU=apple-m1` and `MACOSX_DEPLOYMENT_TARGET=11.0` for both commands to build the baseline manually. See [the Windows build guide](../workbench/windows/README.md#rebuild-from-source) for the corresponding cross-build.
 
-## Package new measurements
+## Package lossy measurements
+
+The [VP8 workbench](../workbench/vp8/README.md) describes the runs and [the results](lossy.md) list the exact settings. From the measured checkout, collect the completed records in `.work/vp8/evidence` and run
+
+```sh
+python3.12 workbench/vp8/report.py .work/vp8/evidence \
+  .work/release/QuickWebP-results.html --summary .work/vp8/evidence/summary.json
+python3.12 workbench/distribute.py --record vp8=.work/vp8/evidence \
+  --out .work/release/QuickWebP-benchmarks.zip
+```
+
+The ZIP includes the source tree and `records/vp8`. The summaries can be checked offline with `python3.12 workbench/vp8/summarize.py records/vp8/core-*.jsonl.gz` after extracting the archive. The [v0.1.0 release](https://github.com/Hafaux/quickwebp/releases/tag/v0.1.0) retains the lossless and sprite benchmark records.
+
+## Package lossless and sprite measurements
 
 The [benchmark guide](benchmarks.md) explains the required runs. The following commands assume a completed codec run in `.work/replay` and a complete sprite run in `.work/sprites/results`. The example uses the current sources. The v0.1.0 benchmark archive retains its original source layout so the hashes recorded at measurement time can be checked.
 
@@ -56,4 +69,4 @@ python3.12 workbench/sprite_report.py --demo sprites/example \
   --results .work/sprites/results --codec .work/replay
 ```
 
-Use additional `--record label=directory` arguments only for completed runs. The source packager checks the recorded build and includes structured records. Downloaded images, build trees, machine settings and dependency caches stay local.
+Use additional `--record label=directory` arguments only for completed runs. The packager checks the source hashes for a lossless `--main` run. For lossy runs, `report.py` checks that all suites used the same build. Downloaded images, build trees, machine settings and dependency caches stay local.
