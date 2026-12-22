@@ -2862,9 +2862,16 @@ static dispatch_queue_t row_queue(wll_decoder* dec) {
   return dec->row_queue;
 }
 
+#ifdef QUICKWEBP_VP8
+#include "alpha_mask.h"
+#endif
+
 static wll_status decode_vp8l(wll_decoder* dec, const uint8_t* vp8l,
                               size_t vp8l_size, size_t start, uint8_t* rgba,
                               int width, int height, size_t stride) {
+#ifdef QUICKWEBP_VP8
+  uint8_t* mask_dst = NULL;
+#endif
   state st;
   memset(&st, 0, sizeof(st));
   wll_status status = WLL_OK;
@@ -3003,6 +3010,25 @@ static wll_status decode_vp8l(wll_decoder* dec, const uint8_t* vp8l,
       status = WLL_ERR_OUT_OF_MEMORY;
       goto done;
     }
+#ifdef QUICKWEBP_VP8
+    if (!start) {
+      // Only ALPH starts at offset zero. For transforms or color caches
+      // requiring the complete pixel, fall back to the full decoder.
+      const int direct =
+          cache_bits ? -1 : mask_pixels(&st, xsize, height, num_groups, pixels);
+      if (direct >= 0) {
+        status = direct ? WLL_OK : WLL_ERR_INVALID_DATA;
+        goto done;
+      }
+      uint8_t* tmp = wll_mem_alloc(&dec->mem, (size_t)width * height * 4);
+      if (!tmp) {
+        status = WLL_ERR_OUT_OF_MEMORY;
+        goto done;
+      }
+      mask_dst = rgba;
+      st.rgba = rgba = tmp;
+    }
+#endif
     st.top = top_only(&st);
     st.gray = gray_eligible(&st, num_groups, pixels);
     st.may_repeat = st.br.size <= (size_t)xsize * height && may_repeat(&st);
@@ -3151,6 +3177,20 @@ static wll_status decode_vp8l(wll_decoder* dec, const uint8_t* vp8l,
   status = WLL_OK;
 
 done:
+#ifdef QUICKWEBP_VP8
+  if (mask_dst) {
+    if (status == WLL_OK) {
+      const size_t n = (size_t)width * height;
+      size_t i = 0;
+      for (; i + 16 <= n; i += 16) {
+        const uint8x16x4_t data = vld4q_u8(rgba + 4 * i);
+        vst1q_u8(mask_dst + i, data.val[1]);
+      }
+      for (; i < n; ++i) mask_dst[i] = rgba[4 * i + 1];
+    }
+    wll_mem_free(&dec->mem, rgba);
+  }
+#endif
   wll_mem_free(&dec->mem, st.pixels);
   free(pixels);
   free(used);
@@ -3162,11 +3202,11 @@ done:
 
 #ifdef QUICKWEBP_VP8
 wll_status qw_decode_mask(wll_decoder* dec, int workers, const uint8_t* data,
-                          size_t size, uint8_t* rgba, int width, int height) {
+                          size_t size, uint8_t* mask, int width, int height) {
   const int saved = dec->workers;
   dec->workers = workers;
   const wll_status st =
-      decode_vp8l(dec, data, size, 0, rgba, width, height, (size_t)width * 4);
+      decode_vp8l(dec, data, size, 0, mask, width, height, (size_t)width * 4);
   dec->workers = saved;
   return st;
 }

@@ -99,7 +99,7 @@ static int task(Pipeline* p, int j) {
 #include "lossy/partitions.h"
 static int pipeline(VP8Decoder* d, VP8Io* io, int threads, const Lookup* tab, uint8_t* mem) {
   const int w = d->mb_w, h = d->mb_h;
-  if (threads == 1 || h < 3 || w * h < 80) return serial(d, io, tab);
+  if (threads == 1 || h < 3 || w * h < 48) return serial(d, io, tab);
   const size_t count = (BUFFER - 1) * w;
   if (!mem) return serial(d, io, tab);
   Pipeline stack;

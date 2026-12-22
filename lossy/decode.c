@@ -42,20 +42,12 @@ wll_status qw_vp8_info(const uint8_t* data, size_t size, int* width,
 
 static wll_status get_mask(wll_decoder* dec, int workers, const uint8_t* data,
                            size_t n, uint8_t* out, int w, int h) {
-  const size_t pixels = (size_t)w * h;
   const int compressed = data[0] & 1;
   const int filter = (data[0] >> 2) & 3;
   const uint8_t* src = data + 1;
   if (compressed) {
     wll_status status = qw_decode_mask(dec, workers, src, n - 1, out, w, h);
     if (status != WLL_OK) return status;
-    // The alpha plane is stored as the green channel of a VP8L image.
-    size_t i = 0;
-    for (; i + 16 <= pixels; i += 16) {
-      const uint8x16x4_t rgba = vld4q_u8(out + 4 * i);
-      vst1q_u8(out + i, rgba.val[1]);
-    }
-    for (; i < pixels; ++i) out[i] = out[4 * i + 1];
     src = out;
   }
   if (filter) {
@@ -80,12 +72,11 @@ static wll_status render(wll_decoder* dec, wll_mem* mem, int threads,
 
   // A raw, unfiltered mask can be copied straight out of the ALPH chunk.
   const int unpack = alpha && (alpha[0] & 15);
-  uint8_t* mask =
-      unpack ? wll_mem_alloc(mem, pixels * ((alpha[0] & 1) ? 4 : 1)) : NULL;
+  uint8_t* mask = unpack ? wll_mem_alloc(mem, pixels) : NULL;
   if (unpack && !mask) return WLL_ERR_OUT_OF_MEMORY;
   Lookup* table =
       hdr->compressed_size >= 4800 ? wll_mem_alloc(mem, sizeof(Lookup)) : NULL;
-  const int concurrent = threads > 1 && d->mb_h >= 3 && d->mb_w * d->mb_h >= 80;
+  const int concurrent = threads > 1 && d->mb_h >= 3 && d->mb_w * d->mb_h >= 48;
   const size_t count = (BUFFER - 1) * d->mb_w;
   uint8_t* ring =
       concurrent
@@ -95,10 +86,11 @@ static wll_status render(wll_decoder* dec, wll_mem* mem, int threads,
   // All shared allocations are complete. Until the join, the lossless
   // worker has exclusive access to dec and its work buffer cache.
   __block wll_status status = WLL_OK;
-  dispatch_queue_t q = unpack && threads >= 3 && pixels >= 4096
+  dispatch_queue_t q = unpack && threads >= 3 && pixels >= 20480
                            ? qw_queue("quickwebp.decode.alpha")
                            : NULL;
-  const int mask_workers = q ? 1 : 0;
+  const int mask_workers =
+      q ? qw_min(threads - 2, pixels >= 1048576 ? 3 : 1) : 0;
   if (q)
     dispatch_async(q, ^{
       status = get_mask(dec, mask_workers, alpha, alpha_size, mask, w, h);
@@ -115,7 +107,14 @@ static wll_status render(wll_decoder* dec, wll_mem* mem, int threads,
   if (!ok) status = WLL_ERR_INVALID_DATA;
   if (status == WLL_OK && alpha) {
     WebPInitAlphaProcessing();
-    WebPDispatchAlpha(unpack ? mask : alpha + 1, w, w, h, dst + 3, stride);
+    const int jobs =
+        qw_min(8, qw_min(h, qw_workers(threads, (int)pixels, 98304)));
+    qw_apply(jobs, ^(size_t k) {
+      int y = h * k / jobs;
+      int end = h * (k + 1) / jobs;
+      WebPDispatchAlpha((unpack ? mask : alpha + 1) + (size_t)y * w, w, w,
+                        end - y, dst + (size_t)y * stride + 3, stride);
+    });
   }
   wll_mem_free(mem, ring);
   wll_mem_free(mem, table);

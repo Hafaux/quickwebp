@@ -94,7 +94,7 @@ static int wave(Pipeline* p, int threads) {
     g->part[i] = from_br(&p->coeff.parts[i]);
     g->part[i].tab = p->tab;
   }
-  const int count = qw_min(threads, n + 2);
+  const int count = qw_min(threads, qw_min(n + 2, w * h < 600 ? 4 : 6));
   qw_apply(count, ^(size_t k) {
     VP8Decoder local = p->coeff;
     VP8MB info[1 + (WLL_LOSSY_MAX_DIMENSION + 15) / 16];
