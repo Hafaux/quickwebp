@@ -95,6 +95,7 @@ static int wave(Pipeline* p, int threads) {
     g->part[i].tab = p->tab;
   }
   const int count = qw_min(threads, qw_min(n + 2, w * h < 600 ? 4 : 6));
+  __block _Atomic int live = count;
   qw_apply(count, ^(size_t k) {
     prepare_coefficients(p, k);
     VP8Decoder local = p->coeff;
@@ -107,7 +108,20 @@ static int wave(Pipeline* p, int threads) {
       if (wavejob(g, &local)) continue;
       if (task(p, 2)) continue;
       if (task(p, 3)) continue;
-      if (!task(p, 0)) qw_relax();
+      if (task(p, 0)) continue;
+      // Only retire idle workers. Once the last few coefficient rows are
+      // in flight, further readers would spin until reconstruction ends.
+      // Keep at least one worker to drain every remaining pipeline stage.
+      const int left = h - completed(p, 1);
+      if (left < count) {
+        int cur = atomic_load_explicit(&live, memory_order_relaxed);
+        if (cur > qw_max(1, left) &&
+            atomic_compare_exchange_strong_explicit(&live, &cur, cur - 1,
+                                                    memory_order_relaxed,
+                                                    memory_order_relaxed))
+          break;
+      }
+      qw_relax();
     }
   });
   free(g->rows);
