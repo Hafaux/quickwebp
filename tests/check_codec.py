@@ -91,6 +91,18 @@ def lossy(codec):
             75,
             "fe4aab81cf0a8edc373f9088d2c31ff8a268b80949b4e2cc92fac70f9f554e2a",
         ),
+        (
+            257,
+            201,
+            60,
+            "90555e30299c8cf694d6da9690612d2009c19a955abd76911fffcfa608aa13a3",
+        ),
+        (
+            193,
+            173,
+            85,
+            "ec063bc75685f70f9cacfaeba8579b364f5879e9af0bb58e8f9fa641d1d44666",
+        ),
     )
     results = []
     for j, (w, h, quality, expected) in enumerate(cases):
@@ -99,6 +111,12 @@ def lossy(codec):
             raw[3::4] = b"\xff" * (w * h)
         if j == 5:
             raw[3::4] = bytes((x // 12 * 30) & 255 for x in range(w)) * h
+        if j >= 6:
+            # One non-opaque pixel after several completely opaque stripes.
+            # Exercise the final SIMD group and an unpaired scalar edge.
+            raw[3::4] = b"\xff" * (w * h)
+            index = w * h - (2 if j == 6 else w + 1)
+            raw[index * 4 + 3] = 0 if j == 6 else 254
         data = codec.encode(bytes(raw), w, h, mode="lossy", quality=quality)
         if quality == 75:
             assert data == codec.encode(bytes(raw), w, h, mode="lossy")

@@ -171,12 +171,17 @@ static inline uint8x16x4_t ya16(const uint8_t* src, uint8_t* y, uint8_t* a) {
   uint8x8_t h = luma8(vget_high_u8(p.val[0]), vget_high_u8(p.val[1]),
                       vget_high_u8(p.val[2]));
   vst1q_u8(y, vcombine_u8(l, h));
-  vst1q_u8(a, p.val[3]);
+  if (a) vst1q_u8(a, p.val[3]);
   return p;
 }
-static inline int convert_pair(WebPPicture* pic, int y, int y1,
-                               const uint8_t* a, const uint8_t* b, int w) {
+// Speculate only on opaque row pairs. If a pair actually contains any
+// transparency, restart it with exact alpha-weighted chroma. No alpha
+// bytes need to be written for an entirely opaque picture.
+static inline __attribute__((always_inline)) int convert_pair(
+    WebPPicture* pic, int y, int y1, const uint8_t* a, const uint8_t* b, int w,
+    int alpha) {
   int x = 0, visible = 0;
+  uint8x16_t solid = vdupq_n_u8(255);
   uint8_t* l = pic->y + y * pic->y_stride;
   uint8_t* r = pic->y + y1 * pic->y_stride;
   uint8_t* p = pic->a + y * pic->a_stride;
@@ -184,11 +189,12 @@ static inline int convert_pair(WebPPicture* pic, int y, int y1,
   uint8_t* u = pic->u + (y / 2) * pic->uv_stride;
   uint8_t* v = pic->v + (y / 2) * pic->uv_stride;
   for (; x + 16 <= w; x += 16) {
-    uint8x16x4_t f = ya16(a + 4 * x, l + x, p + x),
-                 g = ya16(b + 4 * x, r + x, q + x);
-    int partial = vminvq_u8(vandq_u8(f.val[3], g.val[3])) != 255;
-    visible |= partial;
-    if (partial && vmaxvq_u8(vorrq_u8(f.val[3], g.val[3])) != 0)
+    uint8x16x4_t f = ya16(a + 4 * x, l + x, alpha ? p + x : NULL),
+                 g = ya16(b + 4 * x, r + x, alpha ? q + x : NULL);
+    uint8x16_t both = vandq_u8(f.val[3], g.val[3]);
+    solid = vandq_u8(solid, both);
+    if (alpha && vminvq_u8(both) != 255 &&
+        vmaxvq_u8(vorrq_u8(f.val[3], g.val[3])) != 0)
       mixed16(f, g, u + x / 2, v + x / 2);
     else
       uv16(f, g, u + x / 2, v + x / 2);
@@ -197,13 +203,16 @@ static inline int convert_pair(WebPPicture* pic, int y, int y1,
     int t = j * 4;
     l[j] = VP8RGBToY(a[t], a[t + 1], a[t + 2], YUV_HALF);
     r[j] = VP8RGBToY(b[t], b[t + 1], b[t + 2], YUV_HALF);
-    p[j] = a[t + 3];
-    q[j] = b[t + 3];
-    visible |= (p[j] & q[j]) != 255;
+    if (alpha) {
+      p[j] = a[t + 3];
+      q[j] = b[t + 3];
+    }
+    visible |= (a[t + 3] & b[t + 3]) != 255;
   }
   for (; x < w; x += 2)
-    chroma(a + x * 4, b + x * 4, x + 1 < w ? 4 : 0, 1, u + x / 2, v + x / 2);
-  return visible;
+    chroma(a + x * 4, b + x * 4, x + 1 < w ? 4 : 0, alpha, u + x / 2,
+           v + x / 2);
+  return visible || vminvq_u8(solid) != 255;
 }
 // Match WebPCleanupTransparentArea. Mixed blocks fill fully hidden
 // luma from the visible mean. Complete 8x8 transparent runs use the
@@ -306,21 +315,42 @@ int qw_to_yuva(WebPPicture* pic, const uint8_t* src, size_t stride,
     slice.a += first * pic->a_stride;
     slice.u += start_uv;
     slice.v += start_uv;
-    int transparent = 0;
-    for (int y = first; y < end; y += 2) {
-      const int y1 = qw_min(y + 1, h - 1);
-      const uint8_t* a = src + y * stride;
-      const uint8_t* b = src + y1 * stride;
-      transparent |= convert_pair(pic, y, y1, a, b, w);
+    int y = first;
+    // The corner tests only skip the optimistic pass. Every alpha value
+    // is still checked before a slice is identified as fully opaque.
+    if (src[first * stride + 3] == 255 &&
+        src[(end - 1) * stride + 4 * w - 1] == 255) {
+      for (; y < end; y += 2) {
+        int y1 = qw_min(y + 1, h - 1);
+        if (convert_pair(pic, y, y1, src + y * stride, src + y1 * stride, w, 0))
+          break;
+      }
     }
-    any[k] = transparent;
-    if (transparent) cleanup(&slice);
+    any[k] = y < end;
+    if (y < end) {
+      if (y > first) memset(slice.a, 255, (size_t)(y - first) * slice.a_stride);
+      for (; y < end; y += 2) {
+        int y1 = qw_min(y + 1, h - 1);
+        convert_pair(pic, y, y1, src + y * stride, src + y1 * stride, w, 1);
+      }
+      cleanup(&slice);
+    }
   });
-  int found = 0;
-  for (int i = 0; i < jobs; ++i) found |= alpha[i];
-  if (!found) {
+  int count = 0;
+  for (int k = 0; k < jobs; ++k) count += any[k];
+  if (!count) {
     pic->a = NULL;
     pic->colorspace = WEBP_YUV420;
+  } else if (count < jobs) {
+    // Fill the untouched stripes only when the image needs an ALPH chunk.
+    qw_apply(jobs, ^(size_t k) {
+      if (!any[k]) {
+        int first = 8 * (bands * k / jobs);
+        int end = qw_min(h, 8 * (bands * (k + 1) / jobs));
+        memset(pic->a + first * pic->a_stride, 255,
+               (size_t)(end - first) * pic->a_stride);
+      }
+    });
   }
   return 1;
 }
