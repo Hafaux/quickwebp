@@ -36,7 +36,7 @@ for sanitizer in address,undefined thread; do
     -o "$base/check-limits-$sanitizer"
   TSAN_OPTIONS=halt_on_error=1 "$base/check-limits-$sanitizer"
   if [ "$sanitizer" = address,undefined ]; then
-    for stage in boolean coefficients gradient rgba_vp8 import_vp8; do
+    for stage in boolean coefficients filter gradient rgba_vp8 import_vp8; do
       compile -fsanitize="$sanitizer" -fno-sanitize-recover=all -fno-omit-frame-pointer \
         -Wl,-dead_strip "tests/native/$stage.c" "$base/libreference.dylib" \
         -Wl,-rpath,@loader_path -o "$base/check-$stage"

@@ -9,6 +9,9 @@
 #include "lossy/codec.h"
 #include "lossy/parallel.h"
 #include "src/dec/vp8_dec.c"
+#if defined(__aarch64__)
+#include "lossy/filter.h"
+#endif
 #include "src/dec/frame_dec.c"
 
 #include "lossy/probabilities.h"
