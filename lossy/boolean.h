@@ -64,6 +64,23 @@ static void finish(QBits* q, VP8BitWriter* bw) {
     bw->run++;
   }
 }
+// Coefficient streams stand alone. Emit the low endpoint of the final
+// arithmetic interval, with the eight bits needed by a reader and zero
+// fill to a full 32-bit word. This also keeps word-at-a-time readers on
+// their regular path for the last intra16 block of each partition.
+static void finish_tokens(QBits* q, VP8BitWriter* bw) {
+  const size_t pos = (size_t)(q->ptr - q->base);
+  const unsigned bits = q->n + 8;
+  assert(bits >= 8 && bits <= 40 && q->cap - pos >= 8);
+  if (q->v >> bits) carry(q->ptr, q->base);
+  const uint64_t tail = __builtin_bswap64(q->v << (64 - bits));
+  memcpy(q->ptr, &tail, 8);
+  bw->buf = q->base;
+  bw->max_pos = q->cap;
+  bw->pos = (pos + (bits + 7) / 8 + 3) & ~(size_t)3;
+  bw->nb_bits = -8;
+  bw->run = 0;
+}
 // For each possible initial range, precompute the equivalent of a whole
 // path in the VP8 boolean coder. Each entry contains the final range minus
 // 128 (bits 0-6), shift (7-12), and the increment to the shifted value.

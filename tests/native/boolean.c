@@ -49,6 +49,24 @@ static void check(const QWord* word, const PathBits* path, unsigned w,
   assert(q.r + 128 == w && q.n <= 32);
   assert((used - 3) * 8 + q.n == n);
   assert((prefix(used) << (q.n + 8)) + q.v == value);
+  // The token writer emits whole words. Check every significant bit,
+  // pending carry and trailing zero against the scalar accumulator.
+  uint8_t stream[sizeof(bytes)];
+  memset(stream, 0x55, sizeof(stream));
+  memcpy(stream, bytes, used);
+  QBits tail = q;
+  tail.ptr = stream + used;
+  tail.base = stream;
+  VP8BitWriter tokens = {0};
+  finish_tokens(&tail, &tokens);
+  const unsigned total = 3 * 8 + n + 8;
+  const unsigned padded = (total + 31) & ~31u;
+  assert(padded <= 128 && tokens.pos * 8 == padded);
+  assert(tokens.buf == stream && tokens.nb_bits == -8 && !tokens.run);
+  __uint128_t actual = 0;
+  for (size_t i = 0; i < tokens.pos; ++i) actual = actual * 256 + stream[i];
+  assert(actual == value << (padded - total));
+  assert(stream[used + 8] == 0x55);
   VP8BitWriter bw = {0};
   q.r += 128;
   finish(&q, &bw);

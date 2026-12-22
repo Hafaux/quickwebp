@@ -260,12 +260,6 @@ static int core(VP8Encoder* enc, int threads, wll_mem* mem, Plan plan,
       ok &= header_ok;
     }
   }
-  if (ok) {
-    for (int i = 0; i < p; i++) {
-      VP8BitWriterFinish(enc->parts + i);
-      ok &= !enc->parts[i].error;
-    }
-  }
   for (int i = 0; i < p; i++) free(bits[i].base);
   wll_mem_free(mem, steps);
   wll_mem_free(mem, parts);

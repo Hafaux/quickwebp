@@ -195,6 +195,7 @@ static void* qmerge(VP8Encoder* enc, SymPart* parts, int kparts, const void** ta
 }
 // Each partition interleaves whole rows. A 1024-symbol batch fits in
 // 8192 output bytes even if every symbol shifts by the maximum 49 bits.
+// That leaves room for 32 pending bits and the final eight-byte store.
 static int qout(VP8BitWriter* bw, QBits* state, int simple, const Row* rows, int first, int endrow,
                 int step, const void* const* tab, int last) {
   QBits q = *state;
@@ -235,7 +236,7 @@ static int qout(VP8BitWriter* bw, QBits* state, int simple, const Row* rows, int
   }
   q.r += 128;
   if (last) {
-    finish(&q, bw);
+    finish_tokens(&q, bw);
     q.base = NULL;
   }
   *state = q;
