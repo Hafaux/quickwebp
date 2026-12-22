@@ -258,6 +258,49 @@ static void check_mask_schedule(void) {
   puts("Verified 96 padded decodes across mask scheduling boundaries.");
 }
 
+// Low-detail images can finish their filter on the reconstruction worker.
+// Check the samples held back across one and two wraps of the 12-row ring.
+static void check_filter_overlap(void) {
+  enum { w = 513 };
+  const int heights[] = {175, 177, 191, 192, 193, 199, 384, 385, 393};
+  const int workers[] = {0, 3, 4, 2, 1, 8};
+  wll_decoder* dec = wll_decoder_new();
+  assert(dec);
+  for (int i = 0; i < (int)(sizeof(heights) / sizeof(*heights)); ++i) {
+    const int h = heights[i], pitch = 4 * w + 9;
+    const size_t bytes = (size_t)w * h * 4;
+    uint8_t* src = malloc((size_t)pitch * h);
+    uint8_t* ref = malloc(bytes);
+    assert(src && ref);
+    for (int y = 0; y < h; ++y)
+      for (int x = 0; x < w; ++x) {
+        uint8_t* p = src + pitch * y + x * 4;
+        p[0] = (uint8_t)(x / 8 + y / 3);
+        p[1] = (uint8_t)(x / 5 + y / 4);
+        p[2] = (uint8_t)(y / 2);
+        p[3] = 255;
+      }
+    if (i & 1) src[pitch * (h - 1) + 4 * (w - 2) + 3] = 11;
+    WebPMemoryWriter wr = stock(src, w, h, pitch, 52, 0);
+    assert(wr.size * 16 < (size_t)w * h);
+    assert(WebPDecodeRGBAInto(wr.mem, wr.size, ref, bytes, 4 * w));
+    uint8_t* data = NULL;
+    size_t size = 0;
+    assert(!wll_encode_lossy_rgba(src, w, h, pitch, 52, &data, &size));
+    for (int j = 0; j < (int)(sizeof(workers) / sizeof(*workers)); ++j) {
+      assert(!wll_decoder_set_threads(dec, workers[j]));
+      check_decode(dec, wr.mem, wr.size, ref, w, h, i + j);
+      check_decode(dec, data, size, ref, w, h, i + j);
+    }
+    wll_free(data);
+    WebPMemoryWriterClear(&wr);
+    free(ref);
+    free(src);
+  }
+  wll_decoder_free(dec);
+  puts("Verified 108 padded decodes across filter overlap boundaries.");
+}
+
 static void batch(int k) {
   wll_encoder* enc = wll_encoder_new();
   wll_decoder* dec = wll_decoder_new();
@@ -310,6 +353,7 @@ int main(int argc, char** argv) {
       "concurrent callers.");
   check_masks();
   check_mask_schedule();
+  check_filter_overlap();
   if (argc > 1 && !strcmp(argv[1], "--large")) {
     wll_encoder* enc = wll_encoder_new();
     wll_decoder* dec = wll_decoder_new();

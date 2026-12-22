@@ -128,8 +128,15 @@ static wll_status render(wll_decoder* dec, wll_mem* mem, int threads,
   if (!d->num_parts_minus_one && (pixels < 32768 || d->filter_type < 2 ||
                                   hdr->compressed_size * 15 > pixels))
     jobs = qw_min(jobs, 2);
-  const int ok =
-      pipeline(d, io, jobs, table, ring, inline_mask ? decode_mask : NULL);
+  // For a light token stream, filtering and upsampling on a single
+  // worker become the bottleneck. Move the filter to reconstruction
+  // earlier when multiple partitions can supply coefficients in parallel.
+  const unsigned factor = d->num_parts_minus_one ? 6 : 16;
+  const int early_filter = jobs >= 3 && d->filter_type == 2 &&
+                           pixels >= 65536 &&
+                           hdr->compressed_size * factor <= pixels;
+  const int ok = pipeline(d, io, jobs, table, ring,
+                          inline_mask ? decode_mask : NULL, early_filter);
   if (q) {
     dispatch_sync(q, ^{
                   });

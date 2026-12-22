@@ -12,6 +12,7 @@ typedef struct {
 enum { BUFFER = 12, BUSY = 65536 };
 typedef struct {
   VP8Decoder mode, coeff, rebuild;
+  int early_filter;
   VP8Decoder* out;
   VP8Io* io;
   QRow rows[BUFFER];
@@ -67,13 +68,41 @@ static int serial(VP8Decoder* d, VP8Io* io, const Lookup* tab) {
   }
   return 1;
 }
-static inline int materialize(VP8Decoder* d, QRow r, int y) {
+static inline int materialize(VP8Decoder* d, QRow r, int y, int early_filter) {
   VP8ThreadContext* ctx = &d->thread_ctx;
   ctx->mb_y = y;
   ctx->id = y % BUFFER;
   ctx->mb_data = r.blocks;
   ReconstructRow(d, ctx);
+  if (early_filter) {
+    // FinishRow runs the filter and rotates the overlap on ring wrap.
+    // Leaving put unset here lets the final worker emit RGBA separately.
+    VP8Io sink = {0};
+    ctx->filter_row = 1;
+    ctx->f_info = r.filters;
+    return FinishRow(d, &sink);
+  }
   return 1;
+}
+// This is the uncropped, full-resolution output part of FinishRow.
+// Keep the bottom overlap private to the filter until its next row
+// completes. The last row flushes all remaining visible pixels.
+static inline int emit_filtered(const VP8Decoder* d, VP8Io* io, int y) {
+  const int extra = kFilterExtraRows[d->filter_type];
+  const int top = y ? extra : 0;
+  const int bottom = y + 1 == d->mb_h ? 0 : extra;
+  const int start = 16 * y - top;
+  const int end = qw_min(16 * (y + 1) - bottom, io->height);
+  if (end <= start) return 1;
+  const int offset = 16 * (y % BUFFER) - top;
+  io->y = d->cache_y + offset * d->cache_y_stride;
+  io->u = d->cache_u + (offset / 2) * d->cache_uv_stride;
+  io->v = d->cache_v + (offset / 2) * d->cache_uv_stride;
+  io->a = NULL;
+  io->mb_y = start;
+  io->mb_h = end - start;
+  io->mb_w = io->width;
+  return io->put(io);
 }
 static inline int finish_pixels(VP8Decoder* d, VP8Io* io, QRow r, int y) {
   VP8ThreadContext* ctx = &d->thread_ctx;
@@ -100,10 +129,11 @@ static int task(Pipeline* p, int j) {
     return 0;
   do {
     QRow r = p->rows[y % BUFFER];
-    int ok = !j       ? modes(&p->mode, r, y)
-             : j == 1 ? coeffs(&p->coeff, r, y, p->tab)
-             : j == 2 ? materialize(&p->rebuild, r, y)
-                      : finish_pixels(p->out, p->io, r, y);
+    int ok = !j                ? modes(&p->mode, r, y)
+             : j == 1          ? coeffs(&p->coeff, r, y, p->tab)
+             : j == 2          ? materialize(&p->rebuild, r, y, p->early_filter)
+             : p->early_filter ? emit_filtered(p->out, p->io, y)
+                               : finish_pixels(p->out, p->io, r, y);
     if (!ok) {
       atomic_store(&p->error, 1);
       return 1;
@@ -145,7 +175,7 @@ static size_t ring_size(const VP8Decoder* d) {
          lines * (d->cache_y_stride + d->cache_uv_stride);
 }
 static int pipeline(VP8Decoder* d, VP8Io* io, int threads, Lookup* tab, uint8_t* mem,
-                    void (^decode_mask)(void)) {
+                    void (^decode_mask)(void), int early_filter) {
   const int w = d->mb_w, h = d->mb_h;
   if (!mem) {
     if (tab) build_table(d, tab);
@@ -161,6 +191,7 @@ static int pipeline(VP8Decoder* d, VP8Io* io, int threads, Lookup* tab, uint8_t*
   Pipeline stack;
   Pipeline* p = &stack;
   p->mode = p->coeff = p->rebuild = *d;
+  p->early_filter = early_filter;
   p->out = d;
   p->io = io;
   p->height = h;
