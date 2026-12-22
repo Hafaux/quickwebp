@@ -72,12 +72,19 @@ size_t encode_image(Session* s, int mode, const uint8_t* rgba, int w, int h,
     WebPConfig c;
     WebPPicture pic;
     WebPMemoryWriter wr;
-    if (!WebPConfigInit(&c) || !WebPConfigLosslessPreset(&c, mode - 1) ||
-        !WebPPictureInit(&pic))
-      return 0;
-    c.exact = 1;
+    if (!WebPConfigInit(&c) || !WebPPictureInit(&pic)) return 0;
+    if (mode >= 256) {
+      // The control DLL uses 256 + quality for the fastest preset and
+      // 512 + quality for the default preset.
+      if (mode >= 768 || (mode & 255) > 100) return 0;
+      c.method = mode >= 512 ? 4 : 0;
+      c.quality = (float)(mode & 255);
+    } else {
+      if (!WebPConfigLosslessPreset(&c, mode - 1)) return 0;
+      c.exact = 1;
+      pic.use_argb = 1;
+    }
     c.thread_level = s->threads > 1;
-    pic.use_argb = 1;
     pic.width = w;
     pic.height = h;
     WebPMemoryWriterInit(&wr);
@@ -134,6 +141,19 @@ int decode_image(Session* s, int mode, const uint8_t* data, size_t n, int w,
 #else
   size_t size = (size_t)w * h * 4;
   if (mode == 1) return WebPDecodeRGBAInto(data, n, out, size, w * 4) != NULL;
+  if (mode == 4) {
+    WebPDecoderConfig c;
+    if (!WebPInitDecoderConfig(&c)) return 0;
+    c.options.use_threads = 1;
+    c.output.colorspace = MODE_RGBA;
+    c.output.is_external_memory = 1;
+    c.output.u.RGBA.rgba = out;
+    c.output.u.RGBA.stride = 4 * w;
+    c.output.u.RGBA.size = size;
+    int ok = WebPDecode(data, n, &c) == VP8_STATUS_OK;
+    WebPFreeDecBuffer(&c.output);
+    return ok;
+  }
 #ifdef WITH_IMAGEIO
   if (mode == 3) return imageio_decode(data, n, w, h, out);
 #endif

@@ -1,6 +1,6 @@
 # QuickWebP for Windows x64
 
-QuickWebP saves and opens lossless still WebP images on 64-bit Windows for Intel and AMD. It preserves all four channels of straight 8-bit RGBA, including colors under fully transparent pixels. Use trusted files for evaluation. This unsigned experimental build does not handle lossy WebP, animation, color management or metadata round trips.
+QuickWebP saves and opens lossy and lossless still WebP images on 64-bit Windows for Intel and AMD. Fast and compact preserve all four channels of straight RGBA8, including hidden colors. For lossy WebP use `codec.encode(rgba, width, height, mode="lossy", quality=75)`. It preserves alpha exactly. Quality accepts integers from 0 to 100. Even quality 100 can change RGB. The decoder recognizes VP8 and VP8L automatically. Use trusted files for evaluation. This unsigned experimental build does not handle animation, color management or metadata round trips.
 
 ## Start here
 
@@ -15,7 +15,7 @@ python .\check_sprites.py --short
 python .\sprite_demo.py --out sprite-example
 ```
 
-The mask test checks every 16-pixel comparison pattern at eight word offsets, then checks the beginning and end of partially filled rows. The boundaries test links to the adjacent DLL. It covers edge dimensions, strides, transparency, unusual widths, memory reuse, both encoding modes and multiple worker limits. The Python check uses the automatically selected DLL and also exercises parallel callers, buffer sizes and thread ownership.
+The mask test checks every 16-pixel comparison pattern at eight word offsets, then checks the beginning and end of partially filled rows. The boundaries test links to the adjacent DLL. It covers edge dimensions, strides, transparency, unusual widths, memory reuse, both lossless modes and multiple worker limits. The Python check uses the automatically selected DLL and also exercises lossy encoding and decoding, parallel callers, buffer sizes and thread ownership.
 
 The universal archive contains a baseline SSE2 build in the main folder. Python uses `_qw_cpu.dll` to check [processor features](https://clang.llvm.org/doxygen/cpuid_8h.html) and [OS vector state](https://clang.llvm.org/doxygen/xsaveintrin_8h.html) before loading a specialized library. Keep the probe and the `avx2` and `ssse3` folders next to `quickwebp.py`. If the probe is absent, Python uses the baseline.
 
@@ -64,16 +64,22 @@ assert atlas.extract("blue").rgba() == blue.rgba()
 
 ## Run a comparison
 
-The benchmark archive includes a separate `compare.dll` with WLL, WPD and libwebp. The codec alone has no dependency on this DLL. Check the installation, then measure several of your own lossless WebPs. PNG input also works with Pillow installed.
+The benchmark archive includes a separate `compare.dll` with WLL, WPD and libwebp. The codec alone has no dependency on this DLL. Check the installation, then measure several of your own images. PNG input needs Pillow. The lossy comparison also accepts both kinds of still WebP. Use lossless WebPs or PNGs for lossless testing.
 
 ```powershell
 python .\speed.py --check-only --z6
+python .\speed.py --check-only --lossy
 python .\speed.py --rounds 7 --z6 --json timings.json image1.webp image2.webp
+python .\speed.py --rounds 7 --lossy --quality 75 --json vp8.json image1.webp image2.webp
 ```
 
-The first command validates two synthetic examples. The second reports in-memory time for each codec, the number of bytes each encoder produces, and separate results for each source of compressed files. Choose a new JSON filename for each run. The report records the loaded binaries, environment and individual timings.
+The first two commands validate synthetic inputs. The other commands report in-memory time, the number of bytes each encoder produces and separate results for each source of compressed files. Choose a new JSON filename for each run. The report records the loaded binaries, environment, file and pixel hashes and individual timings.
 
-Fast must match WLL Fast byte for byte. Compact must be identical across worker settings. Every decoder must return the original RGBA bytes on each stream. Timings use warmed, reusable contexts. They include encoding and releasing the output or decoding into a caller-owned buffer. The timer excludes disk access, Python overhead, PNG loading and pixel comparisons. Each table sums the median times for its images. The one-worker and automatic results answer different questions about the cost per core and how quickly a single image finishes. Test a representative set of real files on an idle machine.
+For lossless testing, Fast must match WLL Fast byte for byte. Compact must be identical across worker settings. Every decoder must return the original RGBA bytes on each stream.
+
+For lossy testing, QuickWebP must produce the same file with automatic and single-worker settings. The decoded RGBA must match the fastest libwebp preset (method 0) exactly, including transparency. The default libwebp preset (method 4) has its own reference pixels. Every decoder is checked against an independent libwebp decode of each file, including the original if supplied. A very large image that forces an encoder to change predictions to fit a VP8 partition can fail this strict comparison.
+
+Timings use warmed, reusable contexts. They include encoding and releasing the output or decoding into a caller-owned buffer. The timer excludes disk access, Python overhead, PNG loading and pixel comparisons. Each table sums the median times for its images. The one-worker and automatic results show the effect of parallelism on latency. Test a representative set of real files on an idle machine.
 
 ## Rebuild from source
 

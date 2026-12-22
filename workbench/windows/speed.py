@@ -1,4 +1,4 @@
-"""Measure the in-memory Windows DLLs on trusted lossless WebPs or 8-bit PNGs."""
+"""Measure Windows DLLs on trusted still WebPs or 8-bit PNGs."""
 
 import argparse
 import ctypes as C
@@ -88,6 +88,14 @@ class Session:
             count,
         )
 
+    def reference(self, webp, w, h):
+        if self.mode != 1:
+            raise RuntimeError("The reference must be the stock libwebp decoder")
+        out = C.create_string_buffer(4 * w * h)
+        if not self.lib.decode_image(self.ctx, self.mode, webp, len(webp), w, h, out):
+            raise ValueError("libwebp could not decode a comparison file")
+        return out.raw
+
     def open_ns(self, timer, rgba, w, h, webp, out, count):
         # WPD borrows these objects until the next open or context release.
         previous = self.borrowed
@@ -133,7 +141,7 @@ def read_files(paths):
                     from PIL import Image
                 except ImportError as exc:
                     raise SystemExit(
-                        "PNG loading needs Pillow. Lossless WebP needs no packages."
+                        "PNG loading needs Pillow. WebP needs no packages."
                     ) from exc
                 with Image.open(path) as im:
                     w, h = im.size
@@ -158,16 +166,13 @@ def read_files(paths):
                 yield path.name, w, h, bytes(pixels), data
 
 
-def run_one(timer, encoders, decoders, image, rounds, rng, check_only):
-    name, w, h, rgba, original = image
-    out = C.create_string_buffer(w * h * 4)
-    files = {key: codec.encode(rgba, w, h) for key, codec in encoders.items()}
+def lossless_streams(name, files):
     for key in ["Fast 1", "Fast auto"]:
         if files[key] != files["WLL Fast"]:
             raise ValueError(f"{name} produced different files with {key} and WLL Fast")
     if files["Compact 1"] != files["Compact auto"]:
         raise ValueError(f"{name} differed between Compact worker settings")
-    streams = {
+    return {
         key: files[key]
         for key in (
             "WLL Fast",
@@ -178,21 +183,50 @@ def run_one(timer, encoders, decoders, image, rounds, rng, check_only):
         )
         if key in files
     }
+
+
+def lossy_streams(name, files, decoder, w, h, rgba):
+    if files["Quick 1"] != files["Quick auto"]:
+        raise ValueError(f"{name} differed between lossy worker settings")
+    target = decoder.reference(files["libwebp m0"], w, h)
+    alpha = rgba[3::4]
+    for key, data in files.items():
+        if data[:4] != b"RIFF" or data[8:12] != b"WEBP" or b"VP8 " not in data:
+            raise ValueError(f"{name} is missing VP8 data for {key}")
+        decoded = decoder.reference(data, w, h)
+        if decoded[3::4] != alpha:
+            raise ValueError(f"{name} changed transparency with {key}")
+        if key != "libwebp m4" and decoded != target:
+            raise ValueError(f"{name} differs from libwebp method 0 with {key}")
+    return {k: files[k] for k in ("libwebp m0", "libwebp m4", "Quick auto")}
+
+
+def run_one(timer, encoders, decoders, image, rounds, rng, check_only, lossy):
+    name, w, h, rgba, original = image
+    if lossy and max(w, h) > 16383:
+        raise ValueError(f"{name} exceeds the 16383-pixel VP8 dimension limit")
+    out = C.create_string_buffer(w * h * 4)
+    files = {key: codec.encode(rgba, w, h) for key, codec in encoders.items()}
+    if lossy:
+        streams = lossy_streams(name, files, decoders["libwebp"], w, h, rgba)
+    else:
+        streams = lossless_streams(name, files)
     if original is not None:
         streams["input"] = original
-    # Check every encoder output before sampling. All decoders read the
-    # same streams and write into identical reusable output buffers.
-    for label, payload in streams.items():
-        for key, codec in decoders.items():
-            if codec.open_ns(timer, rgba, w, h, payload, out, 1) == FAIL:
-                raise ValueError(f"Pixel mismatch in {name}, {label}, {key}")
     times = {}
+    hashes = {}
     count = 1 if check_only else min(128, max(1, 262144 // (w * h)))
-    for task, payload in [
-        ("encode", None),
-        *(("decode " + k, v) for k, v in streams.items() if k != "libwebp z0 MT"),
-    ]:
+    for label, payload in [("encode", None), *streams.items()]:
+        task = "encode" if payload is None else "decode " + label
         codecs = encoders if payload is None else decoders
+        if payload is not None:
+            expected = decoders["libwebp"].reference(payload, w, h) if lossy else rgba
+            hashes[label] = hashlib.sha256(expected).hexdigest()
+            for key, codec in decoders.items():
+                if codec.open_ns(timer, expected, w, h, payload, out, 1) == FAIL:
+                    raise ValueError(f"Pixel mismatch in {name}, {label}, {key}")
+            if label == "libwebp z0 MT":
+                continue
         times[task] = {key: [] for key in codecs}
         order = list(codecs)
         for _ in range(rounds):
@@ -202,7 +236,7 @@ def run_one(timer, encoders, decoders, image, rounds, rng, check_only):
                 if payload is None:
                     dt = codec.save_ns(timer, rgba, w, h, len(files[key]), count)
                 else:
-                    dt = codec.open_ns(timer, rgba, w, h, payload, out, count)
+                    dt = codec.open_ns(timer, expected, w, h, payload, out, count)
                 if dt == FAIL:
                     raise RuntimeError(f"Validation failed on {name}, {task}, {key}")
                 times[task][key].append(dt / (1e6 * count))
@@ -215,6 +249,8 @@ def run_one(timer, encoders, decoders, image, rounds, rng, check_only):
         width=w,
         height=h,
         sha256=hashlib.sha256(rgba).hexdigest(),
+        decoded_sha256=hashes,
+        encoded_sha256={k: hashlib.sha256(v).hexdigest() for k, v in files.items()},
         bytes={k: len(v) for k, v in files.items()},
         batch=count,
         ms=times,
@@ -242,6 +278,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("images", nargs="*", type=Path)
     parser.add_argument("--rounds", type=int, default=5)
+    parser.add_argument("--lossy", action="store_true", help="compare VP8 stills")
+    parser.add_argument(
+        "--quality", type=int, help="lossy quality from 0 to 100, default 75"
+    )
     parser.add_argument(
         "--z6", action="store_true", help="also measure libwebp level 6"
     )
@@ -252,6 +292,12 @@ def main():
     args = parser.parse_args()
     if args.rounds < 1:
         parser.error("--rounds must be positive")
+    if args.z6 and args.lossy:
+        parser.error("--z6 is only available for lossless WebP")
+    if args.quality is not None and (not args.lossy or not 0 <= args.quality <= 100):
+        parser.error("--quality requires --lossy and an integer from 0 to 100")
+    if args.lossy and args.quality is None:
+        args.quality = 75
     if args.check_only and args.json:
         parser.error("Use --json only for real timings")
     if not args.images:
@@ -265,25 +311,39 @@ def main():
     ref = load_dll("compare.dll", timer=True)
     rng = random.Random(827491)
     with ExitStack() as stack:
-        encoders = {
-            "Fast 1": Session(stack, quick, 0, 1),
-            "Fast auto": Session(stack, quick, 0, 0),
-            "Compact 1": Session(stack, quick, 1, 1),
-            "Compact auto": Session(stack, quick, 1, 0),
-            "WLL Fast": Session(stack, ref, 0, 1),
-            "libwebp z0": Session(stack, ref, 1, 1),
-            "libwebp z0 MT": Session(stack, ref, 1, 2),
-        }
-        if args.z6:
-            encoders["libwebp z6"] = Session(stack, ref, 7, 1)
         decoders = {
             "Quick 1": Session(stack, quick, 0, 1),
             "Quick auto": Session(stack, quick, 0, 0),
-            "WLL": Session(stack, ref, 0, 1),
             "WPD 1": Session(stack, ref, 2, 1),
             "WPD auto": Session(stack, ref, 2, 0),
             "libwebp": Session(stack, ref, 1, 1),
         }
+        if args.lossy:
+            q = args.quality
+            print(f"Comparing lossy WebP at quality {q}")
+            encoders = {
+                "Quick 1": Session(stack, quick, 256 + q, 1),
+                "Quick auto": Session(stack, quick, 256 + q, 0),
+                "libwebp m0": Session(stack, ref, 256 + q, 1),
+                "libwebp m0 MT": Session(stack, ref, 256 + q, 2),
+                "libwebp m4": Session(stack, ref, 512 + q, 2),
+            }
+            decoders["libwebp MT"] = Session(stack, ref, 4, 2)
+            for t in (2, 3, 4, 6, 8):
+                decoders[f"WPD {t}"] = Session(stack, ref, 2, t)
+        else:
+            decoders["WLL"] = Session(stack, ref, 0, 1)
+            encoders = {
+                "Fast 1": Session(stack, quick, 0, 1),
+                "Fast auto": Session(stack, quick, 0, 0),
+                "Compact 1": Session(stack, quick, 1, 1),
+                "Compact auto": Session(stack, quick, 1, 0),
+                "WLL Fast": Session(stack, ref, 0, 1),
+                "libwebp z0": Session(stack, ref, 1, 1),
+                "libwebp z0 MT": Session(stack, ref, 1, 2),
+            }
+            if args.z6:
+                encoders["libwebp z6"] = Session(stack, ref, 7, 1)
         rows = [
             run_one(
                 ref,
@@ -293,12 +353,16 @@ def main():
                 1 if args.check_only else args.rounds,
                 rng,
                 args.check_only,
+                args.lossy,
             )
             for image in read_files(args.images)
         ]
-    print(
-        f"Validated {len(rows)} images. Fast matches WLL Fast byte for byte. All pixels match."
+    match = (
+        "Lossy matches libwebp method 0 after decoding, with exact alpha."
+        if args.lossy
+        else "Fast matches WLL Fast byte for byte."
     )
+    print(f"Validated {len(rows)} images. {match} All pixels match.")
     if not args.check_only:
         report(rows)
         if args.json:
@@ -307,6 +371,8 @@ def main():
                 logical_cpus=os.cpu_count(),
                 codec=str(_library.relative_to(HERE)),
                 python=sys.version,
+                lossy=args.lossy,
+                quality=args.quality,
                 rounds=args.rounds,
                 synthetic=not args.images,
                 dlls={

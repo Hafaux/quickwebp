@@ -300,6 +300,7 @@ def main():
         run(sys.executable, dest / "check_sprites.py", cwd=dest)
         if args.compare:
             run(sys.executable, dest / "speed.py", "--z6", "--check-only", cwd=dest)
+            run(sys.executable, dest / "speed.py", "--lossy", "--check-only", cwd=dest)
     else:
         print("Cross-build complete. Run boundaries.exe on x86-64 Windows before use.")
 
