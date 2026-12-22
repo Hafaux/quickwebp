@@ -129,7 +129,7 @@ static int rebuild_uv(VP8EncIterator* it, VP8ModeScore* rd, uint8_t* out,
   }
   return nz << 16;
 }
-static void fast_mb(VP8EncIterator* it, VP8ModeScore* rd) {
+static void fast_mb(VP8EncIterator* it, VP8ModeScore* rd, int dc_only) {
   qchroma(it, !it->mb->uv_mode, it->mb->uv_mode);
   if (!it->mb->type) {
     RefineUsingDistortion(it, 0, 0, rd);
@@ -138,7 +138,9 @@ static void fast_mb(VP8EncIterator* it, VP8ModeScore* rd) {
     int best = 0;
     score_t score = MAX_COST;
     const uint8_t* src = it->yuv_in + Y_OFF_ENC;
-    if ((!it->x || !it->y) && IsFlatSource16(src))
+    if (dc_only)
+      best = 0;
+    else if ((!it->x || !it->y) && IsFlatSource16(src))
       best = it->x ? 2 : 0;
     else
       for (int mode = 0; mode < 4; ++mode) {

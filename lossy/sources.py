@@ -12,6 +12,7 @@ INCLUDED = {
     "frame_enc.c",
     "quant_enc.c",
     "tree_enc.c",
+    "syntax_enc.c",
     "enc_neon.c",  # encode.c and its private headers
     "picture_csp_enc.c",  # color.c
     "tree_dec.c",

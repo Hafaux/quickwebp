@@ -223,11 +223,11 @@ int main(int argc, char** argv) {
   if (argc > 1 && !strcmp(argv[1], "--large")) {
     wll_encoder* enc = wll_encoder_new();
     wll_decoder* dec = wll_decoder_new();
-    check_case(enc, dec, 2049, 2049, 75, 8, 0);
+    check_case(enc, dec, 2881, 2049, 99, 8, 0);
     check_case(enc, dec, 4097, 1031, 91, 5, 0);
     wll_encoder_free(enc);
     wll_decoder_free(dec);
-    puts("Verified two additional multi-stripe images.");
+    puts("Verified two additional large images including stripe replay.");
   }
   return 0;
 }

@@ -121,7 +121,7 @@ static uint32_t qfreq(unsigned a, unsigned b) {
 // for the probability update by adding the corresponding subtrees. The
 // end-of-block test is implicit immediately after a zero coefficient.
 static void* qmerge(VP8Encoder* enc, SymPart* parts, int kparts, const void** tab, wll_mem* mem,
-                    int jobs) {
+                    int jobs, int update) {
   int flags0[QCTX];
   int* flags = flags0;
   for (int i = 0; i < QCTX; ++i) {
@@ -153,7 +153,7 @@ static void* qmerge(VP8Encoder* enc, SymPart* parts, int kparts, const void** ta
     f[9] = qfreq(x[7], x[8]);
     f[10] = qfreq(x[9], x[10]);
   }
-  FinalizeTokenProbas(&enc->proba);
+  if (update) FinalizeTokenProbas(&enc->proba);
   const uint8_t* p = (const uint8_t*)enc->proba.coeffs;
   int off[QCTX + 1] = {0};
   for (int i = 0; i < QCTX; i++) off[i + 1] = off[i] + __builtin_popcount(flags[i]);
