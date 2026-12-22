@@ -144,7 +144,8 @@ static size_t ring_size(const VP8Decoder* d) {
   return count * (sizeof(VP8MBData) + sizeof(VP8FInfo)) + WEBP_ALIGN_CST +
          lines * (d->cache_y_stride + d->cache_uv_stride);
 }
-static int pipeline(VP8Decoder* d, VP8Io* io, int threads, Lookup* tab, uint8_t* mem) {
+static int pipeline(VP8Decoder* d, VP8Io* io, int threads, Lookup* tab, uint8_t* mem,
+                    void (^decode_mask)(void)) {
   const int w = d->mb_w, h = d->mb_h;
   if (!mem) {
     if (tab) build_table(d, tab);
@@ -178,6 +179,8 @@ static int pipeline(VP8Decoder* d, VP8Io* io, int threads, Lookup* tab, uint8_t*
   if (!tab || !d->num_parts_minus_one || !wave(p, threads))
     qw_apply(qw_min(threads, 3), ^(size_t k) {
       prepare_coefficients(p, k);
+      // A late start is fine. Any rows emitted early get their alpha at the join.
+      if (k == 1 && decode_mask) decode_mask();
       const int prev = (k + 1) % 4;
       while (completed(p, 3) < h && !atomic_load_explicit(&p->error, memory_order_relaxed)) {
         if (task(p, prev)) continue;

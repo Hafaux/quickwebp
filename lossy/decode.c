@@ -94,13 +94,15 @@ static wll_status render(wll_decoder* dec, wll_mem* mem, int threads,
   }
   Lookup* table =
       hdr->compressed_size >= need ? wll_mem_alloc(mem, sizeof(Lookup)) : NULL;
-  const int concurrent = threads > 1 && d->mb_h >= 3 && d->mb_w * d->mb_h >= 24;
+  const int concurrent = threads > 1 && d->mb_h >= 3 && d->mb_w * d->mb_h >= 12;
   uint8_t* ring = concurrent ? wll_mem_alloc(mem, ring_size(d)) : NULL;
 
-  // All shared allocations are complete. Until the join, the lossless
-  // worker has exclusive access to dec and its work buffer cache.
-  __block wll_status status = WLL_OK;
-  dispatch_queue_t q = unpack && threads >= 3 && pixels >= 4096
+  // Once all shared allocations are done the mask reader owns dec and
+  // its work buffers until we join. For small, single-partition images,
+  // use the second pipeline worker to avoid starting a separate queue.
+  const int inline_mask =
+      unpack && ring && !d->num_parts_minus_one && pixels <= 16384;
+  dispatch_queue_t q = unpack && !inline_mask && threads >= 3 && pixels >= 4096
                            ? qw_queue("quickwebp.decode.alpha")
                            : NULL;
   const int mask_workers =
@@ -108,17 +110,17 @@ static wll_status render(wll_decoder* dec, wll_mem* mem, int threads,
   QPixelOutput* output = io->opaque;
   output->deferred = h;
   atomic_init(&output->ready, alpha && !unpack ? alpha + 1 : NULL);
-  if (unpack && !q) {
-    status = get_mask(dec, threads, alpha, alpha_size, mask, w, h);
+  __block wll_status status = WLL_OK;
+  const int mask_threads = inline_mask ? 1 : (q ? mask_workers : threads);
+  void (^decode_mask)(void) = ^{
+    status = get_mask(dec, mask_threads, alpha, alpha_size, mask, w, h);
     if (status == WLL_OK)
       atomic_store_explicit(&output->ready, mask, memory_order_release);
-  }
+  };
   if (q)
-    dispatch_async(q, ^{
-      status = get_mask(dec, mask_workers, alpha, alpha_size, mask, w, h);
-      if (status == WLL_OK)
-        atomic_store_explicit(&output->ready, mask, memory_order_release);
-    });
+    dispatch_async(q, decode_mask);
+  else if (unpack && !inline_mask)
+    decode_mask();
   // With one token partition, a dense stream or a light filter puts
   // most of the work in the serial coefficient reader. Two workers
   // usually suffice for the rest of the pipeline on those frames.
@@ -126,7 +128,8 @@ static wll_status render(wll_decoder* dec, wll_mem* mem, int threads,
   if (!d->num_parts_minus_one && (pixels < 32768 || d->filter_type < 2 ||
                                   hdr->compressed_size * 15 > pixels))
     jobs = qw_min(jobs, 2);
-  const int ok = pipeline(d, io, jobs, table, ring);
+  const int ok =
+      pipeline(d, io, jobs, table, ring, inline_mask ? decode_mask : NULL);
   if (q) {
     dispatch_sync(q, ^{
                   });

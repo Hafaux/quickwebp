@@ -223,6 +223,41 @@ static void check_masks(void) {
   puts("Verified 23 masks, including a single rare value and packed row tails.");
 }
 
+// A single token partition can share a pipeline worker with the mask.
+// Exercise the exact row, block and pixel boundaries, with a different
+// stride and worker limit for every reuse of the decoder.
+static void check_mask_schedule(void) {
+  const int sizes[][2] = {{16, 176}, {16, 177}, {49, 32},  {49, 33},
+                          {35, 67},  {72, 72},  {128, 128}, {128, 129}};
+  const int workers[] = {2, 1, 0, 3, 16, 2};
+  wll_decoder* dec = wll_decoder_new();
+  assert(dec);
+  for (int i = 0; i < (int)(sizeof(sizes) / sizeof(*sizes)); ++i) {
+    const int w = sizes[i][0], h = sizes[i][1];
+    const size_t bytes = (size_t)w * h * 4;
+    uint8_t* src = malloc(bytes);
+    uint8_t* ref = malloc(bytes);
+    assert(src && ref);
+    generate(src, 4 * w, w, h, i);
+    for (int y = 0; y < h; ++y)
+      for (int x = 0; x < w; ++x)
+        src[(y * w + x) * 4 + 3] = (uint8_t)(x + y * 5);
+    for (int mode = 0; mode <= 4; mode += 4) {
+      WebPMemoryWriter wr = stock(src, w, h, 4 * w, 75, mode);
+      assert(WebPDecodeRGBAInto(wr.mem, wr.size, ref, bytes, 4 * w));
+      for (int j = 0; j < (int)(sizeof(workers) / sizeof(*workers)); ++j) {
+        assert(!wll_decoder_set_threads(dec, workers[j]));
+        check_decode(dec, wr.mem, wr.size, ref, w, h, 7 * i + j);
+      }
+      WebPMemoryWriterClear(&wr);
+    }
+    free(ref);
+    free(src);
+  }
+  wll_decoder_free(dec);
+  puts("Verified 96 padded decodes across mask scheduling boundaries.");
+}
+
 static void batch(int k) {
   wll_encoder* enc = wll_encoder_new();
   wll_decoder* dec = wll_decoder_new();
@@ -274,6 +309,7 @@ int main(int argc, char** argv) {
       "Verified 990 lossy encodes and 2310 padded decodes across three "
       "concurrent callers.");
   check_masks();
+  check_mask_schedule();
   if (argc > 1 && !strcmp(argv[1], "--large")) {
     wll_encoder* enc = wll_encoder_new();
     wll_decoder* dec = wll_decoder_new();
