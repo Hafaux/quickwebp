@@ -64,10 +64,11 @@ reject:
 }
 static int scan_mask(wide_strip* job, int w, size_t capacity) {
   uint32_t prev[16384] = {0};
-  return wide_scan(job, w, prev, capacity);
+  return wide_scan(job, w, prev, capacity, 0);
 }
 
-uint8_t* qw_encode_mask(uint8_t* alpha, int w, int h, int workers, int local, uint32_t* bytes) {
+uint8_t* qw_encode_mask(uint8_t* alpha, int w, int h, int workers, qw_mask_search search,
+                        uint32_t* bytes) {
   const size_t n = (size_t)w * h;
   wll_bw bw;
   if (!wll_bw_init(&bw, 1024, NULL)) return NULL;
@@ -106,7 +107,7 @@ uint8_t* qw_encode_mask(uint8_t* alpha, int w, int h, int workers, int local, ui
     }
     // Packed bytes have their own distribution. Keep the dictionary
     // for repeating patterns with only a few distinct byte values.
-    local = kinds >= 32 || (local && kinds >= 16);
+    search = kinds >= 32 || (search != QW_MASK_DICT && kinds >= 16) ? QW_MASK_LOCAL : QW_MASK_DICT;
   }
   // Logical strips are independent of thread count. Avoid reserving
   // worst-case space on large sparse masks. Grow each list as needed.
@@ -125,8 +126,13 @@ uint8_t* qw_encode_mask(uint8_t* alpha, int w, int h, int workers, int local, ui
     size_t max_copies = job->count / 3 + 1;
     size_t capacity = max_copies > QW_ALPHA_COPY_LIMIT ? QW_ALPHA_COPY_LIMIT : max_copies;
     job->copies = malloc(capacity * sizeof(*job->copies));
-    if (job->copies)
-      job->ok = local ? wide_scan(job, w, NULL, capacity) : scan_mask(job, w, capacity);
+    if (!job->copies) return;
+    if (search == QW_MASK_NEAR)
+      job->ok = wide_scan(job, w, NULL, capacity, 1);
+    else if (search == QW_MASK_LOCAL)
+      job->ok = wide_scan(job, w, NULL, capacity, 0);
+    else
+      job->ok = scan_mask(job, w, capacity);
   });
   for (int j = 0; j < parts; j++)
     if (!jobs[j].ok) goto done;

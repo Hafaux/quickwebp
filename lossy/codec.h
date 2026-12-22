@@ -16,8 +16,9 @@ wll_status qw_vp8_info(const uint8_t* data, size_t size, int* width,
 wll_status qw_vp8_decode(wll_decoder* dec, wll_mem* mem, int workers,
                          const uint8_t* data, size_t size, uint8_t* rgba,
                          int width, int height, size_t stride);
-uint8_t* qw_encode_mask(uint8_t* alpha, int w, int h, int workers, int local,
-                        uint32_t* bytes);
+typedef enum { QW_MASK_DICT, QW_MASK_LOCAL, QW_MASK_NEAR } qw_mask_search;
+uint8_t* qw_encode_mask(uint8_t* alpha, int w, int h, int workers,
+                        qw_mask_search search, uint32_t* bytes);
 
 /* A compressed ALPH chunk omits the usual five-byte VP8L header.
  * The output holds exactly one alpha byte per pixel, before unfiltering. */

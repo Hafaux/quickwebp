@@ -205,7 +205,7 @@ static void check_masks(void) {
   assert(enc && dec);
   assert(!wll_decoder_set_threads(dec, 0));
   int filters = 0;
-  for (int k = 1; k <= 23; ++k) {
+  for (int k = 1; k <= 31; ++k) {
     for (int i = 0; i < n; ++i) {
       uint32_t v = step(&seed) >> 8;
       unsigned a = ((v % k) * 13 + 19) & 255;
@@ -219,20 +219,30 @@ static void check_masks(void) {
       if (k == 21) a = ((i / w) * (i / w)) & 255;
       if (k == 22) a = (i % w) & 255;
       if (k == 23) a = v >> 16;
+      if (k >= 24) {
+        // A sparse feathered edge shifts -3..+4 pixels between rows.
+        // The odd width and the strip boundary split some of the runs.
+        const int x = (i % w + 2 * w - (i / w) * (k - 27)) % w;
+        a = x < 80 ? (unsigned)(x + 1) : 0;
+      }
       src[4 * i + 3] = a;
     }
     uint8_t *one = NULL, *many = NULL;
     size_t s, t;
+    const int compact = k >= 24;
+    wll_status (*save)(wll_encoder*, const uint8_t*, int, int, size_t, int,
+                       uint8_t**, size_t*) =
+        compact ? wll_encoder_encode_lossy_compact : wll_encoder_encode_lossy;
     assert(!wll_encoder_set_threads(enc, 1));
-    assert(!wll_encoder_encode_lossy(enc, src, w, h, w * 4, 75, &one, &s));
+    assert(!save(enc, src, w, h, w * 4, 75, &one, &s));
     assert(!wll_encoder_set_threads(enc, 0));
-    assert(!wll_encoder_encode_lossy(enc, src, w, h, w * 4, 75, &many, &t));
+    assert(!save(enc, src, w, h, w * 4, 75, &many, &t));
     assert(s == t && !memcmp(one, many, s));
     assert(s > 38 && !memcmp(one + 30, "ALPH", 4));
     uint32_t bytes;
     memcpy(&bytes, one + 34, 4);
     assert(bytes && bytes <= n + 1);
-    filters |= 1 << (one[38] & 15);
+    if (!compact) filters |= 1 << (one[38] & 15);
     assert(WebPDecodeRGBAInto(one, s, ref, sizeof(ref), 4 * w));
     for (int i = 3; i < 4 * n; i += 4) assert(src[i] == ref[i]);
     check_decode(dec, many, t, ref, w, h, k);
@@ -243,7 +253,7 @@ static void check_masks(void) {
   assert(filters == ((1 << 0) | (1 << 1) | (1 << 5) | (1 << 9)));
   wll_encoder_free(enc);
   wll_decoder_free(dec);
-  puts("Verified 23 masks, including a single rare value and packed row tails.");
+  puts("Verified 31 masks, including rare values, packed row tails and shifted edges.");
 }
 
 // A single token partition can share a pipeline worker with the mask.

@@ -82,11 +82,43 @@ static inline void wide_literals(wide_strip* job, size_t i, size_t end) {
   for (; i < end; ++i) counts[p[i]]++;
 }
 
+// Match a soft outline against eight possible horizontal shifts in each
+// of the previous four rows. Compare the next unmatched byte as well as
+// the four-byte prefix. Verify every proposed copy with index_match.
+static inline void near_mask_copy(const uint8_t* p, uint32_t v, int width, size_t pos, size_t limit,
+                                   size_t* distance, size_t* length) {
+  const uint8x8_t a = vdup_n_u8(v), b = vdup_n_u8(v >> 8);
+  const uint8x8_t c = vdup_n_u8(v >> 16), d = vdup_n_u8(v >> 24);
+  for (int y = 1; y <= 4; ++y) {
+    const size_t off = (size_t)y * width + 4;
+    if (off > pos) break;
+    // width >= 16 keeps all lanes strictly behind p + *length.
+    const uint8_t* ref = p - off;
+    const uint8x8_t ab = vand_u8(vceq_u8(vld1_u8(ref), a), vceq_u8(vld1_u8(ref + 1), b));
+    const uint8x8_t cd = vand_u8(vceq_u8(vld1_u8(ref + 2), c), vceq_u8(vld1_u8(ref + 3), d));
+    const uint8x8_t next = vceq_u8(vld1_u8(ref + *length), vdup_n_u8(p[*length]));
+    const uint8x8_t match = vand_u8(vand_u8(ab, cd), next);
+    uint64_t bits = vget_lane_u64(vreinterpret_u64_u8(match), 0) & UINT64_C(0x0101010101010101);
+    while (bits) {
+      const size_t delta = off - (__builtin_ctzll(bits) >> 3);
+      bits &= bits - 1;
+      if (p[*length] != (p - delta)[*length]) continue;
+      const size_t len = index_match(p, delta, limit);
+      if (len > *length) {
+        *distance = delta;
+        *length = len;
+        if (len == limit) return;
+      }
+    }
+  }
+}
+
 // The palette path provides a fixed worst-case array (capacity = 0).
 // The alpha path may start with a short, growable list. It can also
 // omit the dictionary and restrict copies to the left or top neighbor.
 static inline __attribute__((always_inline)) int wide_scan(wide_strip* job, int width,
-                                                           uint32_t* prev, size_t capacity) {
+                                                           uint32_t* prev, size_t capacity,
+                                                           int nearby) {
   const uint8_t* s = job->index;
   const size_t n = job->count;
 
@@ -119,6 +151,8 @@ static inline __attribute__((always_inline)) int wide_scan(wide_strip* job, int 
         len = far;
       }
     }
+    if (nearby && width >= 16 && len <= 8 && len < limit)
+      near_mask_copy(p, v, width, i, limit, &d, &len);
     if (!d) {
       i++;
       continue;
@@ -164,7 +198,7 @@ static inline __attribute__((always_inline)) int wide_scan(wide_strip* job, int 
 
 static void wide_parse(wide_strip* job, int width) {
   uint32_t prev[16384] = {0};
-  wide_scan(job, width, prev, 0);
+  wide_scan(job, width, prev, 0, 0);
 }
 static void wide_map(wide_strip* job, const uint8_t* rgba, size_t stride, int width, size_t start) {
   uint8_t* dst = job->index;
