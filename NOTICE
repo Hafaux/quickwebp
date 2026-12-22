@@ -53,3 +53,12 @@ The local changes include parallel lossless encoding and decoding, ARM and
 x86 vector routines, additional encoder strategies, table construction,
 workspace handling and the C and Python interfaces. Benchmark-only
 adapters and comparison implementations are separate from the codec.
+
+Lossy WebP support
+
+The VP8 implementation in lossy/ includes and adapts code from libwebp
+1.6.0 under the Google license reproduced above. The original source
+files used for the build are in third_party/libwebp. Its COPYING,
+PATENTS and AUTHORS files accompany these sources. The local changes
+include parallel frame processing, color conversion, entropy coding,
+probability tables and integration with the lossless alpha codec.

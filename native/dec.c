@@ -21,6 +21,9 @@
 #include "mem.h"
 #include "timing.h"
 #include "wll.h"
+#ifdef QUICKWEBP_VP8
+#include "lossy/codec.h"
+#endif
 
 #define NUM_LITERALS 256
 #define NUM_LENGTH_CODES 24
@@ -2820,6 +2823,9 @@ wll_status wll_get_info(const uint8_t* data, size_t size, int* width,
   size_t vp8l_size;
   int w, h;
   const wll_status st = parse_header(data, size, &vp8l, &vp8l_size, &w, &h);
+#ifdef QUICKWEBP_VP8
+  if (st == WLL_ERR_UNSUPPORTED) return qw_vp8_info(data, size, width, height);
+#endif
   if (st != WLL_OK) return st;
   if (width != NULL) *width = w;
   if (height != NULL) *height = h;
@@ -2856,26 +2862,18 @@ static dispatch_queue_t row_queue(wll_decoder* dec) {
   return dec->row_queue;
 }
 
-static wll_status decode(wll_decoder* dec, const uint8_t* data, size_t size,
-                         uint8_t* rgba, int rgba_width, int rgba_height,
-                         size_t stride) {
-  const uint8_t* vp8l;
-  size_t vp8l_size;
+static wll_status decode_vp8l(wll_decoder* dec, const uint8_t* vp8l,
+                              size_t vp8l_size, size_t start, uint8_t* rgba,
+                              int width, int height, size_t stride) {
   state st;
   memset(&st, 0, sizeof(st));
-  wll_status status =
-      parse_header(data, size, &vp8l, &vp8l_size, &st.width, &st.height);
-  if (status != WLL_OK) return status;
-  /* `rgba` holds rgba_width x rgba_height pixels. */
-  if (rgba == NULL || st.width != rgba_width || st.height != rgba_height ||
-      stride < (size_t)st.width * 4) {
-    return WLL_ERR_INVALID_ARG;
-  }
-  const int width = st.width, height = st.height;
+  wll_status status = WLL_OK;
+  st.width = width;
+  st.height = height;
   st.dec = dec;
   st.rgba = rgba;
   st.stride = stride;
-  st.br = (bitreader){.data = vp8l, .size = vp8l_size, .pos = 5};
+  st.br = (bitreader){.data = vp8l, .size = vp8l_size, .pos = start};
   dec->tables.size = 0;
   uint32_t* used = NULL;   /* tiles per group */
   uint64_t* pixels = NULL; /* pixels per group */
@@ -3160,6 +3158,39 @@ done:
   for (int i = 0; i < st.num_transforms; ++i) free(st.transforms[i].data);
   trim(dec);
   return status;
+}
+
+#ifdef QUICKWEBP_VP8
+wll_status qw_decode_mask(wll_decoder* dec, int workers, const uint8_t* data,
+                          size_t size, uint8_t* rgba, int width, int height) {
+  const int saved = dec->workers;
+  dec->workers = workers;
+  const wll_status st =
+      decode_vp8l(dec, data, size, 0, rgba, width, height, (size_t)width * 4);
+  dec->workers = saved;
+  return st;
+}
+#endif
+
+static wll_status decode(wll_decoder* dec, const uint8_t* data, size_t size,
+                         uint8_t* rgba, int width, int height, size_t stride) {
+  const uint8_t* vp8l;
+  size_t bytes;
+  int w, h;
+  wll_status status = parse_header(data, size, &vp8l, &bytes, &w, &h);
+#ifdef QUICKWEBP_VP8
+  if (status == WLL_ERR_UNSUPPORTED) {
+    status = qw_vp8_decode(dec, &dec->mem, dec->workers, data, size, rgba,
+                           width, height, stride);
+    trim(dec);
+    return status;
+  }
+#endif
+  if (status != WLL_OK) return status;
+  if (!rgba || w != width || h != height || stride < (size_t)width * 4 ||
+      stride > SIZE_MAX / (size_t)height)
+    return WLL_ERR_INVALID_ARG;
+  return decode_vp8l(dec, vp8l, bytes, 5, rgba, w, h, stride);
 }
 
 wll_decoder* wll_decoder_new(void) {

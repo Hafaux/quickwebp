@@ -1,0 +1,233 @@
+/* Cross-check valid VP8 stills against an independently linked stock libwebp.
+ * Exercise odd pitches, padding, alpha filters, cache policies, mixed
+ * scheduling, and caller-owned surfaces. The reference does not use QuickWebP's
+ * internals. */
+#include <assert.h>
+#include <dispatch/dispatch.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "src/webp/decode.h"
+#include "src/webp/encode.h"
+#include "wll.h"
+
+static uint32_t step(uint32_t* state) {
+  *state = 1664525u * *state + 1013904223u;
+  return *state;
+}
+
+static void generate(uint8_t* src, size_t stride, int w, int h, int seed) {
+  uint32_t state = 17 + 97 * (uint32_t)seed;
+  for (int y = 0; y < h; ++y) {
+    for (int x = 0; x < w; ++x) {
+      uint32_t v = step(&state);
+      switch (seed % 10) {
+        case 0:
+          v |= 0xff000000u;
+          break;
+        case 1:
+          v &= 0xffffffu;
+          break;
+        case 2:
+          v = 0x7f01d1ffu;
+          break;
+        case 3:
+          v = (((x / 8) ^ (y / 5)) & 1) ? v : 0x004613a1;
+          break;
+        case 4:
+          v = (0x329e24d1u * (v >> 30));
+          break;
+        case 5:
+          v = ((x + 2 * y) * 0x070b0d13u);
+          break;
+        case 6:
+          v = (v & 0x00ffffff) | (((x * y) & 255u) << 24);
+          break;
+        case 7:
+          v = (v >> 24) * 0x010101u | 0xff000000u;
+          break;
+        case 8:
+          v = (v & 0x00ffffff) | ((x & 255u) << 24);
+          break;
+      }
+      memcpy(src + stride * y + x * 4, &v, 4);
+    }
+  }
+}
+
+static WebPMemoryWriter stock(const uint8_t* src, int w, int h, int stride,
+                              int q, int mode) {
+  WebPConfig c;
+  WebPPicture pic;
+  WebPMemoryWriter wr;
+  assert(WebPConfigInit(&c) && WebPPictureInit(&pic));
+  c.method = mode % 7;
+  c.quality = (float)q;
+  if (mode) {
+    c.partitions = mode & 3;
+    c.filter_type = (mode >> 1) & 1;
+    c.filter_strength = mode % 5 ? (mode * 37) % 101 : 0;
+    c.alpha_compression = (mode % 6) != 0;
+    c.alpha_filtering = mode % 3;
+    c.alpha_quality = mode % 9 ? 100 : 70;
+    c.segments = 1 + (mode / 4) % 4;
+    c.exact = (mode >> 2) & 1;
+    c.use_sharp_yuv = mode % 11 == 0;
+  }
+  pic.width = w;
+  pic.height = h;
+  WebPMemoryWriterInit(&wr);
+  pic.writer = WebPMemoryWrite;
+  pic.custom_ptr = &wr;
+  assert(WebPPictureImportRGBA(&pic, src, stride));
+  assert(WebPEncode(&c, &pic));
+  WebPPictureFree(&pic);
+  return wr;
+}
+
+static void check_decode(wll_decoder* dec, const uint8_t* data, size_t size,
+                         const uint8_t* ref, int w, int h, int seed) {
+  int width, height;
+  assert(!wll_get_info(data, size, &width, &height) && width == w &&
+         height == h);
+  const size_t row = (size_t)w * 4, pitch = row + seed % 13;
+  const size_t offset = 1 + seed % 17;
+  const size_t capacity = offset + (h - 1) * pitch + row;
+  uint8_t* buf = malloc(capacity);
+  assert(buf);
+  memset(buf, 0x91, capacity);
+  uint8_t* out = buf + offset;
+  assert(wll_decoder_decode(dec, data, size, out, w + 1, h, pitch) ==
+         WLL_ERR_INVALID_ARG);
+  assert(wll_decoder_decode(dec, data, size, out, w, h, row - 1) ==
+         WLL_ERR_INVALID_ARG);
+  assert(!wll_decoder_decode(dec, data, size, out, w, h, pitch));
+  for (size_t i = 0; i < offset; ++i) assert(buf[i] == 0x91);
+  for (int y = 0; y < h; ++y) {
+    assert(!memcmp(out + pitch * y, ref + row * y, row));
+    if (y + 1 < h)
+      for (size_t x = row; x < pitch; ++x) assert(out[pitch * y + x] == 0x91);
+  }
+  free(buf);
+}
+
+static void check_case(wll_encoder* enc, wll_decoder* dec, int w, int h, int q,
+                       int seed, int extra) {
+  const size_t pitch = 4 * w + seed % 11, bytes = (size_t)w * h * 4;
+  const size_t offset = 1 + seed % 19, len = offset + pitch * (h - 1) + 4 * w;
+  uint8_t* buf = malloc(len);
+  uint8_t* copy = malloc(len);
+  uint8_t* ref = malloc(bytes);
+  uint8_t* tmp = malloc(bytes);
+  assert(buf && copy && ref && tmp);
+  uint8_t* src = buf + offset;
+  memset(buf, 0xef, len);
+  generate(src, pitch, w, h, seed);
+  memcpy(copy, buf, len);
+  WebPMemoryWriter control = stock(src, w, h, (int)pitch, q, 0);
+  assert(WebPDecodeRGBAInto(control.mem, control.size, ref, bytes, 4 * w));
+  const size_t limits[] = {0, 131072, WLL_DEFAULT_CACHE_LIMIT};
+  assert(!wll_encoder_set_cache_limit(enc, limits[seed % 3]));
+  assert(!wll_decoder_set_cache_limit(dec, limits[(seed + 1) % 3]));
+  uint8_t* data = NULL;
+  size_t size = 0;
+  const int workers[] = {1, 0, 2 + seed % 15};
+  for (int i = 0; i < 3; i++) {
+    assert(!wll_encoder_set_threads(enc, workers[i]));
+    assert(!wll_decoder_set_threads(dec, workers[i]));
+    uint8_t* next = NULL;
+    size_t n = 0;
+    assert(!wll_encoder_encode_lossy(enc, src, w, h, pitch, q, &next, &n));
+    if (!i) {
+      data = next;
+      size = n;
+      assert(WebPDecodeRGBAInto(data, size, tmp, bytes, 4 * w));
+      assert(!memcmp(ref, tmp, bytes));
+      for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+          assert(src[y * pitch + 4 * x + 3] == tmp[4 * (y * w + x) + 3]);
+    } else {
+      assert(size == n && !memcmp(data, next, n));
+      wll_free(next);
+    }
+    check_decode(dec, data, size, ref, w, h, seed + i);
+    check_decode(dec, control.mem, control.size, ref, w, h, seed + i + 1);
+  }
+  WebPMemoryWriterClear(&control);
+  wll_free(data);
+  if (extra) {
+    control = stock(src, w, h, (int)pitch, q, seed + 1);
+    assert(WebPDecodeRGBAInto(control.mem, control.size, ref, bytes, 4 * w));
+    check_decode(dec, control.mem, control.size, ref, w, h, seed);
+    WebPMemoryWriterClear(&control);
+  }
+  assert(!memcmp(buf, copy, len));
+  free(tmp);
+  free(ref);
+  free(copy);
+  free(buf);
+}
+
+static void batch(int k) {
+  wll_encoder* enc = wll_encoder_new();
+  wll_decoder* dec = wll_decoder_new();
+  assert(enc && dec);
+  uint8_t p[4] = {1, 2, 3, 4};
+  uint8_t* data = p;
+  size_t size = 4;
+  assert(wll_encoder_encode_lossy(enc, p, 1, 1, 4, 101, &data, &size) ==
+         WLL_ERR_INVALID_ARG);
+  assert(!data && !size);
+  assert(wll_encode_lossy_rgba(p, 1, 1, 3, 75, &data, &size) ==
+         WLL_ERR_INVALID_ARG);
+  assert(wll_encode_lossy_rgba(p, 1, 16384, 4, 75, &data, &size) ==
+         WLL_ERR_INVALID_ARG);
+  assert(wll_encode_lossy_rgba(p, 1, 1, 4, -1, &data, &size) ==
+         WLL_ERR_INVALID_ARG);
+  const int widths[] = {1,   2,   3,   4,   7,   8,   9,  15,  16,
+                        17,  31,  32,  33,  63,  64,  65, 123, 128,
+                        129, 255, 256, 257, 353, 401, 512};
+  const int count = (int)(sizeof(widths) / sizeof(widths[0]));
+  for (int j = 0; j < 110; ++j) {
+    const int seed = k * 110 + j;
+    int w = widths[seed % count],
+        h = widths[((seed * 17) + (seed / count) * 7) % count];
+    if (j == 7) {
+      w = 16383;
+      h = k + 1;
+    }
+    if (j == 8) {
+      h = 16383;
+      w = k + 1;
+    }
+    if (j == 9) {
+      w = 387;
+      h = 349;
+    }
+    check_case(enc, dec, w, h, seed % 101, seed, 1);
+  }
+  wll_encoder_free(enc);
+  wll_decoder_free(dec);
+}
+
+int main(int argc, char** argv) {
+  dispatch_apply(3, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0),
+                 ^(size_t k) {
+                   batch((int)k);
+                 });
+  puts(
+      "Verified 990 lossy encodes and 2310 padded decodes across three "
+      "concurrent callers.");
+  if (argc > 1 && !strcmp(argv[1], "--large")) {
+    wll_encoder* enc = wll_encoder_new();
+    wll_decoder* dec = wll_decoder_new();
+    check_case(enc, dec, 2049, 2049, 75, 8, 0);
+    check_case(enc, dec, 4097, 1031, 91, 5, 0);
+    wll_encoder_free(enc);
+    wll_decoder_free(dec);
+    puts("Verified two additional multi-stripe images.");
+  }
+  return 0;
+}

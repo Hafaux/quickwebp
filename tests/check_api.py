@@ -51,7 +51,7 @@ for settings in (
             with raises(RuntimeError):
                 pool.submit(codec.encode, b"RGBA", 1, 1).result()
         with raises(ValueError):
-            codec.encode(b"RGBA", 1, 1, mode="lossy")
+            codec.encode(b"RGBA", 1, 1, mode="unknown")
         with raises(ValueError):
             codec.encode(b"RGBA", 2, 1)
         with raises(TypeError):

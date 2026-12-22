@@ -1,0 +1,172 @@
+/* Copyright 2010 Google Inc. All Rights Reserved.
+ * Adapted for QuickWebP. See third_party/libwebp/COPYING and PATENTS. */
+
+// Include the two VP8 translation units that expose private parsing and
+// reconstruction helpers. Only our probability parser replaces a function.
+#include <limits.h>
+#include <stdatomic.h>
+
+#include "lossy/codec.h"
+#include "lossy/parallel.h"
+#include "src/dec/vp8_dec.c"
+
+#include "lossy/probabilities.h"
+#include "lossy/reader.h"
+#include "lossy/transitions.h"
+#include "lossy/coefficients.h"
+#include "lossy/pipeline.h"
+
+static wll_status map_status(VP8StatusCode status) {
+  switch (status) {
+    case VP8_STATUS_OK:
+      return WLL_OK;
+    case VP8_STATUS_OUT_OF_MEMORY:
+      return WLL_ERR_OUT_OF_MEMORY;
+    case VP8_STATUS_UNSUPPORTED_FEATURE:
+      return WLL_ERR_UNSUPPORTED;
+    default:
+      return WLL_ERR_INVALID_DATA;
+  }
+}
+
+wll_status qw_vp8_info(const uint8_t* data, size_t size, int* width,
+                       int* height) {
+  WebPBitstreamFeatures f;
+  const VP8StatusCode status = WebPGetFeatures(data, size, &f);
+  if (status != VP8_STATUS_OK) return map_status(status);
+  if (f.has_animation || f.format != 1) return WLL_ERR_UNSUPPORTED;
+  if (width) *width = f.width;
+  if (height) *height = f.height;
+  return WLL_OK;
+}
+
+static wll_status get_mask(wll_decoder* dec, int workers, const uint8_t* data,
+                           size_t n, uint8_t* out, int w, int h) {
+  const size_t pixels = (size_t)w * h;
+  const int compressed = data[0] & 1;
+  const int filter = (data[0] >> 2) & 3;
+  const uint8_t* src = data + 1;
+  if (compressed) {
+    wll_status status = qw_decode_mask(dec, workers, src, n - 1, out, w, h);
+    if (status != WLL_OK) return status;
+    // The alpha plane is stored as the green channel of a VP8L image.
+    size_t i = 0;
+    for (; i + 16 <= pixels; i += 16) {
+      const uint8x16x4_t rgba = vld4q_u8(out + 4 * i);
+      vst1q_u8(out + i, rgba.val[1]);
+    }
+    for (; i < pixels; ++i) out[i] = out[4 * i + 1];
+    src = out;
+  }
+  if (filter) {
+    VP8FiltersInit();
+    for (int y = 0; y < h; ++y)
+      WebPUnfilters[filter](y ? out + (y - 1) * w : NULL, src + y * w,
+                            out + y * w, w);
+  }
+  return WLL_OK;
+}
+
+static wll_status render(wll_decoder* dec, wll_mem* mem, int threads,
+                         const WebPHeaderStructure* hdr, VP8Decoder* d,
+                         VP8Io* io, uint8_t* dst, int stride) {
+  const int w = io->width, h = io->height;
+  const uint8_t* alpha = hdr->alpha_data;
+  const size_t alpha_size = hdr->alpha_data_size;
+  const size_t pixels = (size_t)w * h;
+  if (alpha && (alpha_size < 2 || (alpha[0] & 0xe2) ||
+                (!(alpha[0] & 1) && alpha_size - 1 < pixels)))
+    return WLL_ERR_INVALID_DATA;
+
+  // A raw, unfiltered mask can be copied straight out of the ALPH chunk.
+  const int unpack = alpha && (alpha[0] & 15);
+  uint8_t* mask =
+      unpack ? wll_mem_alloc(mem, pixels * ((alpha[0] & 1) ? 4 : 1)) : NULL;
+  if (unpack && !mask) return WLL_ERR_OUT_OF_MEMORY;
+  Lookup* table =
+      hdr->compressed_size >= 4800 ? wll_mem_alloc(mem, sizeof(Lookup)) : NULL;
+  const int concurrent = threads > 1 && d->mb_h >= 3 && d->mb_w * d->mb_h >= 80;
+  const size_t count = (BUFFER - 1) * d->mb_w;
+  uint8_t* ring =
+      concurrent
+          ? wll_mem_alloc(mem, count * (sizeof(VP8MBData) + sizeof(VP8FInfo)))
+          : NULL;
+
+  // All shared allocations are complete. Until the join, the lossless
+  // worker has exclusive access to dec and its work buffer cache.
+  __block wll_status status = WLL_OK;
+  dispatch_queue_t q = unpack && threads >= 3 && pixels >= 4096
+                           ? qw_queue("quickwebp.decode.alpha")
+                           : NULL;
+  const int mask_workers = q ? 1 : 0;
+  if (q)
+    dispatch_async(q, ^{
+      status = get_mask(dec, mask_workers, alpha, alpha_size, mask, w, h);
+    });
+  if (table) build_table(d, table);
+  const int ok = pipeline(d, io, threads - mask_workers, table, ring);
+  if (q) {
+    dispatch_sync(q, ^{
+                  });
+    dispatch_release(q);
+  } else if (ok && unpack)
+    status = get_mask(dec, threads, alpha, alpha_size, mask, w, h);
+
+  if (!ok) status = WLL_ERR_INVALID_DATA;
+  if (status == WLL_OK && alpha) {
+    WebPInitAlphaProcessing();
+    WebPDispatchAlpha(unpack ? mask : alpha + 1, w, w, h, dst + 3, stride);
+  }
+  wll_mem_free(mem, ring);
+  wll_mem_free(mem, table);
+  wll_mem_free(mem, mask);
+  return status;
+}
+
+wll_status qw_vp8_decode(wll_decoder* dec, wll_mem* mem, int workers,
+                         const uint8_t* data, size_t size, uint8_t* dst, int w,
+                         int h, size_t stride) {
+  WebPHeaderStructure hdr = {
+      .data = data, .data_size = size, .have_all_data = 1};
+  const VP8StatusCode parsed = WebPParseHeaders(&hdr);
+  if (parsed != VP8_STATUS_OK) return map_status(parsed);
+  if (hdr.is_lossless) return WLL_ERR_UNSUPPORTED;
+  if (!dst || w < 1 || h < 1 || w > WLL_LOSSY_MAX_DIMENSION ||
+      h > WLL_LOSSY_MAX_DIMENSION || stride < (size_t)w * 4 || stride > INT_MAX)
+    return WLL_ERR_INVALID_ARG;
+  VP8Io io;
+  WebPDecBuffer out;
+  WebPDecParams params = {0};
+  if (!VP8InitIo(&io) || !WebPInitDecBuffer(&out)) return WLL_ERR_UNSUPPORTED;
+  io.data = data + hdr.offset;
+  io.data_size = hdr.compressed_size;
+  out.colorspace = MODE_RGBA;
+  out.is_external_memory = 1;
+  out.width = w;
+  out.height = h;
+  out.u.RGBA.rgba = dst;
+  out.u.RGBA.stride = (int)stride;
+  out.u.RGBA.size = stride * (h - 1) + (size_t)w * 4;
+  params.output = &out;
+  WebPInitCustomIo(&params, &io);
+  VP8Decoder* d = VP8New();
+  if (!d) return WLL_ERR_OUT_OF_MEMORY;
+  wll_status status;
+  if (!VP8GetHeaders(d, &io))
+    status = map_status(VP8Status(d));
+  else if (io.width != w || io.height != h)
+    status = WLL_ERR_INVALID_ARG;
+  else {
+    status = map_status(VP8EnterCritical(d, &io));
+    if (status == WLL_OK) {
+      if (VP8InitFrame(d, &io))
+        status = render(dec, mem, workers, &hdr, d, &io, dst, (int)stride);
+      else
+        status = map_status(VP8Status(d));
+      if (!VP8ExitCritical(d, &io)) status = WLL_ERR_INVALID_DATA;
+    }
+  }
+  VP8Delete(d);
+  WebPFreeDecBuffer(&out);
+  return status;
+}

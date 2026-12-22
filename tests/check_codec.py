@@ -1,6 +1,8 @@
 """Exercise the local codec with synthetic images and optional reference files."""
 
 import argparse
+import hashlib
+import random
 import sys
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -10,6 +12,77 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE if (HERE / "quickwebp.py").is_file() else HERE.parent
 sys.path.insert(0, str(ROOT))
 import quickwebp  # noqa: E402
+
+
+def lossy(codec):
+    # Golden hashes of RGBA after encoding with libwebp 1.6.0 method 0 and
+    # decoding with WebPDecodeRGBAInto. This also checks the x64 SIMD ports.
+    cases = (
+        (1, 1, 0, "7d344164a9a6284ee81dc0624a9c13457bf53284e1f6e2861f13f0b2ecdc4713"),
+        (
+            7,
+            19,
+            100,
+            "298dbb612af44dd021463bd476baa475281f36c33223632935e4c6df60092dc0",
+        ),
+        (
+            32,
+            40,
+            25,
+            "6c4081aa37b3f7e67c338d2f0b26bd3a7f6484ccf5d8aeb3de65a54c0647ecf0",
+        ),
+        (
+            191,
+            113,
+            90,
+            "ad5321eca8d74d90459dc8d8843297d401ac65b67f3ccf5b6b0c775feae0b1d5",
+        ),
+        (
+            269,
+            131,
+            53,
+            "98462db6e6bce37d199c01a80c8261929c6f2c23caac66814fab5c378c31d648",
+        ),
+        (
+            389,
+            319,
+            75,
+            "fe4aab81cf0a8edc373f9088d2c31ff8a268b80949b4e2cc92fac70f9f554e2a",
+        ),
+    )
+    results = []
+    for j, (w, h, quality, expected) in enumerate(cases):
+        raw = bytearray(random.Random(1420 + j).randbytes(w * h * 4))
+        if not j % 2:
+            raw[3::4] = b"\xff" * (w * h)
+        if j == 5:
+            raw[3::4] = bytes((x // 12 * 30) & 255 for x in range(w)) * h
+        data = codec.encode(bytes(raw), w, h, mode="lossy", quality=quality)
+        if quality == 75:
+            assert data == codec.encode(bytes(raw), w, h, mode="lossy")
+        assert data[:4] == b"RIFF" and data[8:12] == b"WEBP" and b"VP8 " in data
+        assert len(data) == int.from_bytes(data[4:8], "little") + 8
+        out = bytearray(len(raw)) + b"\xc3" * 7
+        assert codec.decode_into(data, out) == (w, h)
+        assert out[-7:] == b"\xc3" * 7
+        assert out[:-7][3::4] == raw[3::4]
+        assert hashlib.sha256(out[:-7]).hexdigest() == expected, (j, w, h, quality)
+        assert codec.decode(data) == (w, h, out[:-7])
+        with unittest.TestCase().assertRaises(ValueError):
+            codec.decode(data, max_pixels=w * h - 1)
+        results.append(data)
+    for quality in (-1, 101, 2**40):
+        with unittest.TestCase().assertRaises(ValueError):
+            codec.encode(b"RGBA", 1, 1, mode="lossy", quality=quality)
+    for quality in (False, 50.0, "75"):
+        with unittest.TestCase().assertRaises(TypeError):
+            codec.encode(b"RGBA", 1, 1, mode="lossy", quality=quality)
+    for mode in ("fast", "compact"):
+        with unittest.TestCase().assertRaises(ValueError):
+            codec.encode(b"RGBA", 1, 1, mode=mode, quality=75)
+    with unittest.TestCase().assertRaises(ValueError):
+        codec.encode(b"RGBA" * 16384, 1, 16384, mode="lossy")
+    return results
 
 
 def roundtrip(codec, rgba, w, h):
@@ -28,6 +101,7 @@ def roundtrip(codec, rgba, w, h):
 def test(threads):
     cases = []
     with quickwebp.Codec(threads=threads) as codec:
+        cases.extend(lossy(codec))
         for i, (w, h) in enumerate(
             [
                 (1, 1),
@@ -52,7 +126,7 @@ def test(threads):
             with ThreadPoolExecutor(1) as pool:
                 pool.submit(codec.encode, b"ABCD", 1, 1).result()
     with unittest.TestCase().assertRaises(RuntimeError):
-        codec.decode(cases[0]["fast"])
+        codec.decode(cases[-1]["fast"])
     return cases
 
 
@@ -92,7 +166,8 @@ def main():
         cases = list(pool.map(test, (0, 1, 2, 3, 16)))
     assert all(c == cases[0] for c in cases)
     print(
-        "Verified both modes, parallel callers, output padding and ownership in five worker configurations.",
+        "Verified three modes, libwebp pixel hashes, parallel callers, output padding "
+        "and ownership in five worker configurations.",
         flush=True,
     )
     if args.reference:

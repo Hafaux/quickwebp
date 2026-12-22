@@ -1,0 +1,157 @@
+/* Copyright 2011 Google Inc. All Rights Reserved.
+ * Adapted for QuickWebP. See third_party/libwebp/COPYING and PATENTS. */
+#include <arm_neon.h>
+// All eight chroma blocks share a prediction. Transform them in parallel
+// with the same constants and asymmetric rounding as VP8FTransform.
+#define ANINL static inline __attribute__((always_inline))
+ANINL int16x8_t wsub(uint8x8_t a, uint8x8_t b) { return vreinterpretq_s16_u16(vsubl_u8(a, b)); }
+ANINL int16x8_t linpair(int16x8_t a, int16x8_t b, int B, int c, int shift) {
+  int32x4_t add = vdupq_n_s32(c);
+  int32x4_t u = vmlal_n_s16(add, vget_low_s16(a), 2217);
+  int32x4_t v = vmlal_high_n_s16(add, a, 2217);
+  u = vmlal_n_s16(u, vget_low_s16(b), B);
+  v = vmlal_high_n_s16(v, b, B);
+  if (shift == 9) return vcombine_s16(vshrn_n_s32(u, 9), vshrn_n_s32(v, 9));
+  return vcombine_s16(vshrn_n_s32(u, 16), vshrn_n_s32(v, 16));
+}
+ANINL void qforward(const uint8_t* restrict pix, const uint8_t* restrict ref,
+                    int16x8_t* restrict out) {
+  int16x8_t tmp[16];
+#pragma clang loop unroll(full)
+  for (int j = 0; j < 4; ++j) {
+    uint8x16x2_t a = {{vld1q_u8(pix + j * BPS), vld1q_u8(pix + (j + 4) * BPS)}};
+    uint8x16x2_t b = {{vld1q_u8(ref + j * BPS), vld1q_u8(ref + (j + 4) * BPS)}};
+    int16x8_t d[4];
+#pragma clang loop unroll(full)
+    for (int k = 0; k < 4; ++k) {
+      uint8x8_t idx = {0, 4, 8, 12, 16, 20, 24, 28};
+      idx = vadd_u8(idx, vdup_n_u8(k));
+      d[k] = wsub(vqtbl2_u8(a, idx), vqtbl2_u8(b, idx));
+    }
+    int16x8_t x0 = vaddq_s16(d[0], d[3]), x1 = vaddq_s16(d[1], d[2]);
+    int16x8_t x2 = vsubq_s16(d[1], d[2]), x3 = vsubq_s16(d[0], d[3]);
+    tmp[4 * j] = vshlq_n_s16(vaddq_s16(x0, x1), 3);
+    tmp[4 * j + 1] = linpair(x2, x3, 5352, 1812, 9);
+    tmp[4 * j + 2] = vshlq_n_s16(vsubq_s16(x0, x1), 3);
+    tmp[4 * j + 3] = linpair(x3, x2, -5352, 937, 9);
+  }
+#pragma clang loop unroll(full)
+  for (int k = 0; k < 4; ++k) {
+    int16x8_t x0 = vaddq_s16(tmp[k], tmp[k + 12]);
+    int16x8_t x1 = vaddq_s16(tmp[k + 4], tmp[k + 8]);
+    int16x8_t x2 = vsubq_s16(tmp[k + 4], tmp[k + 8]);
+    int16x8_t x3 = vsubq_s16(tmp[k], tmp[k + 12]);
+    x0 = vaddq_s16(x0, vdupq_n_s16(7));
+    out[k] = vshrq_n_s16(vaddq_s16(x0, x1), 4);
+    out[4 + k] =
+        vsubq_s16(linpair(x2, x3, 5352, 12000, 16), vreinterpretq_s16_u16(vtstq_s16(x3, x3)));
+    out[8 + k] = vshrq_n_s16(vsubq_s16(x0, x1), 4);
+    out[12 + k] = linpair(x3, x2, -5352, 51000, 16);
+  }
+}
+static __attribute__((noinline)) int outside(const uint8_t* v) {
+  uint8_t h[4][32] = {{0}};
+  for (int i = 0; i < 128; i += 4) {
+    h[0][v[i]]++;
+    h[1][v[i + 1]]++;
+    h[2][v[i + 2]]++;
+    h[3][v[i + 3]]++;
+  }
+  uint8x16_t peak = vdupq_n_u8(0);
+  for (int k = 0; k < 32; k += 16) {
+    uint8x16_t f = vaddq_u8(vld1q_u8(h[0] + k), vld1q_u8(h[1] + k));
+    uint8x16_t g = vaddq_u8(vld1q_u8(h[2] + k), vld1q_u8(h[3] + k));
+    peak = vmaxq_u8(peak, vaddq_u8(f, g));
+  }
+  return vmaxvq_u8(peak);
+}
+static int qhist(const uint8_t* restrict pix, const uint8_t* restrict ref) {
+  int16x8_t out[16];
+  uint8_t bins[128];
+  qforward(pix, ref, out);
+  uint8x16_t peak = vdupq_n_u8(0), c0 = peak, c1 = peak, c2 = peak, c31 = peak;
+#pragma clang loop unroll(full)
+  for (int i = 0; i < 16; i += 2) {
+    uint8x16_t abs8 =
+        vcombine_u8(vqmovun_s16(vabsq_s16(out[i])), vqmovun_s16(vabsq_s16(out[i + 1])));
+    uint8x16_t t = vshrq_n_u8(abs8, 3);
+    peak = vmaxq_u8(peak, t);
+    c0 = vsubq_u8(c0, vceqzq_u8(t));
+    c1 = vsubq_u8(c1, vceqq_u8(t, vdupq_n_u8(1)));
+    c2 = vsubq_u8(c2, vceqq_u8(t, vdupq_n_u8(2)));
+    c31 = vsubq_u8(c31, vceqq_u8(t, vdupq_n_u8(31)));
+    vst1q_u8(bins + i * 8, t);
+  }
+  int n0 = vaddvq_u8(c0), n1 = vaddvq_u8(c1), n2 = vaddvq_u8(c2), n31 = vaddvq_u8(c31);
+  // Four common bins usually account for most samples. If the remaining
+  // votes could beat the best of them, count all 32 bins to get the exact peak.
+  int highv = qw_max(qw_max(n0, n1), qw_max(n2, n31));
+  if (highv < 128 - n0 - n1 - n2 - n31) highv = outside(bins);
+  return 510 * vmaxvq_u8(peak) / highv;
+}
+ANINL int qfast_type(const uint8_t* p, uint32_t threshold) {
+  uint32x4_t a = vdupq_n_u32(0), b = a;
+  for (int i = 0; i < 16; i += 4, p += 4 * BPS) {
+    uint16x8_t dc = vpaddlq_u8(vld1q_u8(p));
+    dc = vpadalq_u8(dc, vld1q_u8(p + BPS));
+    dc = vpadalq_u8(dc, vld1q_u8(p + 2 * BPS));
+    dc = vpadalq_u8(dc, vld1q_u8(p + 3 * BPS));
+    uint32x4_t w = vpaddlq_u16(dc);
+    a = vaddq_u32(a, w);
+    b = vmlaq_u32(b, w, w);
+  }
+  unsigned m = vaddvq_u32(a);
+  return threshold * vaddvq_u32(b) < m * m;
+}
+typedef struct {
+  VP8EncIterator it;
+  int alphas[MAX_ALPHA + 1];
+  uint64_t alpha, uv_alpha;
+} Analysis;
+static void qsegment(Analysis* job) {
+  VP8EncIterator* it = &job->it;
+  _Alignas(32) uint8_t scratch[32];
+  const unsigned q = 8 + 9 * (int)it->enc->config->quality / 100;
+  do {
+    VP8IteratorImport(it, scratch);
+    VP8MakeChroma8Preds(it);
+    int dc = qhist(it->yuv_in + U_OFF_ENC, it->yuv_p + C8DC8);
+    int tm = qhist(it->yuv_in + U_OFF_ENC, it->yuv_p + C8TM8);
+    int peak = qw_max(dc, tm);
+    int a = qw_max(0, 255 - ((peak + 2) >> 2));
+    *it->mb = (VP8MBInfo){.type = qfast_type(it->yuv_in, q), .uv_mode = tm < dc, .alpha = a};
+    job->alphas[a]++;
+    job->alpha += a;
+    job->uv_alpha += peak;
+  } while (VP8IteratorNext(it));
+}
+
+// In this pass imported edges come from the original picture, so stripes
+// can be processed independently. VP8IteratorInit resets shared buffers and
+// must run on the caller before launching any stripes.
+static int analysis(VP8Encoder* enc, int threads) {
+  const int h = enc->mb_h, n = h * enc->mb_w;
+  const int k = qw_min(h, qw_workers(threads, n, 32));
+  Analysis* a = calloc(k, sizeof *a);
+  if (!a) return 0;
+  for (int i = 0; i < k; ++i) {
+    VP8EncIterator* it = &a[i].it;
+    const int first = h * i / k;
+    VP8IteratorInit(enc, it);
+    VP8IteratorSetRow(it, first);
+    VP8IteratorSetCountDown(it, (h * (i + 1) / k - first) * enc->mb_w);
+  }
+  qw_apply(k, ^(size_t i) {
+    qsegment(a + i);
+  });
+  for (int i = 1; i < k; ++i) {
+    for (int j = 0; j <= MAX_ALPHA; ++j) a->alphas[j] += a[i].alphas[j];
+    a->alpha += a[i].alpha;
+    a->uv_alpha += a[i].uv_alpha;
+  }
+  enc->alpha = (int)(a->alpha / n);
+  enc->uv_alpha = (int)(a->uv_alpha / n);
+  AssignSegments(enc, a->alphas);
+  free(a);
+  return 1;
+}

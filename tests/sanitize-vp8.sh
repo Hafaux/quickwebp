@@ -1,0 +1,29 @@
+#!/bin/sh
+# Build the independent reference in a separate Darwin symbol namespace.
+set -eu
+cd "$(dirname "$0")/.."
+. ./toolchain.sh
+base=.work/vp8/sanitizers
+mkdir -p "$base"
+python3 lossy/sources.py arm64 > "$base/codec.rsp"
+python3 lossy/sources.py arm64 --reference > "$base/reference.rsp"
+awk 'NF == 1 && $1 != "EXPORTS" { print "_" $1 }' workbench/windows/quickwebp.def > "$base/exports"
+compile() {
+  clang -mcpu=native -std=c11 -O2 -g -fblocks -D_DARWIN_C_SOURCE \
+    -I. -Inative -Ithird_party/libwebp -Ithird_party/libwebp/src \
+    -DWEBP_USE_THREAD -Wall -Wextra -Werror "$@"
+}
+compile -DNDEBUG -dynamiclib @"$base/reference.rsp" \
+  -Wl,-install_name,@rpath/libreference.dylib -o "$base/libreference.dylib"
+for sanitizer in address,undefined thread; do
+  name="libquick-${sanitizer%%,*}.dylib"
+  compile -DQUICKWEBP_VP8 -DPATCH_ONLY -DNDEBUG -dynamiclib \
+    -fsanitize="$sanitizer" -fno-sanitize-recover=all -fno-omit-frame-pointer \
+    "-Wl,-install_name,@rpath/$name,-exported_symbols_list,$base/exports" \
+    native/*.c bridge.c @"$base/codec.rsp" -o "$base/$name"
+  compile -fsanitize="$sanitizer" -fno-sanitize-recover=all -fno-omit-frame-pointer \
+    tests/native/lossy.c "$base/$name" "$base/libreference.dylib" \
+    -Wl,-rpath,@loader_path -o "$base/check-$sanitizer"
+  echo "Testing with $sanitizer"
+  TSAN_OPTIONS=halt_on_error=1 "$base/check-$sanitizer" "$@"
+done

@@ -30,6 +30,28 @@ int main(void) {
       if (memcmp(input + 4 * (y * 3 + x), output + 4 * rotated, 4)) return 3;
     }
   }
-  puts("Verified C linkage, encoding, decoding and 90-degree rotation.");
+  if (wll_encode_lossy_rgba(input, 3, 2, 12, 75, &bytes, &size) != WLL_OK)
+    return 4;
+  uint8_t* decoded = NULL;
+  int w, h;
+  if (wll_decode_rgba(bytes, size, &decoded, &w, &h) != WLL_OK ||
+      w != 3 || h != 2)
+    return 5;
+  ctx = qs_create(0, &api);
+  qs_command lossy = cmd;
+  lossy.src.data = bytes;
+  lossy.src.length = size;
+  ok = ctx && qs_blit(ctx, &lossy, &target) == QS_OK;
+  if (ctx) qs_destroy(ctx);
+  wll_free(bytes);
+  if (!ok) return 6;
+  for (int i = 0; i < 6; ++i) {
+    const int rotated = (i % 3) * 2 + 1 - i / 3;
+    if (memcmp(decoded + 4 * i, output + 4 * rotated, 4) ||
+        decoded[4 * i + 3] != input[4 * i + 3])
+      return 7;
+  }
+  wll_free(decoded);
+  puts("Verified C linkage, VP8 and VP8L encoding, decoding and 90-degree rotation.");
   return 0;
 }

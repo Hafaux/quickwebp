@@ -13,6 +13,9 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 PROJECT = HERE.parent.parent
+sys.path.insert(0, str(PROJECT))
+from lossy.sources import UPSTREAM, sources  # noqa: E402
+
 SIMDE = "2a00b791016f71a2f49e2a51553e53987ad28a58"
 BLOCKS = "20b4c8b2e168a20a661edf8ce9c2bcc6dc79793b"
 PYWIN = "0eb85c2dfccccf1b17352de4c397f69194035b7d37149eacc16f1147d93de3b8"
@@ -165,6 +168,16 @@ def main():
         "-static-libclosure",
         "-DBlocksRuntime_STATIC",
         "-DPATCH_ONLY",
+        "-DQUICKWEBP_VP8",
+        "-DWEBP_USE_THREAD",
+        "-DNDEBUG",
+        "-flto",
+        "-I",
+        PROJECT,
+        "-I",
+        UPSTREAM,
+        "-I",
+        UPSTREAM / "src",
         "-D_WIN32_WINNT=0x0601",
         "-I",
         HERE,
@@ -176,6 +189,7 @@ def main():
         HERE / "quickwebp.def",
         HERE / "threads.c",
         *sorted(src.glob("*.c")),
+        *sources(args.isa),
         blocks / "runtime.c",
         blocks / "data.c",
         PROJECT / "bridge.c",
@@ -232,6 +246,9 @@ def main():
     for srcpath, name in [
         (PROJECT / "LICENSE", "LICENSE"),
         (PROJECT / "NOTICE", "NOTICE"),
+        (UPSTREAM / "COPYING", "libwebp-LICENSE.txt"),
+        (UPSTREAM / "PATENTS", "libwebp-PATENTS.txt"),
+        (UPSTREAM / "AUTHORS", "libwebp-AUTHORS.txt"),
         (simde / "COPYING", "SIMDe-LICENSE.txt"),
         (blocks / "LICENSE", "BlocksRuntime-LICENSE.txt"),
         (src / "wll.h", "wll.h"),

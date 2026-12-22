@@ -1,4 +1,4 @@
-"""Lossless still WebP for packed RGBA8 on Apple Silicon or Windows x64. One codec per thread."""
+"""Still WebP for packed RGBA8 on Apple Silicon or Windows x64. One codec per thread."""
 
 import ctypes as C
 from pathlib import Path
@@ -43,6 +43,25 @@ for _symbol, _result, _args in [
     _fn = getattr(_lib, _symbol)
     _fn.restype = _result
     _fn.argtypes = _args
+
+
+def _encode_mode(mode, quality, width, height):
+    """Translate the public modes to the in-memory bridge and validate shared limits."""
+    if mode == "lossy":
+        if width > 16383 or height > 16383:
+            raise ValueError("Lossy WebP dimensions cannot exceed 16383")
+        if quality is None:
+            quality = 75
+        if type(quality) is not int:
+            raise TypeError("quality must be an integer")
+        if not 0 <= quality <= 100:
+            raise ValueError("quality must be between 0 and 100")
+        return 256 + quality
+    if mode not in ("fast", "compact"):
+        raise ValueError("mode must be 'fast', 'compact' or 'lossy'")
+    if quality is not None:
+        raise ValueError("quality requires mode='lossy'")
+    return int(mode == "compact")
 
 
 class Codec:
@@ -90,9 +109,13 @@ class Codec:
         self.close()
 
     def encode(
-        self, rgba: bytes, width: int, height: int, *, mode: str = "fast"
+        self, rgba: bytes, width: int, height: int, *, mode: str = "fast", quality=None
     ) -> bytes:
-        """Encode packed, unpremultiplied RGBA. Retain all RGB values under transparency."""
+        """Encode packed, unpremultiplied RGBA.
+
+        Fast and compact preserve all bytes. Lossy takes integer quality 0..100
+        (default 75), preserves alpha and can change RGB even at quality 100.
+        """
         self._check()
         if type(rgba) is not bytes or type(width) is not int or type(height) is not int:
             raise TypeError("Expected bytes and two integer dimensions")
@@ -102,9 +125,7 @@ class Codec:
             and len(rgba) == 4 * width * height
         ):
             raise ValueError("Invalid RGBA dimensions or byte count")
-        if mode not in ("fast", "compact"):
-            raise ValueError("mode must be 'fast' or 'compact'")
-        level = int(mode == "compact")
+        level = _encode_mode(mode, quality, width, height)
         out = _ptr()
         n = _lib.encode_image(self._ctx, level, rgba, width, height, C.byref(out))
         if not n:
@@ -122,7 +143,7 @@ class Codec:
             raise TypeError("max_pixels must be an integer")
         w, h = _int(), _int()
         if _lib.wll_get_info(data, len(data), C.byref(w), C.byref(h)):
-            raise ValueError("Expected a lossless still WebP")
+            raise ValueError("Expected a still WebP")
         width, height = w.value, h.value
         if width * height > max_pixels:
             raise ValueError("Image exceeds max_pixels")

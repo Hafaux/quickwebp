@@ -1,4 +1,4 @@
-"""Straight RGBA8 surfaces, ordered drawing and lossless WebP sprite sheets.
+"""Straight RGBA8 surfaces, ordered drawing and WebP sprite sheets.
 
 Each drawing operation is synchronous. Supply exclusive access to a mutable
 target and leave sources unchanged until the call returns. Keep one Batch per
@@ -196,12 +196,20 @@ if _webp:
         C.POINTER(_ptr),
         C.POINTER(_size),
     )
+    _encode_lossy = _signature(
+        _codec,
+        "wll_encoder_encode_lossy",
+        _int,
+        *_encode.argtypes[:5],
+        _int,
+        *_encode.argtypes[5:],
+    )
     _release = _signature(_codec, "wll_free", None, _ptr)
 
 
 def _require_codec():
     if _webp is None:
-        raise RuntimeError("Build or install QuickWebP for lossless WebP I/O")
+        raise RuntimeError("Build or install QuickWebP for WebP I/O")
 
 
 def _check(status):
@@ -214,7 +222,7 @@ def _check(status):
     raise ValueError(
         {
             1: "Invalid dimensions, command or border",
-            3: "Invalid lossless WebP",
+            3: "Invalid WebP",
             4: "Source and target overlap. Make a separate copy of the source.",
             5: "The packer could not fit these sprites on one sheet",
         }.get(status, "Sprite operation failed")
@@ -289,7 +297,7 @@ def _webp_size(data, limit):
         raise TypeError("max_pixels must be an integer")
     w, h = _int(), _int()
     if _codec.wll_get_info(data, len(data), C.byref(w), C.byref(h)):
-        raise ValueError("Expected a lossless still WebP")
+        raise ValueError("Expected a still WebP")
     if w.value * h.value > limit:
         raise ValueError("Image exceeds max_pixels")
     return w.value, h.value
@@ -360,7 +368,7 @@ def _source(src):
     if type(src) is bytes:
         return WebP(src)
     if not isinstance(src, (Surface, WebP)):
-        raise TypeError("Expected a Surface, WebP or lossless WebP bytes")
+        raise TypeError("Expected a Surface, WebP or still WebP bytes")
     return src
 
 
@@ -532,12 +540,11 @@ class Surface(_Source):
     def from_webp(cls, data, *, max_pixels=32_000_000, threads=0):
         return WebP(data, max_pixels=max_pixels).decode(threads=threads)
 
-    def to_webp(self, *, mode="fast", threads=0):
-        """Encode directly from this buffer using a per-thread QuickWebP encoder."""
+    def to_webp(self, *, mode="fast", quality=None, threads=0):
+        """Encode the strided surface directly. Lossy color uses quality 0..100."""
         _require_codec()
         _integer(threads, "threads", 0, 16)
-        if mode not in ("fast", "compact"):
-            raise ValueError("Use fast or compact mode")
+        level = _webp._encode_mode(mode, quality, self.width, self.height)
         if not hasattr(_local, "encoder"):
             ptr = _encoder_new()
             if not ptr:
@@ -553,19 +560,16 @@ class Surface(_Source):
             _check(_set_limit(ptr, 32 << 20))
         enc = _local.encoder.ptr
         _check(_set_threads(enc, threads))
-        _check(_set_level(enc, 0 if mode == "fast" else 2))
         result, n = _ptr(), _size()
-        _check(
-            _encode(
-                enc,
-                self._view.data,
-                self.width,
-                self.height,
-                self.stride,
-                C.byref(result),
-                C.byref(n),
-            )
-        )
+        args = (enc, self._view.data, self.width, self.height, self.stride)
+        if level >= 256:
+            status = _encode_lossy(*args, level - 256, C.byref(result), C.byref(n))
+            if status == 5:
+                raise ValueError("Image exceeds a VP8 partition size limit")
+            _check(status)
+        else:
+            _check(_set_level(enc, 2 if level else 0))
+            _check(_encode(*args, C.byref(result), C.byref(n)))
         try:
             return C.string_at(result, n.value)
         finally:
@@ -837,7 +841,7 @@ class Atlas:
 
     @classmethod
     def from_metadata(cls, image, metadata):
-        """Pair a sheet or lossless WebP with a metadata dictionary or JSON."""
+        """Pair a sheet or still WebP with a metadata dictionary or JSON."""
         if isinstance(metadata, (str, bytes, bytearray)):
             metadata = json.loads(metadata)
             if not isinstance(metadata, dict):
@@ -1038,9 +1042,10 @@ class Atlas:
         out = Surface(*self.frames[name].original_size)
         return self.draw(out, name, blend="copy")
 
-    def export(self, *, mode="fast", threads=0):
-        """Return (lossless WebP bytes, JSON bytes) for this sheet."""
-        return self.image.to_webp(mode=mode, threads=threads), self.metadata_json()
+    def export(self, *, mode="fast", quality=None, threads=0):
+        """Return (WebP bytes, JSON bytes). Lossless by default."""
+        webp = self.image.to_webp(mode=mode, quality=quality, threads=threads)
+        return webp, self.metadata_json()
 
     def metadata_json(self):
         """Write compact JSON bytes with the same keys and order as metadata()."""

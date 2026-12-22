@@ -1,0 +1,20 @@
+/* Internal interfaces between the lossless and lossy parts of QuickWebP. */
+#ifndef QUICKWEBP_VP8_CODEC_H
+#define QUICKWEBP_VP8_CODEC_H
+
+#include "native/mem.h"
+#include "native/wll.h"
+
+wll_status qw_vp8_encode(wll_mem* mem, int workers, const uint8_t* rgba,
+                         int width, int height, size_t stride, int quality,
+                         uint8_t** out, size_t* out_size);
+wll_status qw_vp8_info(const uint8_t* data, size_t size, int* width,
+                       int* height);
+wll_status qw_vp8_decode(wll_decoder* dec, wll_mem* mem, int workers,
+                         const uint8_t* data, size_t size, uint8_t* rgba,
+                         int width, int height, size_t stride);
+/* A compressed ALPH chunk omits the usual five-byte VP8L header. */
+wll_status qw_decode_mask(wll_decoder* dec, int workers, const uint8_t* data,
+                          size_t size, uint8_t* rgba, int width, int height);
+
+#endif

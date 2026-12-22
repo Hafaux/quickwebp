@@ -51,6 +51,8 @@ def distribute(variants, dest, compare):
                     "check_link.c",
                     "LICENSE",
                     "NOTICE",
+                    "libwebp-PATENTS.txt",
+                    "libwebp-AUTHORS.txt",
                     *[
                         p.name
                         for p in src.iterdir()

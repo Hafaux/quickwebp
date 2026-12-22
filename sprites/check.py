@@ -1155,6 +1155,9 @@ def invalid():
     fail(s.blit, Surface(1, 1), extrude=1)
     fail(s.blit, Surface(1, 1), x=2**31)
     fail(WebP, s.to_webp(), max_pixels=5)
+    fail(s.to_webp, mode="lossy", quality=101)
+    fail(s.to_webp, mode="compact", quality=60)
+    fail(s.to_webp, mode="lossy", quality=True)
     fail(pack, {"x": s}, max_size=(2, 2))
     fail(pack, {"x": s}, strategy="unknown")
     fail(pack, {})
@@ -1169,6 +1172,22 @@ def invalid():
 
 
 def export_checks():
+    # A view with both an unaligned base and row padding should encode
+    # exactly like its packed copy. Compositing a VP8 source must sample the
+    # same pixels as explicitly decoding the source before drawing.
+    backing = bytearray(random.Random(83).randbytes(205 * 37))
+    view = Surface(49, 37, memoryview(backing)[1:], stride=205).view((3, 5, 43, 29))
+    packed = Surface(43, 29, view.rgba())
+    for quality in (0, 75, 100):
+        blob = view.to_webp(mode="lossy", quality=quality)
+        assert blob == packed.to_webp(mode="lossy", quality=quality, threads=1)
+        decoded = Surface.from_webp(blob)
+        assert decoded.rgba()[3::4] == view.rgba()[3::4]
+        for angle in (0, 90, 153):
+            cmd = dict(rotate=angle, opacity=178)
+            a = Batch(61, 58).blit(blob, 3, 7, **cmd).render()
+            b = Batch(61, 58).blit(decoded, 3, 7, **cmd).render()
+            assert a.rgba() == b.rgba()
     names = (
         "",
         "hero",
@@ -1206,6 +1225,12 @@ def export_checks():
                 for key in names:
                     assert copy.extract(key).rgba() == atlas.extract(key).rgba()
                 checks += 1
+        blob, buf = atlas.export(mode="lossy", quality=87)
+        assert buf == answer
+        assert blob == atlas.image.to_webp(mode="lossy", quality=87, threads=1)
+        copy = qs.Atlas.from_metadata(blob, buf)
+        for key in names:
+            assert copy.extract(key).rgba()[3::4] == atlas.extract(key).rgba()[3::4]
         public = qs.Atlas(atlas.image, dict(atlas.frames))
         assert public.metadata_json() == answer
     # Exercise all decimal widths, including the largest allowed coordinate.

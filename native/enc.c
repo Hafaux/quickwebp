@@ -15,6 +15,9 @@
 #include "timing.h"
 #include "transforms.h"
 #include "wll.h"
+#ifdef QUICKWEBP_VP8
+#include "lossy/codec.h"
+#endif
 
 #ifdef WLL_TIMING
 #include <stdio.h>
@@ -1112,5 +1115,21 @@ wll_status wll_encode_rgba(const uint8_t* rgba, int width, int height,
   wll_mem_release(&mem);
   return status;
 }
+
+#ifdef QUICKWEBP_VP8
+wll_status wll_encoder_encode_lossy(wll_encoder* enc, const uint8_t* rgba,
+                                    int width, int height, size_t stride,
+                                    int quality, uint8_t** out, size_t* out_size) {
+  if (!enc) return WLL_ERR_INVALID_ARG;
+  return qw_vp8_encode(&enc->mem, enc->workers, rgba, width, height, stride,
+                       quality, out, out_size);
+}
+
+wll_status wll_encode_lossy_rgba(const uint8_t* rgba, int width, int height,
+                                 size_t stride, int quality, uint8_t** out,
+                                 size_t* out_size) {
+  return qw_vp8_encode(NULL, 1, rgba, width, height, stride, quality, out, out_size);
+}
+#endif
 
 void wll_free(void* p) { free(p); }

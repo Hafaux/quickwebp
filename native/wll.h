@@ -2,13 +2,9 @@
  * Modified for QuickWebP on Apple Silicon.
  * SPDX-License-Identifier: Apache-2.0 */
 
-/* wll: WebP lossless encoder.
- *
- * Encodes 8-bit RGBA as a lossless WebP (VP8L) file. All four channels are
- * preserved exactly, including the RGB values of fully transparent pixels.
- * There is deliberately no mode that alters invisible pixels (libwebp's
- * default, !exact): callers rely on bit-exact output.
- */
+/* QuickWebP still-image codec. The original VP8L entry points preserve
+ * every RGBA byte, including the colors of fully transparent pixels.
+ * The explicit lossy entry points use VP8 for color and preserve alpha. */
 #ifndef WLL_H
 #define WLL_H
 #define QUICKWEBP_NATIVE 1
@@ -21,6 +17,7 @@ extern "C" {
 #endif
 
 #define WLL_MAX_DIMENSION 16384
+#define WLL_LOSSY_MAX_DIMENSION 16383
 
 typedef enum {
   WLL_OK = 0,
@@ -28,6 +25,7 @@ typedef enum {
   WLL_ERR_OUT_OF_MEMORY,
   WLL_ERR_INVALID_DATA, /* decoding: corrupt or truncated file */
   WLL_ERR_UNSUPPORTED,  /* decoding: WebP features this decoder lacks */
+  WLL_ERR_LIMIT,        /* encoding: VP8 bitstream size limit */
 } wll_status;
 
 /* Encodes non-premultiplied RGBA pixels (byte order R, G, B, A; rows `stride`
@@ -60,11 +58,21 @@ wll_status wll_encoder_encode(wll_encoder* enc, const uint8_t* rgba, int width,
                               int height, size_t stride, uint8_t** out,
                               size_t* out_size);
 
+/* Lossy VP8, straight RGBA input, integer quality 0..100. Even quality
+ * 100 uses 4:2:0 and may change RGB. Alpha is always exact. Dimensions
+ * must be 1..WLL_LOSSY_MAX_DIMENSION. Free output with wll_free().
+ * These calls leave the lossless level unchanged. */
+wll_status wll_encoder_encode_lossy(wll_encoder* enc, const uint8_t* rgba,
+                                    int width, int height, size_t stride,
+                                    int quality, uint8_t** out, size_t* out_size);
+wll_status wll_encode_lossy_rgba(const uint8_t* rgba, int width, int height,
+                                 size_t stride, int quality, uint8_t** out,
+                                 size_t* out_size);
+
 /* Decoding.
  *
- * The decoder reads lossless WebP still images, with all lossless features
- * and in the simple or extended (VP8X) format; metadata chunks are
- * ignored. Lossy and animated files return WLL_ERR_UNSUPPORTED.
+ * The decoder reads VP8 and VP8L still images in the simple or extended
+ * (VP8X) format. Metadata is ignored. Animated files are unsupported.
  * This experimental build has been tested on valid bitstreams. */
 
 /* Reads the dimensions of a WebP file. */

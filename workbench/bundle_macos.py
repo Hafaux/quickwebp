@@ -18,6 +18,9 @@ from distribute import OUT, PROJECT, ROOT, digest, write
 FILES = (
     "LICENSE",
     "NOTICE",
+    "third_party/libwebp/COPYING",
+    "third_party/libwebp/PATENTS",
+    "third_party/libwebp/AUTHORS",
     "quickwebp.py",
     "quicksprites.py",
     "native/wll.h",
@@ -36,11 +39,13 @@ FILES = (
 
 def build(folder, baseline):
     """Keep package builds independent of the checkout's existing libraries."""
-    for path in ("native", "sprites"):
+    for path in ("native", "sprites", "lossy", "third_party"):
         shutil.copytree(
             ROOT / path, folder / path, ignore=shutil.ignore_patterns("__pycache__")
         )
+    (folder / "workbench/windows").mkdir(parents=True)
     for name in (
+        "workbench/windows/quickwebp.def",
         "bridge.c",
         "quickwebp.py",
         "quicksprites.py",
