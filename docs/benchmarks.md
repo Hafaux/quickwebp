@@ -1,5 +1,7 @@
 # Performance and correctness
 
+[Lossy WebP results for v0.3.0](presets.md) compare both presets with the previous release and Google’s encoder. They include CPU time, elapsed time, file sizes, color quality and decoding speed by input type.
+
 [Lossy WebP results for v0.2.0](lossy.md) cover saving and opening ordinary VP8 images, exact transparency, file sizes and where another decoder wins. The [lossy workbench](../workbench/vp8/README.md) contains the reproduction commands.
 
 ## Lossless and sprite measurements from v0.1.0

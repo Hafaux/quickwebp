@@ -1,4 +1,6 @@
-# Lossy WebP on Apple M6
+# Lossy WebP 0.2.0 on Apple M6
+
+See [the v0.3.0 measurements](presets.md) for the faster encoder and the new compact preset.
 
 QuickWebP 0.2.0 adds lossy still images with exact transparency. These measurements cover native in-memory calls at quality 75 on one 12-core M6 with 16 GB of RAM. [Download the interactive comparison](https://github.com/Hafaux/quickwebp/releases/download/v0.2.0/QuickWebP-results.html) or the [source and raw measurements](https://github.com/Hafaux/quickwebp/releases/download/v0.2.0/QuickWebP-benchmarks.zip).
 

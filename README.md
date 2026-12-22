@@ -2,7 +2,7 @@
 
 Encode and decode **lossy and lossless still WebP** and build sprite sheets from Python or C. All four modes preserve transparency exactly. Its lossless modes also preserve every color, including RGB under fully transparent pixels. QuickSprites packs, rotates, resizes and composites images in memory. The two libraries can also run independently.
 
-[Downloads](https://github.com/Hafaux/quickwebp/releases/latest) · [Codec guide](docs/codec.md) · [Sprite guide](sprites/README.md) · [Lossy results](docs/lossy.md) · [All benchmarks](docs/benchmarks.md) · [Tests](tests/README.md)
+[Downloads](https://github.com/Hafaux/quickwebp/releases/latest) · [Codec guide](docs/codec.md) · [Sprite guide](sprites/README.md) · [Lossy results](docs/presets.md) · [All benchmarks](docs/benchmarks.md) · [Tests](tests/README.md)
 
 | Packed sheet | Frames restored from the sheet |
 | :---: | :---: |
@@ -16,9 +16,9 @@ Download and extract a [release](https://github.com/Hafaux/quickwebp/releases/la
 
 | Platform | Download | Notes |
 | --- | --- | --- |
-| Apple Silicon | [Mac arm64](https://github.com/Hafaux/quickwebp/releases/download/v0.2.0/QuickWebP-Mac-arm64.zip) | M1 target, macOS 11 or later. Keep the hidden `.cache` folder. |
-| Apple M6 | [Mac M6](https://github.com/Hafaux/quickwebp/releases/download/v0.2.0/QuickWebP-Mac-M6.zip) | Optimized for the test machine, macOS 27.2 or later. |
-| Windows x64 | [Windows x64](https://github.com/Hafaux/quickwebp/releases/download/v0.2.0/QuickWebP-Windows-x64.zip) | 64-bit x86 Python selects AVX2, SSSE3 or SSE2. Keep `_qw_cpu.dll` and the subfolders. |
+| Apple Silicon | [Mac arm64](https://github.com/Hafaux/quickwebp/releases/download/v0.3.0/QuickWebP-Mac-arm64.zip) | M1 target, macOS 11 or later. Keep the hidden `.cache` folder. |
+| Apple M6 | [Mac M6](https://github.com/Hafaux/quickwebp/releases/download/v0.3.0/QuickWebP-Mac-M6.zip) | Optimized for the test machine, macOS 27.2 or later. |
+| Windows x64 | [Windows x64](https://github.com/Hafaux/quickwebp/releases/download/v0.3.0/QuickWebP-Windows-x64.zip) | 64-bit x86 Python selects AVX2, SSSE3 or SSE2. Keep `_qw_cpu.dll` and the subfolders. |
 
 These experimental builds are for trusted inputs. The Mac builds were tested on an M6 and have no Apple notarization. The unsigned Windows builds were tested under x86 emulation. See [Windows setup](workbench/windows/README.md) for the DLLs, rebuild steps and optional benchmark package.
 
@@ -54,9 +54,10 @@ with Codec() as codec:
     data = codec.encode(rgba, 16, 16, mode="fast")
     width, height, pixels = codec.decode(data)
     assert (width, height, pixels) == (16, 16, rgba)
-    photo = codec.encode(rgba, 16, 16, mode="lossy", quality=75)
-    width, height, pixels = codec.decode(photo)
-    assert pixels[3::4] == rgba[3::4]
+    for preset in ("lossy", "lossy-compact"):
+        photo = codec.encode(rgba, 16, 16, mode=preset, quality=75)
+        width, height, pixels = codec.decode(photo)
+        assert pixels[3::4] == rgba[3::4]
 ```
 
 | Mode | What it preserves | Typical use |
