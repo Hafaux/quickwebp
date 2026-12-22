@@ -6,8 +6,35 @@
 
 // Top, left and selected mode determine a fixed path through the I4
 // prediction tree. Support all four chroma modes (DC=0, TM=1, V=2, H=3).
-static QWord block_mode[10][10][10];
-static QWord big_mode[4][4], uv_mode[4], small_flag;
+static QWord32 block_mode[10][10][10];
+static QWord32 big_mode[4][4], uv_mode[4], small_flag;
+
+// The fixed VP8 mode probabilities have a tighter bound than arbitrary
+// coefficient trees. All 128 initial ranges for every mode need at most
+// 15 shifts. At 14 or 15 the increment is even, so 21 stored bits suffice.
+// Check each packed entry against the full transition as we build it.
+static void make_mode(QWord32* out, const uint16_t* code, int count) {
+  QWord wide;
+  qmake(&wide, code, count);
+  for (int i = 0; i < 128; ++i) {
+    const uint64_t full = wide.step[i];
+    const unsigned shift = (full >> 7) & 63;
+    const unsigned extra = shift >= 14;
+    const uint32_t t =
+        (uint32_t)((full & 2047) | ((full >> (13 + extra)) << 11));
+    assert(shift <= 15);
+    assert(((t & 2047) | ((uint64_t)(t >> 11) << (13 + extra))) == full);
+    out->step[i] = t;
+  }
+}
+QINLINE void apply_mode(QBits* q, const uint32_t* code) {
+  const uint32_t t = code[q->r];
+  const unsigned shift = (t >> 7) & 15;
+  q->v = (q->v << shift) + ((t >> 11) << (shift >= 14));
+  q->r = t & 127;
+  q->n += shift;
+  if (q->n > 32) flush32(q);
+}
 static void qadd_uv(PathBits* path, int c) {
   qadd(path, 142, c != 0);
   if (c != 0) {
@@ -35,23 +62,23 @@ static __attribute__((constructor)) void init_modes(void) {
             if (m > 7) qadd(&code, p[8], m > 8);
           }
         }
-        qmake(&block_mode[a][b][m], code.code, code.pos);
+        make_mode(&block_mode[a][b][m], code.code, code.pos);
       }
   for (int c = 0; c < 4; c++) {
     PathBits path = {{0}, 0};
     qadd_uv(&path, c);
-    qmake(&uv_mode[c], path.code, path.pos);
+    make_mode(&uv_mode[c], path.code, path.pos);
     for (int m = 0; m < 4; m++) {
       PathBits code = {{0}, 0};
       qadd(&code, 145, 1);
       qadd(&code, 156, m & 1);
       qadd(&code, (m & 1) ? 128 : 163, (m & 1) ? m == 1 : m == 2);
       qadd_uv(&code, c);
-      qmake(&big_mode[m][c], code.code, code.pos);
+      make_mode(&big_mode[m][c], code.code, code.pos);
     }
   }
   const uint16_t code = 145 * 2;
-  qmake(&small_flag, &code, 1);
+  make_mode(&small_flag, &code, 1);
 }
 void VP8CodeIntraModes(VP8Encoder* enc) {
   const VP8EncProba* proba = &enc->proba;
@@ -93,16 +120,16 @@ void VP8CodeIntraModes(VP8Encoder* enc) {
       const uint8_t* row = base + 4 * x;
       apply_token(&q, misc[mb->segment][mb->skip].step);
       if (mb->type)
-        apply_token(&q, big_mode[*row][mb->uv_mode].step);
+        apply_mode(&q, big_mode[*row][mb->uv_mode].step);
       else {
-        apply_token(&q, small_flag.step);
+        apply_mode(&q, small_flag.step);
         for (int i = 0; i < 4; i++) {
           for (int j = 0; j < 4; j++)
-            apply_token(&q,
-                        block_mode[row[j - stride]][row[j - 1]][row[j]].step);
+            apply_mode(&q,
+                       block_mode[row[j - stride]][row[j - 1]][row[j]].step);
           row += stride;
         }
-        apply_token(&q, uv_mode[mb->uv_mode].step);
+        apply_mode(&q, uv_mode[mb->uv_mode].step);
       }
     }
   }

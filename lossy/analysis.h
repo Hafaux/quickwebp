@@ -109,9 +109,10 @@ static int qhist(const uint8_t* restrict pix, const uint8_t* restrict ref) {
   if (highv < 128 - n0 - n1 - n2 - n31) highv = outside(bins);
   return 510 * vmaxvq_u8(peak) / highv;
 }
-ANINL int qfast_type_stride(const uint8_t* p, int stride, uint32_t threshold) {
+ANINL int qfast_type_stride(const uint8_t* src, int stride, uint32_t threshold) {
   uint32x4_t a = vdupq_n_u32(0), b = a;
-  for (int i = 0; i < 16; i += 4, p += 4 * stride) {
+  for (int i = 0; i < 16; i += 4) {
+    const uint8_t* p = src + i * stride;
     uint16x8_t dc = vpaddlq_u8(vld1q_u8(p));
     dc = vpadalq_u8(dc, vld1q_u8(p + stride));
     dc = vpadalq_u8(dc, vld1q_u8(p + 2 * stride));
