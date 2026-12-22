@@ -83,12 +83,12 @@ ANINL int compact_quant(int16_t in[16], int16_t out[16], int ctx0,
   if (luma) {
     const uint16x8_t ac0 = vsetq_lane_u16(0, az0, 0);
     const unsigned ac_sum = vaddlvq_u16(vaddq_u16(ac0, az1));
-    bias = fine ? 125 : 114;
+    bias = fine ? 125 : 108;
     if (ac_sum < 7 * qac) {
       bias = fine ? 126 : 122;
       lambda = (lambda * 9 + 8) >> 4;
     } else if (ac_sum > 15 * qac) {
-      bias = fine ? 124 : 110;
+      bias = fine ? 124 : 108;
       lambda = (lambda * 28 + 8) >> 4;
     }
   }
@@ -187,9 +187,11 @@ static inline DenseLambda dense_lambdas(const VP8SegmentInfo* dqm) {
   const int qy2 = dqm->y2.q[1];
   const int quv = dqm->uv.q[1];
   const int strength = qw_min(11, (qy1 + 1) / 2 + 1);
-  const int ly1 = strength * qy1 * qy1;
+  // At very coarse steps a discarded unit can wipe out a visible color
+  // difference. Let the penalty grow linearly there instead of quadratically.
+  const int ly1 = qw_min(strength * qy1, 800) * qy1;
   const int ly2 = 2 * qy2 * qy2;
-  const int luv = qw_min(5, (quv + 3) / 4) * quv * quv;
+  const int luv = qw_min(qw_min(5, (quv + 3) / 4) * quv, 256) * quv;
   int li4 = (6 * qy1 * qy1 + 64) >> 7;
   if (li4 < 1) li4 = 1;
   unsigned l4m = (unsigned)((5 * qy1 * qy1 + 64) >> 7);
@@ -361,7 +363,8 @@ ANINL void sse10_neon(uint8x16_t pixels, const uint8x16_t pred[10],
 #endif
 
 static int rebuild_uv_dense(VP8EncIterator* it, VP8ModeScore* rd, uint8_t* out,
-                            const DenseLambda* dl, int dc_only) {
+                            const DenseLambda* dl, int dc_only,
+                            uint16_t clear) {
   const VP8Encoder* enc = it->enc;
   const uint8_t* src = it->yuv_in + U_OFF_ENC;
   const VP8SegmentInfo* dqm = &enc->dqm[it->mb->segment];
@@ -399,6 +402,13 @@ static int rebuild_uv_dense(VP8EncIterator* it, VP8ModeScore* rd, uint8_t* out,
     for (int y = 0; y < 2; ++y) {
       for (int x = 0; x < 2; ++x) {
         const int n = ch * 4 + y * 2 + x;
+        // One 4x4 chroma block covers a 2x2 square of luma blocks.
+        const unsigned mask = 0x33u << (y * 8 + x * 2);
+        if ((clear & mask) == mask) {
+          top[ch * 2 + x] = left[ch * 2 + y] = 0;
+          memset(raw_uv[n], 0, sizeof(raw_uv[n]));
+          continue;
+        }
         const int ctx = top[ch * 2 + x] + left[ch * 2 + y];
         const int b = compact_quant(raw_uv[n], rd->uv_levels[n], ctx,
                                     TYPE_CHROMA_A, &dqm->uv, dl->lam_uv);
@@ -430,7 +440,7 @@ ANINL int sum4(const uint8_t* p) {
 #endif
 
 static void dense_mb(VP8EncIterator* it, VP8ModeScore* rd, int allow_i4,
-                     int dc_only, unsigned dc_left) {
+                     int dc_only, unsigned dc_left, uint16_t clear) {
   const VP8Encoder* enc = it->enc;
   const VP8SegmentInfo* dqm = &enc->dqm[it->mb->segment];
   const DenseLambda dl = dense_lambdas(dqm);
@@ -467,7 +477,8 @@ static void dense_mb(VP8EncIterator* it, VP8ModeScore* rd, int allow_i4,
     for (int y = 0; y < 16; ++y)
       vst1q_u8(out16 + y * BPS, vld1q_u8(src + y * BPS));
     rd->nz = 0;
-    rd->nz |= rebuild_uv_dense(it, rd, it->yuv_out + U_OFF_ENC, &dl, dc_only);
+    rd->nz |=
+        rebuild_uv_dense(it, rd, it->yuv_out + U_OFF_ENC, &dl, dc_only, clear);
     VP8SetSkip(it, rd->nz == 0);
     return;
   }
@@ -492,6 +503,22 @@ static void dense_mb(VP8EncIterator* it, VP8ModeScore* rd, int allow_i4,
       const int side = bx ? rd->modes_i4[i - 1] : it->preds[by * pw - 1];
       const uint16_t* costs = VP8FixedCostsI4[up][side];
       const int cheap = optmode[up][side];
+      if (clear & (1u << i)) {
+        // Hidden pixels still supply prediction edges to visible neighbors.
+        // Recreate the cheapest predictor with zero coefficients.
+        rd->modes_i4[i] = cheap;
+        top[bx] = left[by] = 0;
+        score_i4 += 11 * costs[cheap];
+#ifdef QW_FAST_I4
+        uint8x16_t pred[10];
+        predict4(it->i4_top, pred);
+        advance4(it, pred[cheap]);
+#else
+        MakeIntra4Preds(it);
+        VP8Copy4x4(it->yuv_p + VP8I4ModeOffsets[cheap], out16 + VP8Scan[i]);
+#endif
+        continue;
+      }
       uint32_t errors[10];
 #ifdef QW_FAST_I4
       uint8x16_t pred[10];
@@ -616,7 +643,8 @@ static void dense_mb(VP8EncIterator* it, VP8ModeScore* rd, int allow_i4,
     rd->nz = nz16;
   }
 
-  rd->nz |= rebuild_uv_dense(it, rd, it->yuv_out + U_OFF_ENC, &dl, dc_only);
+  rd->nz |=
+      rebuild_uv_dense(it, rd, it->yuv_out + U_OFF_ENC, &dl, dc_only, clear);
   VP8SetSkip(it, rd->nz == 0);
 }
 

@@ -28,7 +28,7 @@ typedef struct {
   AVFrame* frame;
   AVPacket* packet;
 } Other;
-int qw_to_yuva(WebPPicture*, const uint8_t*, size_t, int);
+int qw_to_yuva(WebPPicture*, const uint8_t*, size_t, int, int);
 
 void* create(int threads) {
   Other* s = calloc(1, sizeof(*s));
@@ -90,7 +90,7 @@ size_t encode_image(Other* s, int mode, const uint8_t* rgba, int w, int h,
   if (!init(s, w, h, mode) || !WebPPictureInit(&pic)) return 0;
   pic.width = w;
   pic.height = h;
-  int ok = qw_to_yuva(&pic, rgba, 4 * w, s->threads) && !pic.a;
+  int ok = qw_to_yuva(&pic, rgba, 4 * w, s->threads, 0) && !pic.a;
   vpx_image_t img;
   if (ok) ok = vpx_img_wrap(&img, VPX_IMG_FMT_I420, w, h, 1, pic.y) != NULL;
   if (ok) {

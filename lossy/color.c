@@ -234,8 +234,24 @@ static inline void edge(uint8_t* y, int ys, const uint8_t* a, int as, int w,
         if (!a[j * as + x]) y[j * ys + x] = v;
   }
 }
-static inline int smooth(uint8_t* y, int ys, const uint8_t* a, int as) {
-  uint8x16_t m[4], v[4], total = vdupq_n_u8(0);
+// A 2x2 group with no visible pixels still contributes a chroma sample.
+// In compact mode extend the mean of the visible samples into these holes.
+// This also limits color bleed when the decoder upsamples across an edge.
+static inline void extend_uv(uint8_t* base, int stride, uint8x16_t hidden,
+                             int count) {
+  uint8_t data[16];
+#pragma clang loop unroll(full)
+  for (int j = 0; j < 4; ++j) memcpy(data + 4 * j, base + stride * j, 4);
+  const uint8x16_t v = vld1q_u8(data);
+  const int sum = vaddlvq_u8(vbicq_u8(v, hidden));
+  const uint8_t mean = (sum + count / 2) / count;
+  vst1q_u8(data, vbslq_u8(hidden, vdupq_n_u8(mean), v));
+#pragma clang loop unroll(full)
+  for (int j = 0; j < 4; ++j) memcpy(base + stride * j, data + 4 * j, 4);
+}
+static inline int smooth(uint8_t* y, int ys, const uint8_t* a, int as,
+                         uint8_t* u, uint8_t* v, int uv, int dense) {
+  uint8x16_t m[4], luma[4], total = vdupq_n_u8(0);
 #pragma clang loop unroll(full)
   for (int i = 0; i < 4; i++) {
     uint8x16_t x =
@@ -245,22 +261,37 @@ static inline int smooth(uint8_t* y, int ys, const uint8_t* a, int as) {
   }
   int count = 64 - vaddvq_u8(total);
   if (!count || count == 64) return !count;
+  if (dense) {
+    uint8x8_t pair[4];
+#pragma clang loop unroll(full)
+    for (int i = 0; i < 4; ++i)
+      pair[i] = vand_u8(vget_low_u8(m[i]), vget_high_u8(m[i]));
+    const uint8x16_t hidden =
+        vcombine_u8(vpmin_u8(pair[0], pair[1]), vpmin_u8(pair[2], pair[3]));
+    const int visible = 16 - vaddvq_u8(vshrq_n_u8(hidden, 7));
+    // At least one luma sample is visible, hence at least one chroma sample.
+    if (visible < 16) {
+      extend_uv(u, uv, hidden, visible);
+      extend_uv(v, uv, hidden, visible);
+    }
+  }
   uint16x8_t sum = vdupq_n_u16(0);
 #pragma clang loop unroll(full)
   for (int i = 0; i < 4; i++) {
-    v[i] = vcombine_u8(vld1_u8(y + 2 * i * ys), vld1_u8(y + (2 * i + 1) * ys));
-    sum = vpadalq_u8(sum, vbicq_u8(v[i], m[i]));
+    luma[i] =
+        vcombine_u8(vld1_u8(y + 2 * i * ys), vld1_u8(y + (2 * i + 1) * ys));
+    sum = vpadalq_u8(sum, vbicq_u8(luma[i], m[i]));
   }
   uint8x16_t avg = vdupq_n_u8(vaddvq_u16(sum) / count);
 #pragma clang loop unroll(full)
   for (int i = 0; i < 4; i++) {
-    uint8x16_t z = vbslq_u8(m[i], avg, v[i]);
+    uint8x16_t z = vbslq_u8(m[i], avg, luma[i]);
     vst1_u8(y + 2 * i * ys, vget_low_u8(z));
     vst1_u8(y + (2 * i + 1) * ys, vget_high_u8(z));
   }
   return 0;
 }
-static inline void cleanup(const WebPPicture* pic) {
+static inline void cleanup(const WebPPicture* pic, int dense) {
   const int ys = pic->y_stride, as = pic->a_stride, uv = pic->uv_stride;
   int w = pic->width, h = pic->height;
   int j = 0;
@@ -272,7 +303,7 @@ static inline void cleanup(const WebPPicture* pic) {
     int x = 0, run = 0;
     uint8_t l = 0, r = 0, b = 0;
     for (; x + 8 <= w; x += 8) {
-      if (smooth(y + x, ys, a + x, as)) {
+      if (smooth(y + x, ys, a + x, as, u + x / 2, v + x / 2, uv, dense)) {
         if (!run) {
           l = y[x];
           r = u[x / 2];
@@ -294,8 +325,8 @@ static inline void cleanup(const WebPPicture* pic) {
       edge(pic->y + j * ys + x, ys, pic->a + j * as + x, as, qw_min(8, w - x),
            h - j);
 }
-int qw_to_yuva(WebPPicture* pic, const uint8_t* src, size_t stride,
-               int threads) {
+int qw_to_yuva(WebPPicture* pic, const uint8_t* src, size_t stride, int threads,
+               int dense) {
   const int w = pic->width, h = pic->height;
   pic->colorspace = WEBP_YUV420A;
   if (!WebPPictureAllocYUVA(pic)) return 0;
@@ -333,7 +364,7 @@ int qw_to_yuva(WebPPicture* pic, const uint8_t* src, size_t stride,
         int y1 = qw_min(y + 1, h - 1);
         convert_pair(pic, y, y1, src + y * stride, src + y1 * stride, w, 1);
       }
-      cleanup(&slice);
+      cleanup(&slice, dense);
     }
   });
   int count = 0;

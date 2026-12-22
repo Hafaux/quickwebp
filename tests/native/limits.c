@@ -124,6 +124,37 @@ static void check_predictions(void) {
                        .uv_top = boundary + 112,
                        .top_derr = derr};
   VP8SegmentInfo* const d = &enc.dqm[0];
+  // Check all sixteen-block masks, including a barely visible sample.
+  for (unsigned mask = 0; mask <= UINT16_MAX; ++mask) {
+    uint8_t a[16 * 17] = {0};
+    for (int i = 0; i < 16; ++i)
+      if (!(mask & (1u << i))) a[4 * (i / 4) * 17 + 4 * (i % 4)] = 1;
+    int varied;
+    assert(clear_blocks(a, 17, &varied) == mask && !varied);
+  }
+  // The all-clear shortcut must leave exactly the DC prediction on both
+  // edges, even when top and left are missing or have different colors.
+  it.yuv_out = out[0];
+  it.preds = modes[0] + 9;
+  for (int i = 0; i < 1024; ++i) {
+    it.x = i & 1;
+    it.y = (i >> 1) & 1;
+    for (size_t j = 0; j < sizeof(boundary); ++j)
+      boundary[j] = (uint8_t)(i * 13 + j * 51);
+    VP8MakeLuma16Preds(&it);
+    VP8MakeChroma8Preds(&it);
+    clear_mb(&it, &got);
+    assert(mb.skip && mb.type && !mb.uv_mode && !got.nz);
+    for (int j = 0; j < 16; ++j) {
+      assert(out[0][j * BPS + 15] == pred[I16DC16]);
+      assert(out[0][15 * BPS + j] == pred[I16DC16]);
+      assert(out[0][U_OFF_ENC + 7 * BPS + j] == pred[C8DC8 + j]);
+      if (j < 8) {
+        assert(out[0][U_OFF_ENC + j * BPS + 7] == pred[C8DC8]);
+        assert(out[0][U_OFF_ENC + j * BPS + 15] == pred[C8DC8 + 8]);
+      }
+    }
+  }
   unsigned count = 0;
   for (int q = 0; q < 128; ++q) {
     d->y1.q[0] = kDcTable[q];
@@ -220,7 +251,7 @@ static WebPMemoryWriter target(Plan plan, int single, size_t* bytes, int dense,
   pic.writer = qwrite;
   pic.custom_ptr = &wr;
   WebPMemoryWriterInit(&wr);
-  assert(qw_to_yuva(&pic, input, 4 * W, 1));
+  assert(qw_to_yuva(&pic, input, 4 * W, 1, dense));
   // Reserve exactly eight rows for eight workers. No room is left to
   // retain completed tokens, forcing the stripe replay for this image.
   const int budget = replay ? 8 * ((W + 15) / 16) : BLOCK_BUDGET;

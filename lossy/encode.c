@@ -21,8 +21,8 @@
 #undef clip
 #include "lossy/reconstruct.h"
 
-int qw_to_yuva(WebPPicture* pic, const uint8_t* src, size_t stride,
-               int threads);
+int qw_to_yuva(WebPPicture* pic, const uint8_t* src, size_t stride, int threads,
+               int dense);
 int qw_alpha(VP8Encoder* enc, int threads, int dense);
 
 // At most 25 blocks of 16 coefficients. Each coefficient uses up to
@@ -45,6 +45,7 @@ typedef struct {
   uint8_t pad[100];  // isolate the per-row progress counter
 } Row;
 #include "lossy/entropy.h"
+#include "lossy/coverage.h"
 #include "lossy/dense.h"
 #include "lossy/modes.h"
 #include "src/enc/syntax_enc.c"
@@ -55,7 +56,8 @@ typedef struct {
 // dispatch_apply is allowed to run all its jobs on the calling thread.
 static int transform(VP8Encoder* enc, uint16_t* a, SymPart* parts, int jobs,
                      Row* rows, VP8EncIterator* iters, int first, int end,
-                     size_t capacity, Plan plan, int dense) {
+                     size_t capacity, Plan plan, int dense,
+                     const uint16_t* hidden) {
   const int w = enc->mb_w;
   // Reserve space for one worst-case row per worker on big frames.
   // Retain only actual symbols once the row is complete.
@@ -129,11 +131,16 @@ static int transform(VP8Encoder* enc, uint16_t* a, SymPart* parts, int jobs,
                        (HELD - 1))
                     : w;
       do {
-        import_interior_mb(it);
-        if (dense)
-          dense_mb(it, &m->rd, plan < INTRA16, plan == DC_ONLY, dc);
-        else
-          fast_mb(it, &m->rd, plan == DC_ONLY);
+        const uint16_t clear = hidden ? hidden[y * w + x] : 0;
+        if (clear == UINT16_MAX) {
+          clear_mb(it, &m->rd);
+        } else {
+          import_interior_mb(it);
+          if (dense)
+            dense_mb(it, &m->rd, plan < INTRA16, plan == DC_ONLY, dc, clear);
+          else
+            fast_mb(it, &m->rd, plan == DC_ONLY);
+        }
         m->nz[0] = it->nz[-1];
         m->nz[1] = it->nz[0];
         m->nz[2] = dc;
@@ -214,6 +221,13 @@ static int core(VP8Encoder* enc, int threads, wll_mem* mem, Plan plan,
     }
   }
   enc->num_parts = p;
+  uint16_t* hidden = NULL;
+  if (dense && enc->has_alpha) {
+    hidden = wll_mem_alloc(mem, (size_t)n * sizeof(*hidden));
+    if (!hidden)
+      return WebPEncodingSetError(enc->pic, VP8_ENC_ERROR_OUT_OF_MEMORY);
+    coverage(enc, hidden, threads, plan < INTRA16 && enc->config->quality < 85);
+  }
   VP8SetSegmentParams(enc, enc->config->quality);
   SetSegmentProbas(enc);
   const int stripe = qw_min(h, block_budget / (p * w) * p);
@@ -239,8 +253,9 @@ static int core(VP8Encoder* enc, int threads, wll_mem* mem, Plan plan,
   for (int i = 0; i < p; i++) bits[i].r = 255;
   if (ok) {
     for (int i = 0; i < k; i++) VP8IteratorInit(enc, iters + i);
-    int replay = !transform(enc, a, parts, k, rows, iters, 0, h,
-                            n > block_budget ? capacity : 0, plan, dense);
+    int replay =
+        !transform(enc, a, parts, k, rows, iters, 0, h,
+                   n > block_budget ? capacity : 0, plan, dense, hidden);
     enc->proba.nb_skip = 0;
     for (int i = 0; i < k; i++) enc->proba.nb_skip += parts[i].skips;
     // Skipped blocks have no coefficient tokens. Omit the skip map
@@ -266,7 +281,8 @@ static int core(VP8Encoder* enc, int threads, wll_mem* mem, Plan plan,
     for (int first = 0; ok && first < h; first += step) {
       const int end = qw_min(first + step, h);
       if (replay)
-        transform(enc, a, parts, k, rows, iters, first, end, 0, plan, dense);
+        transform(enc, a, parts, k, rows, iters, first, end, 0, plan, dense,
+                  hidden);
       qw_apply(jobs + concurrent, ^(size_t slot) {
         if (slot == (size_t)jobs) {
           header_ok = mode_partition(enc, mode_bytes);
@@ -286,6 +302,7 @@ static int core(VP8Encoder* enc, int threads, wll_mem* mem, Plan plan,
   wll_mem_free(mem, iters);
   wll_mem_free(mem, rows);
   wll_mem_free(mem, a);
+  wll_mem_free(mem, hidden);
   return ok;
 }
 
@@ -333,8 +350,8 @@ static int frame(const WebPConfig* config, WebPPicture* pic, int threads,
   WebPConfig preset = *config;
   if (dense) {
     // At moderate quality the 4x4 search adapts to local activity.
-    // Avoid the separate analysis pass and the segment map. Finer
-    // quantizers still benefit from VP8's spatially varying steps.
+    // Skip the separate image analysis. Only transparency edges can
+    // add a segment here. Finer quantizers use the full spatial analysis.
     if (preset.quality < 85) preset.segments = 1;
     preset.filter_strength = 82;
   }
@@ -416,7 +433,7 @@ wll_status qw_vp8_encode_mode(wll_mem* mem, int workers, const uint8_t* rgba,
   pic.custom_ptr = &wr;
   WebPMemoryWriterInit(&wr);
   const int threads = qw_min(workers, 12);
-  int ok = qw_to_yuva(&pic, rgba, stride, threads);
+  int ok = qw_to_yuva(&pic, rgba, stride, threads, dense);
   Plan plan = NORMAL;
   int single = 0;
   size_t bytes = 0;

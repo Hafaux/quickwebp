@@ -97,9 +97,38 @@ static void borders(void) {
       pic.y = dst;
       pic.u = dst + 32 * PITCH;
       pic.v = pic.u + 16 * UVP;
-      cleanup(&pic);
+      cleanup(&pic, 0);
       assert(!memcmp(src, dst, sizeof(src)));
     }
+}
+
+// Exhaust the 16-bit transparency map of an 8x8 tile. Leave a single
+// nonzero alpha in each visible 2x2 group, including values as low as 1.
+static void compact_chroma(void) {
+  for (unsigned clear = 0; clear <= 65535; ++clear) {
+    uint8_t a[8 * 9] = {0}, y[8 * 9] = {0}, u[4 * 5], v[4 * 5];
+    int total = 0, su = 0, sv = 0;
+    for (int i = 0; i < 16; ++i) {
+      const int j = (i / 4) * 5 + i % 4;
+      u[j] = byte();
+      v[j] = byte();
+      if (clear & (1u << i)) continue;
+      const int x = 2 * (i % 4) + (i & 1);
+      const int row = 2 * (i / 4) + (i >> 1 & 1);
+      a[row * 9 + x] = i + 1;
+      su += u[j];
+      sv += v[j];
+      total++;
+    }
+    assert(smooth(y, 9, a, 9, u, v, 5, 1) == !total);
+    if (!total) continue;
+    for (int i = 0; i < 16; ++i) {
+      if (!(clear & (1u << i))) continue;
+      const int j = (i / 4) * 5 + i % 4;
+      assert(u[j] == (su + total / 2) / total);
+      assert(v[j] == (sv + total / 2) / total);
+    }
+  }
 }
 
 int main(void) {
@@ -107,8 +136,9 @@ int main(void) {
   colors();
   weights();
   borders();
+  compact_chroma();
   puts(
       "Verified all RGB luma values, gamma tables, alpha sums and 2,048 padded "
-      "cleanup cases.");
+      "cleanup cases plus 65,536 compact chroma masks.");
   return 0;
 }
