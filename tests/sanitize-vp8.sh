@@ -27,8 +27,11 @@ for sanitizer in address,undefined thread; do
   echo "Testing with $sanitizer"
   TSAN_OPTIONS=halt_on_error=1 "$base/check-$sanitizer" "$@"
   if [ "$sanitizer" = address,undefined ]; then
-    compile -fsanitize="$sanitizer" -fno-sanitize-recover=all -fno-omit-frame-pointer \
-      tests/native/rgba_vp8.c -o "$base/check-color"
-    "$base/check-color"
+    for stage in boolean rgba_vp8 import_vp8; do
+      compile -fsanitize="$sanitizer" -fno-sanitize-recover=all -fno-omit-frame-pointer \
+        -Wl,-dead_strip "tests/native/$stage.c" "$base/libreference.dylib" \
+        -Wl,-rpath,@loader_path -o "$base/check-$stage"
+      "$base/check-$stage"
+    done
   fi
 done

@@ -108,13 +108,46 @@ typedef struct {
   int alphas[MAX_ALPHA + 1];
   uint64_t alpha, uv_alpha;
 } Analysis;
+ANINL unsigned uavg(const uint8_t* left, const uint8_t* top) {
+  const int a = left ? vaddlv_u8(vld1_u8(left)) : 0;
+  const int b = top ? vaddlv_u8(vld1_u8(top)) : 0;
+  return left && top ? (a + b + 8) >> 4 : left || top ? (a + b + 4) >> 3 : 128;
+}
+ANINL void qchroma(VP8EncIterator* it, int use_dc, int use_tm) {
+  const uint8_t* ul = it->x ? it->u_left : NULL;
+  const uint8_t* vl = it->x ? it->v_left : NULL;
+  const uint8_t* ut = it->y ? it->uv_top : NULL;
+  const uint8_t* vt = ut ? ut + 8 : NULL;
+  if (use_dc) {
+    uint8x16_t both = vcombine_u8(vdup_n_u8(uavg(ul, ut)), vdup_n_u8(uavg(vl, vt)));
+    for (int y = 0; y < 8; ++y) vst1q_u8(it->yuv_p + C8DC8 + y * BPS, both);
+  }
+  if (use_tm) {
+    uint8_t* dst = it->yuv_p + C8TM8;
+    if (ul && ut) {
+      const int16x8_t a = vreinterpretq_s16_u16(vsubl_u8(vld1_u8(ut), vdup_n_u8(ul[-1])));
+      const int16x8_t b = vreinterpretq_s16_u16(vsubl_u8(vld1_u8(vt), vdup_n_u8(vl[-1])));
+      for (int y = 0; y < 8; ++y) {
+        const uint8x8_t u = vqmovun_s16(vaddq_s16(a, vdupq_n_s16(ul[y])));
+        const uint8x8_t v = vqmovun_s16(vaddq_s16(b, vdupq_n_s16(vl[y])));
+        vst1q_u8(dst + y * BPS, vcombine_u8(u, v));
+      }
+    } else if (ul) {
+      for (int y = 0; y < 8; y++)
+        vst1q_u8(dst + y * BPS, vcombine_u8(vdup_n_u8(ul[y]), vdup_n_u8(vl[y])));
+    } else {
+      const uint8x16_t x = ut ? vld1q_u8(ut) : vdupq_n_u8(129);
+      for (int y = 0; y < 8; y++) vst1q_u8(dst + y * BPS, x);
+    }
+  }
+}
 static void qsegment(Analysis* job) {
   VP8EncIterator* it = &job->it;
   _Alignas(32) uint8_t scratch[32];
   const unsigned q = 8 + 9 * (int)it->enc->config->quality / 100;
   do {
     VP8IteratorImport(it, scratch);
-    VP8MakeChroma8Preds(it);
+    qchroma(it, 1, 1);
     int dc = qhist(it->yuv_in + U_OFF_ENC, it->yuv_p + C8DC8);
     int tm = qhist(it->yuv_in + U_OFF_ENC, it->yuv_p + C8TM8);
     int peak = qw_max(dc, tm);

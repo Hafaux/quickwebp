@@ -9,7 +9,10 @@ INCLUDED = {
     # These are included once from the indicated files in lossy/.
     "webp_enc.c",
     "analysis_enc.c",
-    "frame_enc.c",  # encode.c
+    "frame_enc.c",
+    "quant_enc.c",
+    "tree_enc.c",
+    "enc_neon.c",  # encode.c and its private headers
     "picture_csp_enc.c",  # color.c
     "tree_dec.c",
     "frame_dec.c",

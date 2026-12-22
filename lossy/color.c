@@ -3,12 +3,23 @@
  * from the pinned source. See third_party/libwebp for copyright and grant. */
 #include "src/enc/picture_csp_enc.c"
 #include "lossy/parallel.h"
+#include <arm_neon.h>
 
 static uint16_t inverse_gamma[4 * 4095 + 1];
+static uint8_t loGamma[256], baseGamma[32], incGamma[32];
 
 static void InitInverseGamma(void);
 WEBP_DSP_INIT_FUNC(InitInverseGamma) {
   InitGammaTables();
+  // For the pinned transfer curve L(x) - 15*x lies in [0,441].
+  // Its ninth bit is exactly (x >= 24). Keep the low byte in a SIMD
+  // table and recover the ninth with a compare.
+  for (int i = 0; i < 256; i++)
+    loGamma[i] = GammaToLinear(i) - 15 * i - (i >= 24 ? 256 : 0);
+  for (int i = 0; i < 32; i++) {
+    baseGamma[i] = kLinearToGammaTab[i];
+    incGamma[i] = kLinearToGammaTab[i + 1] - kLinearToGammaTab[i];
+  }
   for (int v = 0; v <= 4 * 4095; ++v) inverse_gamma[v] = LinearToGamma(v, 0);
 }
 
@@ -43,29 +54,244 @@ static inline void chroma(const uint8_t* a, const uint8_t* b, int i, int alpha,
   *v = VP8RGBToV(r, g, blue, YUV_HALF << 2);
 }
 
-static void uv_row(const uint8_t* a, const uint8_t* b, int w, int alpha,
-                   uint8_t* u, uint8_t* v) {
-  for (int x = 0; x < w / 2; ++x)
-    chroma(a + 8 * x, b + 8 * x, 4, alpha, u + x, v + x);
-  if (w & 1)
-    chroma(a + 4 * (w - 1), b + 4 * (w - 1), 0, alpha, u + w / 2, v + w / 2);
+static inline uint8x16_t low_lookup(uint8x16_t x) {
+  const uint8x16_t offset = vdupq_n_u8(64);
+  uint8x16_t a = vqtbl4q_u8(vld1q_u8_x4(loGamma), x);
+  x = vsubq_u8(x, offset);
+  uint8x16_t b = vqtbx4q_u8(a, vld1q_u8_x4(loGamma + 64), x);
+  x = vsubq_u8(x, offset);
+  uint8x16_t c = vqtbx4q_u8(b, vld1q_u8_x4(loGamma + 128), x);
+  x = vsubq_u8(x, offset);
+  uint8x16_t d = vqtbx4q_u8(c, vld1q_u8_x4(loGamma + 192), x);
+  return d;
 }
-
-static inline void ya_row(const uint8_t* restrict src, uint8_t* restrict y,
-                          uint8_t* restrict a, int w) {
-  for (int x = 0; x < w; ++x) {
-    y[x] = VP8RGBToY(src[x * 4], src[x * 4 + 1], src[x * 4 + 2], YUV_HALF);
-    a[x] = src[x * 4 + 3];
+static inline uint16x8_t ungamma(uint16x8_t v) {
+  uint8x8_t j = vmovn_u16(vshrq_n_u16(v, 9));
+  uint8x8_t c = vqtbl2_u8(vld1q_u8_x2(baseGamma), j);
+  uint8x8_t d = vqtbl2_u8(vld1q_u8_x2(incGamma), j);
+  uint16x8_t extra = vmulq_u16(vandq_u16(v, vdupq_n_u16(511)), vmovl_u8(d));
+  return vaddq_u16(vshll_n_u8(c, 2), vrshrq_n_u16(extra, 7));
+}
+static inline uint16x8_t linsum(uint8x16_t a, uint8x16_t b) {
+  uint16x8_t x = vpadalq_u8(vpaddlq_u8(a), b);
+  uint8x16_t f = vcgeq_u8(a, vdupq_n_u8(24)), g = vcgeq_u8(b, vdupq_n_u8(24));
+  uint16x8_t high = vpadalq_u8(vpaddlq_u8(f), g);
+  uint16x8_t low = vpadalq_u8(vpaddlq_u8(low_lookup(a)), low_lookup(b));
+  uint16x8_t v = vsubq_u16(vmlaq_n_u16(low, x, 15), vshlq_n_u16(high, 8));
+  return ungamma(v);
+}
+static inline uint8x8_t convert_plane(uint16x8_t a, uint16x8_t b, uint16x8_t c,
+                                      int s, int t) {
+  uint32x4_t u = vdupq_n_u32((128u << 18) + (1 << 17));
+  uint32x4_t v = vmlal_high_n_u16(u, a, 28800);
+  u = vmlal_n_u16(u, vget_low_u16(a), 28800);
+  u = vmlsl_n_u16(u, vget_low_u16(b), s);
+  v = vmlsl_high_n_u16(v, b, s);
+  u = vmlsl_n_u16(u, vget_low_u16(c), t);
+  v = vmlsl_high_n_u16(v, c, t);
+  return vshrn_n_u16(
+      vuzp2q_u16(vreinterpretq_u16_u32(u), vreinterpretq_u16_u32(v)), 2);
+}
+static inline void uv16(uint8x16x4_t x, uint8x16x4_t y, uint8_t* u,
+                        uint8_t* v) {
+  uint16x8_t r = linsum(x.val[0], y.val[0]);
+  uint16x8_t g = linsum(x.val[1], y.val[1]);
+  uint16x8_t z = linsum(x.val[2], y.val[2]);
+  vst1_u8(u, convert_plane(z, r, g, 9719, 19081));
+  vst1_u8(v, convert_plane(r, g, z, 24116, 4684));
+}
+static inline uint16x8_t linear8(uint8x8_t x, uint8x8_t lo) {
+  uint16x8_t a = vmlal_u8(vmovl_u8(lo), x, vdup_n_u8(15));
+  return vsubq_u16(a, vshll_n_u8(vcge_u8(x, vdup_n_u8(24)), 8));
+}
+static inline uint32x4_t scaled_sum(uint8x8_t x, uint8x8_t y, uint8x8_t lo,
+                                    uint8x8_t hi, uint8x8_t a, uint8x8_t b,
+                                    uint32x4_t inv) {
+  uint16x8_t u = linear8(x, lo), v = linear8(y, hi);
+  uint16x8_t p = vmovl_u8(a), q = vmovl_u8(b);
+  uint32x4_t l = vmull_u16(vget_low_u16(u), vget_low_u16(p)),
+             h = vmull_high_u16(u, p);
+  l = vmlal_u16(l, vget_low_u16(v), vget_low_u16(q));
+  h = vmlal_high_u16(h, v, q);
+  return vmulq_u32(vpaddq_u32(l, h), inv);
+}
+static inline uint16x8_t weighted(uint8x16_t x, uint8x16_t y, uint8x16_t a,
+                                  uint8x16_t b, uint32x4_t i, uint32x4_t j) {
+  uint8x16_t u = low_lookup(x), v = low_lookup(y);
+  uint32x4_t lo = scaled_sum(vget_low_u8(x), vget_low_u8(y), vget_low_u8(u),
+                             vget_low_u8(v), vget_low_u8(a), vget_low_u8(b), i);
+  uint32x4_t hi =
+      scaled_sum(vget_high_u8(x), vget_high_u8(y), vget_high_u8(u),
+                 vget_high_u8(v), vget_high_u8(a), vget_high_u8(b), j);
+  return ungamma(vshrq_n_u16(
+      vuzp2q_u16(vreinterpretq_u16_u32(lo), vreinterpretq_u16_u32(hi)), 1));
+}
+// floor(2^19 / w) for 1 <= w <= 1020. An inexact quotient is
+// at least 1/w from an integer, more than the maximum binary32 rounding
+// error of 2^-5 / w. Exact integer quotients are representable.
+static inline uint32x4_t inverse4(uint16x4_t w) {
+  return vcvtq_u32_f32(
+      vdivq_f32(vdupq_n_f32(524288.0f), vcvtq_f32_u32(vmovl_u16(w))));
+}
+static inline void mixed16(uint8x16x4_t x, uint8x16x4_t y, uint8_t* u,
+                           uint8_t* v) {
+  uint8x16_t a = x.val[3], b = y.val[3];
+  uint16x8_t w = vpadalq_u8(vpaddlq_u8(a), b);
+  // libwebp uses the unweighted sum when all four alphas are 0
+  // or all are 255. Unit weights give this sum with no rounding.
+  uint16x8_t uniform =
+      vorrq_u16(vceqzq_u16(w), vceqq_u16(w, vdupq_n_u16(1020)));
+  uint8x16_t sel = vreinterpretq_u8_u16(uniform);
+  a = vbslq_u8(sel, vdupq_n_u8(1), a);
+  b = vbslq_u8(sel, vdupq_n_u8(1), b);
+  w = vbslq_u16(uniform, vdupq_n_u16(4), w);
+  uint32x4_t i = inverse4(vget_low_u16(w)), j = inverse4(vget_high_u16(w));
+  uint16x8_t r = weighted(x.val[0], y.val[0], a, b, i, j);
+  uint16x8_t g = weighted(x.val[1], y.val[1], a, b, i, j);
+  uint16x8_t z = weighted(x.val[2], y.val[2], a, b, i, j);
+  vst1_u8(u, convert_plane(z, r, g, 9719, 19081));
+  vst1_u8(v, convert_plane(r, g, z, 24116, 4684));
+}
+static inline uint8x8_t luma8(uint8x8_t r, uint8x8_t g, uint8x8_t b) {
+  uint16x8_t x = vmovl_u8(r), y = vmovl_u8(g), z = vmovl_u8(b);
+  uint32x4_t u = vdupq_n_u32(32768 + (16 << 16));
+  uint32x4_t v = vmlal_high_n_u16(u, x, 16839);
+  u = vmlal_n_u16(u, vget_low_u16(x), 16839);
+  u = vmlal_n_u16(u, vget_low_u16(y), 33059);
+  v = vmlal_high_n_u16(v, y, 33059);
+  u = vmlal_n_u16(u, vget_low_u16(z), 6420);
+  v = vmlal_high_n_u16(v, z, 6420);
+  return vmovn_u16(
+      vuzp2q_u16(vreinterpretq_u16_u32(u), vreinterpretq_u16_u32(v)));
+}
+static inline uint8x16x4_t ya16(const uint8_t* src, uint8_t* y, uint8_t* a) {
+  uint8x16x4_t p = vld4q_u8(src);
+  uint8x8_t l = luma8(vget_low_u8(p.val[0]), vget_low_u8(p.val[1]),
+                      vget_low_u8(p.val[2]));
+  uint8x8_t h = luma8(vget_high_u8(p.val[0]), vget_high_u8(p.val[1]),
+                      vget_high_u8(p.val[2]));
+  vst1q_u8(y, vcombine_u8(l, h));
+  vst1q_u8(a, p.val[3]);
+  return p;
+}
+static inline int convert_pair(WebPPicture* pic, int y, int y1,
+                               const uint8_t* a, const uint8_t* b, int w) {
+  int x = 0, visible = 0;
+  uint8_t* l = pic->y + y * pic->y_stride;
+  uint8_t* r = pic->y + y1 * pic->y_stride;
+  uint8_t* p = pic->a + y * pic->a_stride;
+  uint8_t* q = pic->a + y1 * pic->a_stride;
+  uint8_t* u = pic->u + (y / 2) * pic->uv_stride;
+  uint8_t* v = pic->v + (y / 2) * pic->uv_stride;
+  for (; x + 16 <= w; x += 16) {
+    uint8x16x4_t f = ya16(a + 4 * x, l + x, p + x),
+                 g = ya16(b + 4 * x, r + x, q + x);
+    int partial = vminvq_u8(vandq_u8(f.val[3], g.val[3])) != 255;
+    visible |= partial;
+    if (partial && vmaxvq_u8(vorrq_u8(f.val[3], g.val[3])) != 0)
+      mixed16(f, g, u + x / 2, v + x / 2);
+    else
+      uv16(f, g, u + x / 2, v + x / 2);
+  }
+  for (int j = x; j < w; j++) {
+    int t = j * 4;
+    l[j] = VP8RGBToY(a[t], a[t + 1], a[t + 2], YUV_HALF);
+    r[j] = VP8RGBToY(b[t], b[t + 1], b[t + 2], YUV_HALF);
+    p[j] = a[t + 3];
+    q[j] = b[t + 3];
+    visible |= (p[j] & q[j]) != 255;
+  }
+  for (; x < w; x += 2)
+    chroma(a + x * 4, b + x * 4, x + 1 < w ? 4 : 0, 1, u + x / 2, v + x / 2);
+  return visible;
+}
+// Match WebPCleanupTransparentArea. Mixed blocks fill fully hidden
+// luma from the visible mean. Complete 8x8 transparent runs use the
+// first hidden sample. Right and bottom remainders only use the mean.
+static inline void edge(uint8_t* y, int ys, const uint8_t* a, int as, int w,
+                        int h) {
+  int count = 0, sum = 0;
+  for (int j = 0; j < h; j++)
+    for (int x = 0; x < w; x++) {
+      if (a[j * as + x]) {
+        sum += y[j * ys + x];
+        count++;
+      }
+    }
+  if (count && count != w * h) {
+    uint8_t v = sum / count;
+    for (int j = 0; j < h; j++)
+      for (int x = 0; x < w; x++)
+        if (!a[j * as + x]) y[j * ys + x] = v;
   }
 }
-
+static inline int smooth(uint8_t* y, int ys, const uint8_t* a, int as) {
+  uint8x16_t m[4], v[4], total = vdupq_n_u8(0);
+#pragma clang loop unroll(full)
+  for (int i = 0; i < 4; i++) {
+    uint8x16_t x =
+        vcombine_u8(vld1_u8(a + 2 * i * as), vld1_u8(a + (2 * i + 1) * as));
+    m[i] = vceqzq_u8(x);
+    total = vsubq_u8(total, m[i]);
+  }
+  int count = 64 - vaddvq_u8(total);
+  if (!count || count == 64) return !count;
+  uint16x8_t sum = vdupq_n_u16(0);
+#pragma clang loop unroll(full)
+  for (int i = 0; i < 4; i++) {
+    v[i] = vcombine_u8(vld1_u8(y + 2 * i * ys), vld1_u8(y + (2 * i + 1) * ys));
+    sum = vpadalq_u8(sum, vbicq_u8(v[i], m[i]));
+  }
+  uint8x16_t avg = vdupq_n_u8(vaddvq_u16(sum) / count);
+#pragma clang loop unroll(full)
+  for (int i = 0; i < 4; i++) {
+    uint8x16_t z = vbslq_u8(m[i], avg, v[i]);
+    vst1_u8(y + 2 * i * ys, vget_low_u8(z));
+    vst1_u8(y + (2 * i + 1) * ys, vget_high_u8(z));
+  }
+  return 0;
+}
+static inline void cleanup(const WebPPicture* pic) {
+  const int ys = pic->y_stride, as = pic->a_stride, uv = pic->uv_stride;
+  int w = pic->width, h = pic->height;
+  int j = 0;
+  for (; j + 8 <= h; j += 8) {
+    uint8_t* y = pic->y + j * ys;
+    const uint8_t* a = pic->a + j * as;
+    uint8_t* u = pic->u + j / 2 * uv;
+    uint8_t* v = pic->v + j / 2 * uv;
+    int x = 0, run = 0;
+    uint8_t l = 0, r = 0, b = 0;
+    for (; x + 8 <= w; x += 8) {
+      if (smooth(y + x, ys, a + x, as)) {
+        if (!run) {
+          l = y[x];
+          r = u[x / 2];
+          b = v[x / 2];
+          run = 1;
+        }
+        for (int i = 0; i < 8; i++) memset(y + i * ys + x, l, 8);
+        for (int i = 0; i < 4; i++) {
+          memset(u + i * uv + x / 2, r, 4);
+          memset(v + i * uv + x / 2, b, 4);
+        }
+      } else
+        run = 0;
+    }
+    if (x < w) edge(y + x, ys, a + x, as, w - x, 8);
+  }
+  if (j < h)
+    for (int x = 0; x < w; x += 8)
+      edge(pic->y + j * ys + x, ys, pic->a + j * as + x, as, qw_min(8, w - x),
+           h - j);
+}
 int qw_to_yuva(WebPPicture* pic, const uint8_t* src, size_t stride,
                int threads) {
   const int w = pic->width, h = pic->height;
   pic->colorspace = WEBP_YUV420A;
   if (!WebPPictureAllocYUVA(pic)) return 0;
   InitInverseGamma();
-  WebPInitAlphaProcessing();
+
   const int bands = (h + 7) / 8;
   const int jobs = qw_min(bands, qw_workers(threads, w * h, 8192));
   unsigned char alpha[16];
@@ -85,22 +311,10 @@ int qw_to_yuva(WebPPicture* pic, const uint8_t* src, size_t stride,
       const int y1 = qw_min(y + 1, h - 1);
       const uint8_t* a = src + y * stride;
       const uint8_t* b = src + y1 * stride;
-      ya_row(a, pic->y + y * pic->y_stride, pic->a + y * pic->a_stride, w);
-      if (y1 != y)
-        ya_row(b, pic->y + y1 * pic->y_stride, pic->a + y1 * pic->a_stride, w);
-      const uint8_t* mask = pic->a + y * pic->a_stride;
-      int visible = WebPHasAlpha8b(mask, w);
-      if (!visible && y1 != y)
-        visible = WebPHasAlpha8b(mask + pic->a_stride, w);
-      transparent |= visible;
-      const int uv = (y >> 1) * pic->uv_stride;
-      if (visible)
-        uv_row(a, b, w, 1, pic->u + uv, pic->v + uv);
-      else
-        uv_row(a, b, w, 0, pic->u + uv, pic->v + uv);
+      transparent |= convert_pair(pic, y, y1, a, b, w);
     }
     any[k] = transparent;
-    if (transparent) WebPCleanupTransparentArea(&slice);
+    if (transparent) cleanup(&slice);
   });
   int found = 0;
   for (int i = 0; i < jobs; ++i) found |= alpha[i];
