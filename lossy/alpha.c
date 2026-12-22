@@ -21,25 +21,39 @@ static int concentration(const unsigned* hist) {
   return cost;
 }
 
-static int choose_alpha(const uint8_t* src, int w, size_t n, int* local,
-                        int* smooth) {
+static inline int choose_alpha(const uint8_t* src, int w, size_t n, int dense,
+                               int* local, int* smooth) {
   if (n < 256) return 0;
   int m = n < 65536 ? 128 : 512;
-  int edge = 0, middle = 0;
+  int edge = 0, middle = 0, semi = 0, small = 0;
   uint32_t seed = 0x44bc191u;
   for (int j = 0; j < m; j++) {
     seed = 1664525u * seed + 1013904223u;
     size_t i = 1 + (((n - 4) * seed) >> 32);
     for (int k = 0; k < 4; k++) {
       uint8_t v = src[i + k];
-      edge += v != src[i + k - 1];
+      uint8_t u = src[i + k - 1];
+      edge += v != u;
       middle += v != 0 && v != 255;
+      if (dense) {
+        semi += v != u && v != 0 && v != 255 && u != 0 && u != 255;
+        small += v != u && abs(v - u) <= 2;
+      }
     }
   }
   // Thin antialiased edges between fully clear and opaque regions
   // favor cheap runs and vertical matches over distant copies.
   *local = edge < 2 * m && edge * 10 > middle * 9;
-  *smooth = !*local && n >= 4096 && middle > 0;
+  // In gradients, short distant matches can cost more than the small
+  // residuals they replace. Compare two predictors using just runs and
+  // vertical copies. Also catch sparse shadows around opaque objects.
+  if (dense && n >= 4096 && w >= 4 && n >= 4u * w && middle && edge &&
+      ((!*local && edge < 2 * m) ||
+       (semi * 10 > edge * 7 && small * 8 >= edge))) {
+    *smooth = 1;
+    *local = 1;
+    return small * 3 >= edge ? WEBP_FILTER_HORIZONTAL : WEBP_FILTER_NONE;
+  }
   if (*local || n < 4096 || middle < m || w < 2 || n <= (size_t)w) return 0;
   unsigned hist[3][256] = {{0}};
   for (int j = 0; j < m; j++) {
@@ -63,7 +77,7 @@ int qw_alpha(VP8Encoder* enc, int threads, int dense) {
   const size_t n = (size_t)w * h;
   if (n > 4 && pic->a_stride == w) {
     int local = 0, smooth = 0;
-    int filter = choose_alpha(pic->a, w, n, &local, &smooth);
+    int filter = choose_alpha(pic->a, w, n, dense, &local, &smooth);
     uint8_t* tmp = filter ? malloc(n) : NULL;
     if (tmp) {
       VP8FiltersInit();
@@ -73,16 +87,14 @@ int qw_alpha(VP8Encoder* enc, int threads, int dense) {
     uint8_t* best = qw_encode_mask(tmp ? tmp : pic->a, w, h, threads, local,
                                    &enc->alpha_data_size);
     int best_f = filter;
-    // In compact lossy mode, size-gate a Gradient filter trial on smooth
-    // semi-transparent alpha masks; strictly keep whichever is smaller.
-    if (dense && best && smooth && w >= 4 && h >= 4) {
-      uint8_t* gtmp = tmp ? tmp : malloc(n);
-      if (gtmp) {
+    if (smooth) {
+      if (!tmp) tmp = malloc(n);
+      if (tmp) {
         VP8FiltersInit();
-        WebPFilters[WEBP_FILTER_GRADIENT](pic->a, w, h, w, gtmp);
+        WebPFilters[WEBP_FILTER_GRADIENT](pic->a, w, h, w, tmp);
         uint32_t gsize = 0;
-        uint8_t* gdata = qw_encode_mask(gtmp, w, h, threads, 0, &gsize);
-        if (gdata && gsize < enc->alpha_data_size) {
+        uint8_t* gdata = qw_encode_mask(tmp, w, h, threads, 1, &gsize);
+        if (gdata && (!best || gsize < enc->alpha_data_size)) {
           free(best);
           best = gdata;
           enc->alpha_data_size = gsize;
@@ -90,7 +102,6 @@ int qw_alpha(VP8Encoder* enc, int threads, int dense) {
         } else {
           free(gdata);
         }
-        if (gtmp != tmp) free(gtmp);
       }
     }
     free(tmp);
