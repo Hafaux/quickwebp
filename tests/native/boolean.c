@@ -1,10 +1,11 @@
 /* Check the grouped VP8 boolean writer against an unbounded (for these
  * seven-decision paths) scalar accumulator. This includes pending carries,
  * leading FF bytes and every starting range. */
+#include "lossy/boolean.h"
+
 #include <assert.h>
 #include <inttypes.h>
 #include <stdio.h>
-#include "lossy/boolean.h"
 
 static uint32_t random_state = 871233;
 static unsigned sample(void) {
@@ -107,7 +108,7 @@ static void decisions(void) {
 }
 
 static void contexts(void) {
-  QWord words[16], *pointers[16];
+  QWord32 words[16], *pointers[16];
   for (int i = 0; i < 16; i++) pointers[i] = words + i;
   for (int k = 0; k < 8; k++)
     for (int id = 0; id < 96; id++) {
@@ -116,13 +117,26 @@ static void contexts(void) {
         p[j] = (k == 0) ? 0 : (k == 1) ? 255 : (k == 2) ? 128 : sample() & 255;
       unsigned have = has_eob(id) ? 65535 : 65534;
       if (k > 4) have &= sample();
-      qtree(pointers, id, have, p);
+      const unsigned overflow = qtree32(pointers, id, have, p);
       for (int m = 0; m < 16; m++)
         if (have & (1u << m)) {
           PathBits path = qpath(p, id, m);
           assert(path.pos >= 1 && path.pos <= 7);
-          for (unsigned w = 128; w < 256; w++)
-            check(words + m, &path, w, sample() % 33);
+          QWord full;
+          qmake(&full, path.code, path.pos);
+          unsigned max_shift = 0;
+          for (unsigned i = 0; i < 128; i++) {
+            check(&full, &path, i + 128, sample() % 33);
+            const uint64_t t = full.step[i];
+            unsigned shift = (t >> 7) & 63;
+            if (shift > max_shift) max_shift = shift;
+            if (!(overflow & (1u << m))) {
+              const uint32_t step = words[m].step[i];
+              assert((step & 4095u) == (t & 8191u));
+              assert((step >> 12) == (t >> 13));
+            }
+          }
+          assert(((overflow >> m) & 1u) == (max_shift > 12));
         }
     }
 }

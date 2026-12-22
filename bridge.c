@@ -109,6 +109,13 @@ size_t encode_image(Session* s, int mode, const uint8_t* rgba, int w, int h,
       return 0;
     return size;
   }
+  if (mode >= 512 && mode <= 612) {
+    size_t size = 0;
+    if (wll_encoder_encode_lossy_compact(s->enc, rgba, w, h, (size_t)w * 4,
+                                         mode - 512, out, &size) != WLL_OK)
+      return 0;
+    return size;
+  }
 #endif
   if (mode < 0 || mode > 2) return 0;
   int level = mode == 0   ? WLL_LEVEL_FAST

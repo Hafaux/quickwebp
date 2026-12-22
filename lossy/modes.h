@@ -5,14 +5,14 @@
 #undef VP8CodeIntraModes
 
 // Top, left and selected mode determine a fixed path through the I4
-// prediction tree. This encoder chooses only DC and true-motion chroma.
+// prediction tree. Support all four chroma modes (DC=0, TM=1, V=2, H=3).
 static QWord block_mode[10][10][10];
-static QWord big_mode[4][2], uv_mode[2], small_flag;
-static void qadd_uv(PathBits* path, int tm) {
-  qadd(path, 142, tm);
-  if (tm) {
-    qadd(path, 114, 1);
-    qadd(path, 183, 1);
+static QWord big_mode[4][4], uv_mode[4], small_flag;
+static void qadd_uv(PathBits* path, int c) {
+  qadd(path, 142, c != 0);
+  if (c != 0) {
+    qadd(path, 114, c != 2);
+    if (c != 2) qadd(path, 183, c != 3);
   }
 }
 static __attribute__((constructor)) void init_modes(void) {
@@ -37,7 +37,7 @@ static __attribute__((constructor)) void init_modes(void) {
         }
         qmake(&block_mode[a][b][m], code.code, code.pos);
       }
-  for (int c = 0; c < 2; c++) {
+  for (int c = 0; c < 4; c++) {
     PathBits path = {{0}, 0};
     qadd_uv(&path, c);
     qmake(&uv_mode[c], path.code, path.pos);

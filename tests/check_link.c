@@ -52,6 +52,18 @@ int main(void) {
       return 7;
   }
   wll_free(decoded);
-  puts("Verified C linkage, VP8 and VP8L encoding, decoding and 90-degree rotation.");
+  if (wll_encode_lossy_compact_rgba(input, 3, 2, 12, 75, &bytes, &size) !=
+      WLL_OK)
+    return 8;
+  decoded = NULL;
+  if (wll_decode_rgba(bytes, size, &decoded, &w, &h) != WLL_OK || w != 3 ||
+      h != 2)
+    return 9;
+  wll_free(bytes);
+  for (int i = 0; i < 6; ++i) {
+    if (decoded[4 * i + 3] != input[4 * i + 3]) return 10;
+  }
+  wll_free(decoded);
+  puts("Verified C linkage, VP8, VP8-compact and VP8L encoding, decoding and 90-degree rotation.");
   return 0;
 }

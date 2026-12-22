@@ -114,7 +114,12 @@ static int rebuild_y(VP8EncIterator* it, VP8ModeScore* rd, uint8_t* out,
     tmp[n][0] = tmp[n + 1][0] = 0;
     nz |= VP8EncQuantize2Blocks(tmp[n], rd->y_ac_levels[n], &dqm->y1) << n;
   }
-  VP8TransformWHT(dc, tmp[0]);
+  if (!nz) {
+    for (int y = 0; y < 16; ++y)
+      vst1q_u8(out + y * BPS, vld1q_u8(ref + y * BPS));
+    return 0;
+  }
+  if (nz >> 24) VP8TransformWHT(dc, tmp[0]);
   for (int n = 3; n < 12; n += 4)
     VP8ITransform(ref + VP8Scan[n], tmp[n], out + VP8Scan[n], 0);
   for (int n = 12; n < 16; n += 2)
@@ -143,6 +148,11 @@ static int rebuild_uv(VP8EncIterator* it, VP8ModeScore* rd, uint8_t* out,
   int nz = 0;
   for (int n = 0; n < 8; n += 2)
     nz |= VP8EncQuantize2Blocks(tmp[n], rd->uv_levels[n], &dqm->uv) << n;
+  if (!nz) {
+    for (int y = 0; y < 8; ++y)
+      vst1q_u8(out + y * BPS, vld1q_u8(ref + y * BPS));
+    return 0;
+  }
   for (int n = 1; n < 8; n += 4) {
     VP8ITransform(ref + VP8ScanUV[n], tmp[n], out + VP8ScanUV[n], 0);
     VP8ITransform(ref + VP8ScanUV[n + 1], tmp[n + 1], out + VP8ScanUV[n + 1],

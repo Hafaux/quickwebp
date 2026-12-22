@@ -131,18 +131,31 @@ def lossy(codec):
         with unittest.TestCase().assertRaises(ValueError):
             codec.decode(data, max_pixels=w * h - 1)
         results.append(data)
+        # Also verify lossy-compact: valid VP8, exact alpha, deterministic across threads.
+        cdata = codec.encode(bytes(raw), w, h, mode="lossy-compact", quality=quality)
+        if quality == 75:
+            assert cdata == codec.encode(bytes(raw), w, h, mode="lossy-compact")
+        assert cdata[:4] == b"RIFF" and cdata[8:12] == b"WEBP" and b"VP8 " in cdata
+        assert len(cdata) == int.from_bytes(cdata[4:8], "little") + 8
+        out[:] = b"\x00" * (len(raw)) + b"\xc3" * 7
+        assert codec.decode_into(cdata, out) == (w, h)
+        assert out[-7:] == b"\xc3" * 7
+        assert out[:-7][3::4] == raw[3::4]
+        assert codec.decode(cdata) == (w, h, out[:-7])
+        results.append(cdata)
     results.extend(gradient_masks(codec))
-    for quality in (-1, 101, 2**40):
+    for lmode in ("lossy", "lossy-compact"):
+        for quality in (-1, 101, 2**40):
+            with unittest.TestCase().assertRaises(ValueError):
+                codec.encode(b"RGBA", 1, 1, mode=lmode, quality=quality)
+        for quality in (False, 50.0, "75"):
+            with unittest.TestCase().assertRaises(TypeError):
+                codec.encode(b"RGBA", 1, 1, mode=lmode, quality=quality)
         with unittest.TestCase().assertRaises(ValueError):
-            codec.encode(b"RGBA", 1, 1, mode="lossy", quality=quality)
-    for quality in (False, 50.0, "75"):
-        with unittest.TestCase().assertRaises(TypeError):
-            codec.encode(b"RGBA", 1, 1, mode="lossy", quality=quality)
+            codec.encode(b"RGBA" * 16384, 1, 16384, mode=lmode)
     for mode in ("fast", "compact"):
         with unittest.TestCase().assertRaises(ValueError):
             codec.encode(b"RGBA", 1, 1, mode=mode, quality=75)
-    with unittest.TestCase().assertRaises(ValueError):
-        codec.encode(b"RGBA" * 16384, 1, 16384, mode="lossy")
     return results
 
 

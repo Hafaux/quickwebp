@@ -8,6 +8,7 @@ EXPORTS
     decode_image
     wll_encode_rgba
     wll_encode_lossy_rgba
+    wll_encode_lossy_compact_rgba
     wll_free
     wll_encoder_new
     wll_encoder_free
@@ -15,6 +16,7 @@ EXPORTS
     wll_encoder_set_level
     wll_encoder_encode
     wll_encoder_encode_lossy
+    wll_encoder_encode_lossy_compact
     wll_decode_rgba
     wll_decoder_new
     wll_decoder_free

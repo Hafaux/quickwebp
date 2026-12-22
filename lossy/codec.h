@@ -8,6 +8,9 @@
 wll_status qw_vp8_encode(wll_mem* mem, int workers, const uint8_t* rgba,
                          int width, int height, size_t stride, int quality,
                          uint8_t** out, size_t* out_size);
+wll_status qw_vp8_encode_mode(wll_mem* mem, int workers, const uint8_t* rgba,
+                              int width, int height, size_t stride, int quality,
+                              int dense, uint8_t** out, size_t* out_size);
 wll_status qw_vp8_info(const uint8_t* data, size_t size, int* width,
                        int* height);
 wll_status qw_vp8_decode(wll_decoder* dec, wll_mem* mem, int workers,

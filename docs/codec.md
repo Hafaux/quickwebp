@@ -5,6 +5,7 @@ QuickWebP saves and opens **lossy and lossless still WebP** images on Apple Sili
 - **Fast** aims for the shortest time to save one image. Its output must match WLL Fast byte for byte.
 - **Compact** spends more time looking for smaller representations. The file size depends on the image. Fast can sometimes produce a smaller file.
 - **Lossy** compresses color using VP8 and preserves alpha exactly. It accepts an integer `quality` between 0 and 100. Higher values usually mean less visible error and larger files. Even at 100 the image can change, particularly around sharp, colorful edges. The default is 75.
+- **Lossy-compact** (`mode="lossy-compact"`) uses the same VP8 quality-to-quantizer mapping, segmentation and loop filter strengths as `lossy`, while spending extra time on chroma/intra-4×4 prediction selection, rate-distortion quantization and size-gated gradient alpha filtering for smaller files with exact alpha preservation.
 - **Decode** recognizes VP8L and VP8 automatically, including WebP files with a separate alpha plane. It applies the in-loop filter signaled by VP8 and uses interpolated chroma upsampling for full-resolution RGBA.
 
 The core Python codec takes tightly packed 8-bit RGBA with straight alpha, in row order. Animation, ICC color management, EXIF orientation and metadata round trips are outside its scope. The test suite concentrates on valid images. Use this experimental build with trusted inputs.
@@ -34,7 +35,7 @@ PY
 
 Reuse one `Codec` per calling thread. It retains scratch storage between calls. The default `threads=0` chooses up to 16 tasks according to the image and operation. Use `Codec(threads=1)` to run serially or pass an integer up to 16 to cap parallel work. The older `pipeline=False` and `pipeline=True` settings correspond to one and two workers.
 
-`encode` expects a `bytes` object of length `4 * width * height`. Each dimension must be between 1 and 16,384 for lossless, or 1 and 16,383 for lossy. It returns a complete WebP file as `bytes`. The default mode is `"fast"`. Only `mode="lossy"` accepts a quality setting. Both decode methods check a configurable `max_pixels` limit of 32,000,000 before writing any pixels.
+`encode` expects a `bytes` object of length `4 * width * height`. Each dimension must be between 1 and 16,384 for lossless, or 1 and 16,383 for lossy. It returns a complete WebP file as `bytes`. The default mode is `"fast"`. Only `mode="lossy"` and `mode="lossy-compact"` accept a quality setting. Both decode methods check a configurable `max_pixels` limit of 32,000,000 before writing any pixels.
 
 - `codec.decode(data)` returns `(width, height, bytearray)`.
 - `codec.decode_into(data, pixels)` writes into an existing `bytearray` and returns `(width, height)`. Allow exclusive access to that buffer until the call returns. Discard its contents if decoding fails.
@@ -45,7 +46,7 @@ Reuse one `Codec` per calling thread. It retains scratch storage between calls. 
 
 Include [wll.h](../native/wll.h) and link the codec library. The single-call functions allocate output. Release it with `wll_free`. For repeated operations, keep one encoder or decoder per thread. Check `wll_get_info` and apply an image size limit before allocating. The [C example](../tests/check_link.c) passes a WebP directly from the encoder to the compositor.
 
-Use `wll_encode_lossy_rgba` for a single VP8 encode or `wll_encoder_encode_lossy` to reuse an encoder. The stride counts bytes between rows, so a padded surface can be encoded directly. A lossy call leaves the encoder's lossless level unchanged. The existing decode functions accept both formats.
+Use `wll_encode_lossy_rgba` for a single VP8 encode or `wll_encoder_encode_lossy` to reuse an encoder. Use `wll_encode_lossy_compact_rgba` or `wll_encoder_encode_lossy_compact` for the denser lossy mode. The stride counts bytes between rows, so a padded surface can be encoded directly. A lossy call leaves the encoder's lossless level unchanged. The existing decode functions accept both formats.
 
 ## How it works
 

@@ -122,8 +122,10 @@ static uint32_t qfreq(unsigned a, unsigned b) {
 // end-of-block test is implicit immediately after a zero coefficient.
 static void* qmerge(VP8Encoder* enc, SymPart* parts, int kparts, const void** tab, wll_mem* mem,
                     int jobs, int update) {
-  int flags0[QCTX];
+  int flags0[QCTX], hot0[QCTX];
   int* flags = flags0;
+  int* hot = hot0;
+  enum { HOT_MIN = 8 };
   for (int i = 0; i < QCTX; ++i) {
     unsigned v[16] = {0};
     for (int j = 0; j < kparts; ++j) {
@@ -132,11 +134,17 @@ static void* qmerge(VP8Encoder* enc, SymPart* parts, int kparts, const void** ta
     unsigned* f = enc->proba.stats[i / 24][(i / 3) % 8][i % 3];
     unsigned* x = v + 2;
     unsigned flag = (v[0] != 0) + 2 * (x[0] != 0);
-    for (int k = 1; k <= 4; k++)
+    unsigned hflag = (v[0] >= HOT_MIN) + 2 * (x[0] >= HOT_MIN);
+    for (int k = 1; k <= 4; k++) {
       if (x[k]) flag |= 3u << (k * 2);
-    for (int k = 5; k < 11; k++)
+      if (x[k] >= 2 * HOT_MIN) hflag |= 3u << (k * 2);
+    }
+    for (int k = 5; k < 11; k++) {
       if (x[k]) flag |= 1u << (k + 5);
+      if (x[k] >= HOT_MIN) hflag |= 1u << (k + 5);
+    }
     flags[i] = flag;
+    hot[i] = hflag;
     unsigned b = x[7] + x[8], c = x[9] + x[10], d = b + c;
     unsigned e = x[5] + x[6], g = d + e;
     unsigned h = x[3] + x[4], u = x[2] + h, z = g + u;
@@ -155,43 +163,68 @@ static void* qmerge(VP8Encoder* enc, SymPart* parts, int kparts, const void** ta
   }
   if (update) FinalizeTokenProbas(&enc->proba);
   const uint8_t* p = (const uint8_t*)enc->proba.coeffs;
-  int off[QCTX + 1] = {0};
-  for (int i = 0; i < QCTX; i++) off[i + 1] = off[i] + __builtin_popcount(flags[i]);
-  int* offsets = off;
-  size_t used = 0;
-  for (int i = 0; i < kparts; i++) used += parts[i].used;
-  size_t size = off[QCTX] ? off[QCTX] : 1;
-  if (enc->mb_w * enc->mb_h <= 256 && used <= size * 14) {
-    PathBits* paths = wll_mem_alloc(mem, size * sizeof(*paths));
-    if (!paths) return NULL;
-    parts[0].simple = 1;
-    PathBits* dst = paths;
-    for (int i = 0; i < QCTX; i++) {
-      for (unsigned bits = flags[i]; bits; bits &= bits - 1) {
-        int k = __builtin_ctz(bits);
-        *dst = qpath(p + 11 * i, i, k);
-        tab[i * 16 + k] = dst++;
-      }
-    }
-    return paths;
+  int hoff[QCTX + 1] = {0}, poff[QCTX + 1] = {0};
+  for (int i = 0; i < QCTX; i++) {
+    hoff[i + 1] = hoff[i] + __builtin_popcount(hot[i]);
+    poff[i + 1] = poff[i] + __builtin_popcount(flags[i]);
   }
-  QWord* private_steps = wll_mem_alloc(mem, size * sizeof(*private_steps));
-  if (!private_steps) return NULL;
-  qw_apply(jobs, ^(size_t l) {
-    for (int i = l; i < QCTX; i += jobs) {
-      if (!flags[i]) continue;
-      int offset = offsets[i];
-      QWord* out[16];
-      for (unsigned bits = flags[i]; bits; bits &= bits - 1) {
-        int k = __builtin_ctz(bits);
-        out[k] = private_steps + offset++;
-        tab[i * 16 + k] = out[k]->step;
+  int* hoffsets = hoff;
+  int* poffsets = poff;
+  size_t hcount = hoff[QCTX];
+  size_t pcount = poff[QCTX] ? poff[QCTX] : 1;
+  size_t qbytes = hcount * sizeof(QWord32);
+  size_t pbytes = pcount * sizeof(PathBits);
+  uint8_t* slab = wll_mem_alloc(mem, qbytes + pbytes);
+  if (!slab) return NULL;
+  QWord32* qtables = (QWord32*)slab;
+  PathBits* paths = (PathBits*)(slab + qbytes);
+  parts[0].simple = (hcount == 0);
+  int tjobs = hcount >= 32 ? jobs : 1;
+  qw_apply(tjobs, ^(size_t l) {
+    for (int i = l; i < QCTX; i += tjobs) {
+      unsigned f = flags[i];
+      if (!f) continue;
+      unsigned h = hot[i];
+      int pi = poffsets[i];
+      if (h) {
+        int hi = hoffsets[i];
+        QWord32* out[16];
+        for (unsigned bits = h; bits; bits &= bits - 1) {
+          int k = __builtin_ctz(bits);
+          out[k] = qtables + hi++;
+          tab[i * 16 + k] = out[k]->step;
+        }
+        unsigned ov = qtree32(out, i, h, p + 11 * i);
+        f = (f & ~h) | ov;
       }
-      qtree(out, i, flags[i], p + 11 * i);
+      for (unsigned bits = f; bits; bits &= bits - 1) {
+        int k = __builtin_ctz(bits);
+        PathBits* dst = paths + pi++;
+        *dst = qpath(p + 11 * i, i, k);
+        tab[i * 16 + k] = (const void*)((uintptr_t)dst | 1u);
+      }
     }
   });
-  for (int i = QFIXED; i < QEND; i++) tab[i] = fixed[i - QFIXED].step;
-  return private_steps;
+  for (int i = QFIXED; i < QEND; i++)
+    tab[i] = (const void*)((uintptr_t)fixed[i - QFIXED].step | 2u);
+  return slab;
+}
+// Table pointers use the two low bits as tags. Common paths use a
+// 32-bit transition, rare or wide paths use tag 1 and fixed suffixes
+// use tag 2. Every element in each table is at least 4-byte aligned.
+_Static_assert(_Alignof(PathBits) >= 4 && _Alignof(QWord32) >= 4 &&
+               _Alignof(QWord) >= 4, "VP8 token table alignment");
+
+QINLINE void emit_path(QBits* q, uintptr_t raw) {
+  const PathBits* p = (const PathBits*)(raw & ~(uintptr_t)3u);
+  for (int k = 0; k < p->pos; k++) {
+    unsigned t = single[p->code[k]][q->r];
+    unsigned s = (t >> 7) & 7;
+    q->v = (q->v + (t >> 10)) << s;
+    q->n += s;
+    q->r = t & 127;
+    if (q->n > 32) flush32(q);
+  }
 }
 // Each partition interleaves whole rows. A 1024-symbol batch fits in
 // 8192 output bytes even if every symbol shifts by the maximum 49 bits.
@@ -215,22 +248,29 @@ static int qout(VP8BitWriter* bw, QBits* state, int simple, const Row* rows, int
       if (simple) {
         for (; j < end; j++) {
           unsigned id = a->sym[j];
-          if (id >= QFIXED) {
-            apply_token(&q, fixed[id - QFIXED].step);
+          const uintptr_t raw = (uintptr_t)tab[id];
+          if (raw & 1u) {
+            emit_path(&q, raw);
           } else {
-            const PathBits* p = tab[id];
-            for (int k = 0; k < p->pos; k++) {
-              unsigned t = single[p->code[k]][q.r];
-              unsigned s = (t >> 7) & 7;
-              q.v = (q.v + (t >> 10)) << s;
-              q.n += s;
-              q.r = t & 127;
-              if (q.n > 32) flush32(&q);
-            }
+            apply_token(&q, (const uint64_t*)(raw & ~(uintptr_t)3u));
           }
         }
       } else {
-        for (; j < end; j++) apply_token(&q, tab[a->sym[j]]);
+        for (; j < end; j++) {
+          const uintptr_t raw = (uintptr_t)tab[a->sym[j]];
+          if (__builtin_expect(!(raw & 3u), 1)) {
+            const uint32_t t = ((const uint32_t*)raw)[q.r];
+            const unsigned s = (t >> 7) & 31;
+            q.v = (q.v << s) + (t >> 12);
+            q.r = t & 127;
+            q.n += s;
+            if (q.n > 32) flush32(&q);
+          } else if (raw & 1u) {
+            emit_path(&q, raw);
+          } else {
+            apply_token(&q, (const uint64_t*)(raw & ~(uintptr_t)3u));
+          }
+        }
       }
     }
   }

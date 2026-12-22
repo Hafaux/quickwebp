@@ -1133,6 +1133,23 @@ wll_status wll_encode_lossy_rgba(const uint8_t* rgba, int width, int height,
                                  size_t* out_size) {
   return qw_vp8_encode(NULL, 1, rgba, width, height, stride, quality, out, out_size);
 }
+
+wll_status wll_encoder_encode_lossy_compact(wll_encoder* enc,
+                                            const uint8_t* rgba, int width,
+                                            int height, size_t stride,
+                                            int quality, uint8_t** out,
+                                            size_t* out_size) {
+  if (!enc) return WLL_ERR_INVALID_ARG;
+  return qw_vp8_encode_mode(&enc->mem, enc->workers, rgba, width, height,
+                            stride, quality, 1, out, out_size);
+}
+
+wll_status wll_encode_lossy_compact_rgba(const uint8_t* rgba, int width,
+                                         int height, size_t stride, int quality,
+                                         uint8_t** out, size_t* out_size) {
+  return qw_vp8_encode_mode(NULL, 1, rgba, width, height, stride, quality, 1,
+                            out, out_size);
+}
 #endif
 
 void wll_free(void* p) { free(p); }

@@ -5,8 +5,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "src/webp/format_constants.h"
+
 #include "src/webp/decode.h"
+#include "src/webp/format_constants.h"
 enum {
   HEADER_MAX = VP8_MAX_PARTITION0_SIZE,
   TOKEN_MAX = VP8_MAX_PARTITION_SIZE
@@ -171,7 +172,8 @@ static void check_predictions(void) {
       count);
 }
 
-static WebPMemoryWriter target(Plan plan, int single, size_t* bytes) {
+static WebPMemoryWriter target(Plan plan, int single, size_t* bytes, int dense,
+                               int replay) {
   WebPConfig c;
   WebPPicture pic;
   WebPMemoryWriter wr;
@@ -185,15 +187,20 @@ static WebPMemoryWriter target(Plan plan, int single, size_t* bytes) {
   pic.custom_ptr = &wr;
   WebPMemoryWriterInit(&wr);
   assert(qw_to_yuva(&pic, input, 4 * W, 1));
-  assert(frame(&c, &pic, 1, NULL, plan, single, bytes));
+  // Reserve exactly eight rows for eight workers. No room is left to
+  // retain completed tokens, forcing the stripe replay for this image.
+  const int budget = replay ? 8 * ((W + 15) / 16) : BLOCK_BUDGET;
+  assert(frame(&c, &pic, replay ? 8 : 1, NULL, plan, single, bytes, dense,
+               budget));
   WebPPictureFree(&pic);
   return wr;
 }
-static void compare(WebPMemoryWriter* wanted, int match) {
+static void compare(WebPMemoryWriter* wanted, int match, int dense) {
   for (int t = 1; t <= 16; t *= 4) {
     size_t n = 0;
     uint8_t* out = NULL;
-    assert(qw_vp8_encode(NULL, t, input, W, H, 4 * W, 100, &out, &n) == WLL_OK);
+    assert(qw_vp8_encode_mode(NULL, t, input, W, H, 4 * W, 100, dense, &out,
+                              &n) == WLL_OK);
     assert(n == wanted->size && !memcmp(out, wanted->mem, n));
     assert(WebPDecodeRGBAInto(out, n, decoded, sizeof(decoded), 4 * W));
     for (size_t j = 3; j < sizeof(input); j += 4)
@@ -214,44 +221,54 @@ int main(void) {
       memcpy(input + i, &p, 4);
       input[i + 3] = x / 17 * 3 + y;
     }
-  size_t normal_size, none_size, large_size, dc_size, one_size;
-  WebPMemoryWriter normal = target(NORMAL, 0, &normal_size),
-                   none = target(NO_UPDATES, 0, &none_size),
-                   large = target(INTRA16, 0, &large_size),
-                   dc = target(DC_ONLY, 0, &dc_size),
-                   one = target(NORMAL, 1, &one_size);
+  for (int dense = 0; dense <= 1; ++dense) {
+    size_t normal_size, none_size, large_size, dc_size, one_size;
+    WebPMemoryWriter normal = target(NORMAL, 0, &normal_size, dense, 0),
+                     none = target(NO_UPDATES, 0, &none_size, dense, 0),
+                     large = target(INTRA16, 0, &large_size, dense, 0),
+                     dc = target(DC_ONLY, 0, &dc_size, dense, 0),
+                     one = target(NORMAL, 1, &one_size, dense, 0);
+    if (!dense) {
 #ifdef QW_FAST_I4
-  check_intra4();
+      check_intra4();
 #endif
-  check_predictions();
-  assert(one_size < HEADER_MAX);
-  assert(normal_size > none_size && none_size > large_size &&
-         large_size > dc_size);
-  assert(WebPDecodeRGBAInto(normal.mem, normal.size, expected, sizeof(expected),
-                            4 * W));
-  compare(&normal, 1);
-  header_limit = normal_size;
-  compare(&none, 1);
-  header_limit = large_size + 1;
-  compare(&large, 0);
-  header_limit = dc_size + 1;
-  compare(&dc, 0);
-  header_limit = dc_size;
-  size_t len = 123;
-  uint8_t* out = input;
-  assert(qw_vp8_encode(NULL, 8, input, W, H, 4 * W, 100, &out, &len) ==
-         WLL_ERR_LIMIT);
-  assert(!len && !out);
-  header_limit = HEADER_MAX;
-  token_limit = 128;
-  compare(&one, 1);
-  WebPMemoryWriterClear(&normal);
-  WebPMemoryWriterClear(&none);
-  WebPMemoryWriterClear(&large);
-  WebPMemoryWriterClear(&dc);
-  WebPMemoryWriterClear(&one);
+      check_predictions();
+    }
+    size_t replay_size;
+    WebPMemoryWriter replay = target(NORMAL, 0, &replay_size, dense, 1);
+    assert(replay_size == normal_size && replay.size == normal.size);
+    assert(!memcmp(replay.mem, normal.mem, normal.size));
+    WebPMemoryWriterClear(&replay);
+    assert(one_size < HEADER_MAX);
+    assert(normal_size > none_size && none_size > large_size &&
+           large_size > dc_size);
+    assert(WebPDecodeRGBAInto(normal.mem, normal.size, expected,
+                              sizeof(expected), 4 * W));
+    compare(&normal, 1, dense);
+    header_limit = normal_size;
+    compare(&none, 1, dense);
+    header_limit = large_size + 1;
+    compare(&large, 0, dense);
+    header_limit = dc_size + 1;
+    compare(&dc, 0, dense);
+    header_limit = dc_size;
+    size_t len = 123;
+    uint8_t* out = input;
+    assert(qw_vp8_encode_mode(NULL, 8, input, W, H, 4 * W, 100, dense, &out,
+                              &len) == WLL_ERR_LIMIT);
+    assert(!len && !out);
+    header_limit = HEADER_MAX;
+    token_limit = 128;
+    compare(&one, 1, dense);
+    WebPMemoryWriterClear(&normal);
+    WebPMemoryWriterClear(&none);
+    WebPMemoryWriterClear(&large);
+    WebPMemoryWriterClear(&dc);
+    WebPMemoryWriterClear(&one);
+    token_limit = TOKEN_MAX;
+  }
   puts(
-      "Verified header and token partition retries, transparency and "
-      "deterministic worker counts.");
+      "Verified stripe replay, header and token retries, transparency and "
+      "deterministic output for both lossy modes.");
   return 0;
 }

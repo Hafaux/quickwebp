@@ -21,7 +21,8 @@ static int concentration(const unsigned* hist) {
   return cost;
 }
 
-static int choose_alpha(const uint8_t* src, int w, size_t n, int* local) {
+static int choose_alpha(const uint8_t* src, int w, size_t n, int* local,
+                        int* smooth) {
   if (n < 256) return 0;
   int m = n < 65536 ? 128 : 512;
   int edge = 0, middle = 0;
@@ -38,6 +39,7 @@ static int choose_alpha(const uint8_t* src, int w, size_t n, int* local) {
   // Thin antialiased edges between fully clear and opaque regions
   // favor cheap runs and vertical matches over distant copies.
   *local = edge < 2 * m && edge * 10 > middle * 9;
+  *smooth = !*local && n >= 4096 && middle > 0;
   if (*local || n < 4096 || middle < m || w < 2 || n <= (size_t)w) return 0;
   unsigned hist[3][256] = {{0}};
   for (int j = 0; j < m; j++) {
@@ -55,24 +57,46 @@ static int choose_alpha(const uint8_t* src, int w, size_t n, int* local) {
   return 0;
 }
 
-int qw_alpha(VP8Encoder* enc, int threads) {
+int qw_alpha(VP8Encoder* enc, int threads, int dense) {
   const WebPPicture* pic = enc->pic;
   const int w = pic->width, h = pic->height;
   const size_t n = (size_t)w * h;
   if (n > 4 && pic->a_stride == w) {
-    int local = 0;
-    int filter = choose_alpha(pic->a, w, n, &local);
+    int local = 0, smooth = 0;
+    int filter = choose_alpha(pic->a, w, n, &local, &smooth);
     uint8_t* tmp = filter ? malloc(n) : NULL;
     if (tmp) {
       VP8FiltersInit();
       WebPFilters[filter](pic->a, w, h, w, tmp);
     } else
       filter = 0;
-    enc->alpha_data = qw_encode_mask(tmp ? tmp : pic->a, w, h, threads, local,
-                                     &enc->alpha_data_size);
+    uint8_t* best = qw_encode_mask(tmp ? tmp : pic->a, w, h, threads, local,
+                                   &enc->alpha_data_size);
+    int best_f = filter;
+    // In compact lossy mode, size-gate a Gradient filter trial on smooth
+    // semi-transparent alpha masks; strictly keep whichever is smaller.
+    if (dense && best && smooth && w >= 4 && h >= 4) {
+      uint8_t* gtmp = tmp ? tmp : malloc(n);
+      if (gtmp) {
+        VP8FiltersInit();
+        WebPFilters[WEBP_FILTER_GRADIENT](pic->a, w, h, w, gtmp);
+        uint32_t gsize = 0;
+        uint8_t* gdata = qw_encode_mask(gtmp, w, h, threads, 0, &gsize);
+        if (gdata && gsize < enc->alpha_data_size) {
+          free(best);
+          best = gdata;
+          enc->alpha_data_size = gsize;
+          best_f = WEBP_FILTER_GRADIENT;
+        } else {
+          free(gdata);
+        }
+        if (gtmp != tmp) free(gtmp);
+      }
+    }
     free(tmp);
-    if (enc->alpha_data) {
-      enc->alpha_data[0] |= filter << 2;
+    if (best) {
+      best[0] |= best_f << 2;
+      enc->alpha_data = best;
       return 1;
     }
   }

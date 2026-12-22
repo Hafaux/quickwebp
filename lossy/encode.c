@@ -23,7 +23,7 @@
 
 int qw_to_yuva(WebPPicture* pic, const uint8_t* src, size_t stride,
                int threads);
-int qw_alpha(VP8Encoder* enc, int threads);
+int qw_alpha(VP8Encoder* enc, int threads, int dense);
 
 // At most 25 blocks of 16 coefficients. Each coefficient uses up to
 // three symbols and an EOB can only replace unused coefficients.
@@ -45,6 +45,7 @@ typedef struct {
   uint8_t pad[100];  // isolate the per-row progress counter
 } Row;
 #include "lossy/entropy.h"
+#include "lossy/dense.h"
 #include "lossy/modes.h"
 #include "src/enc/syntax_enc.c"
 
@@ -54,7 +55,7 @@ typedef struct {
 // dispatch_apply is allowed to run all its jobs on the calling thread.
 static int transform(VP8Encoder* enc, uint16_t* a, SymPart* parts, int jobs,
                      Row* rows, VP8EncIterator* iters, int first, int end,
-                     size_t capacity, Plan plan) {
+                     size_t capacity, Plan plan, int dense) {
   const int w = enc->mb_w;
   // Reserve space for one worst-case row per worker on big frames.
   // Retain only actual symbols once the row is complete.
@@ -65,6 +66,7 @@ static int transform(VP8Encoder* enc, uint16_t* a, SymPart* parts, int jobs,
   // falls behind, publish the cursor and let any worker resume. This also
   // keeps work moving when the scheduler preempts one of the callers.
   __block _Atomic int base = first;
+  __block _Atomic int live = jobs;
   // Low bits count ready macroblocks, even while the row is held.
   enum { HELD = 65536 };
   qw_apply(jobs, ^(size_t i) {
@@ -96,7 +98,14 @@ static int transform(VP8Encoder* enc, uint16_t* a, SymPart* parts, int jobs,
           break;
       }
       if (y == stop) {
-        if (++idle >= 16) {
+        int rem = end - start;
+        int cur = atomic_load_explicit(&live, memory_order_relaxed);
+        if (rem < cur && cur > 1 &&
+            atomic_compare_exchange_strong_explicit(&live, &cur, cur - 1,
+                                                    memory_order_relaxed,
+                                                    memory_order_relaxed))
+          break;
+        if (++idle >= 4) {
           qw_yield();
           idle = 0;
         } else
@@ -115,9 +124,16 @@ static int transform(VP8Encoder* enc, uint16_t* a, SymPart* parts, int jobs,
       }
       uint16_t* d = r->sym + r->used;
       unsigned dc = r->dc;
+      int prev_limit =
+          y > start ? (atomic_load_explicit(&r[-1].done, memory_order_acquire) &
+                       (HELD - 1))
+                    : w;
       do {
-        VP8IteratorImport(it, NULL);
-        fast_mb(it, &m->rd, plan == DC_ONLY);
+        import_interior_mb(it);
+        if (dense)
+          dense_mb(it, &m->rd, plan < INTRA16, plan == DC_ONLY, dc);
+        else
+          fast_mb(it, &m->rd, plan == DC_ONLY);
         m->nz[0] = it->nz[-1];
         m->nz[1] = it->nz[0];
         m->nz[2] = dc;
@@ -132,10 +148,11 @@ static int transform(VP8Encoder* enc, uint16_t* a, SymPart* parts, int jobs,
         ++x;
         if (x == w) break;
         VP8IteratorNext(it);
-        if (y > first &&
-            (atomic_load_explicit(&r[-1].done, memory_order_acquire) &
-             (HELD - 1)) < qw_min(w, x + 2))
-          break;
+        if (prev_limit < w && prev_limit < qw_min(w, x + 2)) {
+          prev_limit = atomic_load_explicit(&r[-1].done, memory_order_acquire) &
+                       (HELD - 1);
+          if (prev_limit < qw_min(w, x + 2)) break;
+        }
       } while (1);
       s->used += (size_t)(d - (r->sym + r->used));
       r->used = (size_t)(d - r->sym);
@@ -183,7 +200,8 @@ static int mode_partition(VP8Encoder* enc, size_t* bytes) {
 }
 
 static int core(VP8Encoder* enc, int threads, wll_mem* mem, Plan plan,
-                int single, size_t* mode_bytes, int available) {
+                int single, size_t* mode_bytes, int available, int dense,
+                int block_budget) {
   const int w = enc->mb_w, h = enc->mb_h, n = w * h;
   const int p = single || n <= 80 || h < 2 ? 1
                 : n <= 160 || h < 4        ? 2
@@ -198,12 +216,13 @@ static int core(VP8Encoder* enc, int threads, wll_mem* mem, Plan plan,
   enc->num_parts = p;
   VP8SetSegmentParams(enc, enc->config->quality);
   SetSegmentProbas(enc);
-  const int stripe = qw_min(h, BLOCK_BUDGET / (p * w) * p);
-  const size_t capacity = (size_t)qw_min(n, BLOCK_BUDGET) * MAX_TOKENS;
+  const int stripe = qw_min(h, block_budget / (p * w) * p);
+  const size_t capacity = (size_t)qw_min(n, block_budget) * MAX_TOKENS;
   // Top-right dependencies give a critical path of w + 2 * (h - 1).
-  // Allow two additional rows to absorb uneven work across columns.
-  const int parallel = qw_min((w + 1) / 2, n / (w + 2 * h - 2) + 2);
-  const int k = qw_min(stripe, qw_min(parallel, qw_workers(threads, n, 30)));
+  // Allow one extra row to absorb uneven work across columns.
+  const int parallel = qw_min((w + 1) / 2, n / (w + 2 * h - 2) + 1);
+  const int k = qw_min(
+      stripe, qw_min(parallel, qw_workers(threads, n, dense ? 16 : 48)));
   const int jobs = qw_min(threads, p);
   uint16_t* a = wll_mem_alloc(mem, capacity * sizeof(*a));
   Row* rows = wll_mem_alloc(mem, h * sizeof(*rows));
@@ -221,7 +240,7 @@ static int core(VP8Encoder* enc, int threads, wll_mem* mem, Plan plan,
   if (ok) {
     for (int i = 0; i < k; i++) VP8IteratorInit(enc, iters + i);
     int replay = !transform(enc, a, parts, k, rows, iters, 0, h,
-                            n > BLOCK_BUDGET ? capacity : 0, plan);
+                            n > block_budget ? capacity : 0, plan, dense);
     enc->proba.nb_skip = 0;
     for (int i = 0; i < k; i++) enc->proba.nb_skip += parts[i].skips;
     // Skipped blocks have no coefficient tokens. Omit the skip map
@@ -246,7 +265,8 @@ static int core(VP8Encoder* enc, int threads, wll_mem* mem, Plan plan,
     const int step = replay ? stripe : h;
     for (int first = 0; ok && first < h; first += step) {
       const int end = qw_min(first + step, h);
-      if (replay) transform(enc, a, parts, k, rows, iters, first, end, 0, plan);
+      if (replay)
+        transform(enc, a, parts, k, rows, iters, first, end, 0, plan, dense);
       qw_apply(jobs + concurrent, ^(size_t slot) {
         if (slot == (size_t)jobs) {
           header_ok = mode_partition(enc, mode_bytes);
@@ -308,7 +328,8 @@ static int pack_frame(VP8Encoder* enc) {
 }
 
 static int frame(const WebPConfig* config, WebPPicture* pic, int threads,
-                 wll_mem* mem, Plan plan, int single, size_t* mode_bytes) {
+                 wll_mem* mem, Plan plan, int single, size_t* mode_bytes,
+                 int dense, int block_budget) {
   VP8Encoder* enc = InitVP8Encoder(config, pic);
   if (!enc) return 0;
   __block int mask = 1;
@@ -321,19 +342,20 @@ static int frame(const WebPConfig* config, WebPPicture* pic, int threads,
     q = qw_queue("quickwebp.encode.alpha");
     if (q)
       dispatch_async(q, ^{
-        mask = qw_alpha(enc, p);
+        mask = qw_alpha(enc, p, dense);
       });
   }
   const int available = threads - (q ? p : 0);
   const int color_threads = qw_min(available, 12);
-  int ok = analysis(enc, color_threads) &&
-           core(enc, color_threads, mem, plan, single, mode_bytes, available);
+  int ok = analysis(enc, color_threads, mem) &&
+           core(enc, color_threads, mem, plan, single, mode_bytes, available,
+                dense, block_budget);
   if (q) {
     dispatch_sync(q, ^{
                   });
     dispatch_release(q);
   } else if (ok && enc->has_alpha)
-    mask = qw_alpha(enc, threads);
+    mask = qw_alpha(enc, threads, dense);
   ok = ok && mask && pack_frame(enc);
   VP8EncFreeBitWriters(enc);
   ok &= DeleteVP8Encoder(enc);
@@ -358,9 +380,9 @@ static int qwrite(const uint8_t* src, size_t size, const WebPPicture* pic) {
   return 1;
 }
 
-wll_status qw_vp8_encode(wll_mem* mem, int workers, const uint8_t* rgba,
-                         int width, int height, size_t stride, int quality,
-                         uint8_t** out, size_t* out_size) {
+wll_status qw_vp8_encode_mode(wll_mem* mem, int workers, const uint8_t* rgba,
+                              int width, int height, size_t stride, int quality,
+                              int dense, uint8_t** out, size_t* out_size) {
   if (!out || !out_size) return WLL_ERR_INVALID_ARG;
   *out = NULL;
   *out_size = 0;
@@ -386,7 +408,9 @@ wll_status qw_vp8_encode(wll_mem* mem, int workers, const uint8_t* rgba,
   int single = 0;
   size_t bytes = 0;
   while (ok) {
-    if (frame(&config, &pic, workers, mem, plan, single, &bytes)) break;
+    if (frame(&config, &pic, workers, mem, plan, single, &bytes, dense,
+              BLOCK_BUDGET))
+      break;
     WebPMemoryWriterClear(&wr);
     if (pic.error_code == VP8_ENC_ERROR_PARTITION_OVERFLOW && !single) {
       // Only non-final partitions have a 24-bit length. Put all tokens
@@ -425,4 +449,11 @@ wll_status qw_vp8_encode(wll_mem* mem, int workers, const uint8_t* rgba,
   *out = wr.mem;
   *out_size = wr.size;
   return WLL_OK;
+}
+
+wll_status qw_vp8_encode(wll_mem* mem, int workers, const uint8_t* rgba,
+                         int width, int height, size_t stride, int quality,
+                         uint8_t** out, size_t* out_size) {
+  return qw_vp8_encode_mode(mem, workers, rgba, width, height, stride, quality,
+                            0, out, out_size);
 }

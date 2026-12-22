@@ -46,12 +46,12 @@ for settings in (
                     decoded.convert("RGBA").tobytes(),
                 )
             storage = bytearray(len(raw) + 7)
-            for mode in ("fast", "compact", "lossy"):
+            for mode in ("fast", "compact", "lossy", "lossy-compact"):
                 data = codec.encode(raw, w, h, mode=mode)
                 with Image.open(BytesIO(data)) as decoded:
                     assert decoded.size == (w, h)
                     reference = decoded.convert("RGBA").tobytes()
-                if mode == "lossy":
+                if mode in ("lossy", "lossy-compact"):
                     assert reference[3::4] == raw[3::4]
                 else:
                     assert reference == raw
@@ -90,5 +90,5 @@ for setting in (dict(threads=False), dict(pipeline=0), dict(threads="auto")):
     with raises(TypeError):
         Codec(**setting)
 print(
-    f"Verified Python API, three modes and five scheduling configurations on {len(paths)} inputs."
+    f"Verified Python API, four modes and five scheduling configurations on {len(paths)} inputs."
 )

@@ -204,6 +204,9 @@ if _webp:
         _int,
         *_encode.argtypes[5:],
     )
+    _encode_lossy_compact = _signature(
+        _codec, "wll_encoder_encode_lossy_compact", _int, *_encode_lossy.argtypes
+    )
     _release = _signature(_codec, "wll_free", None, _ptr)
 
 
@@ -563,7 +566,8 @@ class Surface(_Source):
         result, n = _ptr(), _size()
         args = (enc, self._view.data, self.width, self.height, self.stride)
         if level >= 256:
-            status = _encode_lossy(*args, level - 256, C.byref(result), C.byref(n))
+            encode = _encode_lossy_compact if level >= 512 else _encode_lossy
+            status = encode(*args, level & 255, C.byref(result), C.byref(n))
             if status == 5:
                 raise ValueError("Image exceeds a VP8 partition size limit")
             _check(status)

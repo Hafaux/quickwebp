@@ -88,6 +88,9 @@ static void finish_tokens(QBits* q, VP8BitWriter* bw) {
 typedef struct {
   uint64_t step[128];
 } QWord;
+typedef struct {
+  uint32_t step[128];
+} QWord32;
 static void qplain(QWord* out, const uint16_t* code, int count) {
   for (unsigned r = 128; r < 256; r++) {
     unsigned width = r, s = 0;
@@ -142,6 +145,12 @@ QINLINE void put8(uint64_t* out, Run8 q) {
       vorrq_u16(vsubq_u16(q.width, vdupq_n_u16(128)), vshlq_n_u16(q.shift, 7));
   put4(out, vget_low_u16(lo), q.a);
   put4(out + 4, vget_high_u16(lo), q.b);
+}
+QINLINE void put8_32(uint32_t* out, Run8 q) {
+  uint16x8_t lo =
+      vorrq_u16(vsubq_u16(q.width, vdupq_n_u16(128)), vshlq_n_u16(q.shift, 7));
+  vst1q_u32(out, vsliq_n_u32(vmovl_u16(vget_low_u16(lo)), q.a, 12));
+  vst1q_u32(out + 4, vsliq_n_u32(vmovl_high_u16(lo), q.b, 12));
 }
 static void qmake(QWord* out, const uint16_t* code, int count) {
   for (int i = 0; i < 128; i += 8) {
@@ -198,63 +207,66 @@ static PathBits qpath(const uint8_t* p, int i, int k) {
 // Build only the leaves seen in this frame, sharing the work along
 // common prefixes. Leaves are EOB, zero, signed magnitudes 1-4, and the
 // six category prefixes for larger magnitudes. k is the leaf number.
-QINLINE void ladder_store(QWord** out, int k, Run8 q, int x, uint16x8_t* max) {
-  *max = vmaxq_u16(*max, q.shift);
-  put8(out[k]->step + x, q);
+// A compact step packs the range and shift in 12 bits. Its 20-bit
+// increment can accommodate at most 12 shifts plus 8 interval bits.
+// Use individual decisions for the entire leaf if any lane is wider.
+QINLINE void ladder_store32(QWord32** out, int k, Run8 q, int x,
+                            unsigned* overflow) {
+  if (__builtin_expect(vmaxvq_u16(q.shift) > 12, 0)) {
+    *overflow |= 1u << k;
+    return;
+  }
+  put8_32(out[k]->step + x, q);
 }
-QINLINE void ladder_signs(QWord** out, int k, Run8 q, int x, uint16x8_t* max) {
-  ladder_store(out, k, move8(q, 128, 0), x, max);
-  ladder_store(out, k + 1, move8(q, 128, 1), x, max);
+QINLINE void ladder_signs32(QWord32** out, int k, Run8 q, int x,
+                            unsigned* overflow) {
+  ladder_store32(out, k, move8(q, 128, 0), x, overflow);
+  ladder_store32(out, k + 1, move8(q, 128, 1), x, overflow);
 }
-static void qtree(QWord** out, int id, unsigned have, const uint8_t* p) {
+static inline unsigned qtree32(QWord32** out, int id, unsigned have,
+                               const uint8_t* p) {
   int full = has_eob(id);
-  uint16x8_t s = vdupq_n_u16(0);
+  unsigned overflow = 0;
   for (int x = 0; x < 128; x += 8) {
     Run8 q = start8(x);
-    if (have & 1) ladder_store(out, 0, move8(q, p[0], 0), x, &s);
+    if (have & 1) ladder_store32(out, 0, move8(q, p[0], 0), x, &overflow);
     if (have < 2) continue;
     if (full) q = move8(q, p[0], 1);
-    if (have & 2) ladder_store(out, 1, move8(q, p[1], 0), x, &s);
+    if (have & 2) ladder_store32(out, 1, move8(q, p[1], 0), x, &overflow);
     if (have < 4) continue;
     q = move8(q, p[1], 1);
-    if (have & 12) ladder_signs(out, 2, move8(q, p[2], 0), x, &s);
+    if (have & 12) ladder_signs32(out, 2, move8(q, p[2], 0), x, &overflow);
     if (have < 16) continue;
     q = move8(q, p[2], 1);
     if (have & 1008) {
       Run8 z = move8(q, p[3], 0);
-      if (have & 48) ladder_signs(out, 4, move8(z, p[4], 0), x, &s);
+      if (have & 48) ladder_signs32(out, 4, move8(z, p[4], 0), x, &overflow);
       if (have & 960) {
         z = move8(z, p[4], 1);
-        if (have & 192) ladder_signs(out, 6, move8(z, p[5], 0), x, &s);
-        if (have & 768) ladder_signs(out, 8, move8(z, p[5], 1), x, &s);
+        if (have & 192) ladder_signs32(out, 6, move8(z, p[5], 0), x, &overflow);
+        if (have & 768) ladder_signs32(out, 8, move8(z, p[5], 1), x, &overflow);
       }
     }
     if (have < 1024) continue;
     q = move8(q, p[3], 1);
     if (have & 3072) {
       Run8 z = move8(q, p[6], 0);
-      if (have & 1024) ladder_store(out, 10, move8(z, p[7], 0), x, &s);
-      if (have & 2048) ladder_store(out, 11, move8(z, p[7], 1), x, &s);
+      if (have & 1024) ladder_store32(out, 10, move8(z, p[7], 0), x, &overflow);
+      if (have & 2048) ladder_store32(out, 11, move8(z, p[7], 1), x, &overflow);
     }
     if (have < 4096) continue;
     q = move8(q, p[6], 1);
     if (have & 12288) {
       Run8 z = move8(q, p[8], 0);
-      if (have & 4096) ladder_store(out, 12, move8(z, p[9], 0), x, &s);
-      if (have & 8192) ladder_store(out, 13, move8(z, p[9], 1), x, &s);
+      if (have & 4096) ladder_store32(out, 12, move8(z, p[9], 0), x, &overflow);
+      if (have & 8192) ladder_store32(out, 13, move8(z, p[9], 1), x, &overflow);
     }
     if (have < 16384) continue;
     q = move8(q, p[8], 1);
-    if (have & 16384) ladder_store(out, 14, move8(q, p[10], 0), x, &s);
-    if (have & 32768) ladder_store(out, 15, move8(q, p[10], 1), x, &s);
+    if (have & 16384) ladder_store32(out, 14, move8(q, p[10], 0), x, &overflow);
+    if (have & 32768) ladder_store32(out, 15, move8(q, p[10], 1), x, &overflow);
   }
-  if (__builtin_expect(vmaxvq_u16(s) > 24, 0)) {
-    for (int k = 0; k < 16; k++)
-      if (have & (1 << k)) {
-        PathBits code = qpath(p, id, k);
-        qmake(out[k], code.code, code.pos);
-      }
-  }
+  return overflow;
 }
 // Short streams use a single decision at a time to avoid building a
 // 128-entry table for each symbol that only occurs once or twice.

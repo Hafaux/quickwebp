@@ -47,7 +47,7 @@ for _symbol, _result, _args in [
 
 def _encode_mode(mode, quality, width, height):
     """Translate the public modes to the in-memory bridge and validate shared limits."""
-    if mode == "lossy":
+    if mode in ("lossy", "lossy-compact"):
         if width > 16383 or height > 16383:
             raise ValueError("Lossy WebP dimensions cannot exceed 16383")
         if quality is None:
@@ -56,11 +56,11 @@ def _encode_mode(mode, quality, width, height):
             raise TypeError("quality must be an integer")
         if not 0 <= quality <= 100:
             raise ValueError("quality must be between 0 and 100")
-        return 256 + quality
+        return (512 if mode == "lossy-compact" else 256) + quality
     if mode not in ("fast", "compact"):
-        raise ValueError("mode must be 'fast', 'compact' or 'lossy'")
+        raise ValueError("mode must be 'fast', 'compact', 'lossy' or 'lossy-compact'")
     if quality is not None:
-        raise ValueError("quality requires mode='lossy'")
+        raise ValueError("quality requires mode='lossy' or mode='lossy-compact'")
     return int(mode == "compact")
 
 
@@ -113,8 +113,10 @@ class Codec:
     ) -> bytes:
         """Encode packed, unpremultiplied RGBA.
 
-        Fast and compact preserve all bytes. Lossy takes integer quality 0..100
-        (default 75), preserves alpha and can change RGB even at quality 100.
+        Fast and compact preserve all bytes. Lossy and lossy-compact take
+        integer quality 0..100 (default 75), preserve alpha and can change RGB
+        even at quality 100. Lossy-compact spends slightly more time on
+        prediction and rate-distortion quantization for smaller files.
         """
         self._check()
         if type(rgba) is not bytes or type(width) is not int or type(height) is not int:

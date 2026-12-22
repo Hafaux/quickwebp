@@ -104,19 +104,22 @@ static int qhist(const uint8_t* restrict pix, const uint8_t* restrict ref) {
   if (highv < 128 - n0 - n1 - n2 - n31) highv = outside(bins);
   return 510 * vmaxvq_u8(peak) / highv;
 }
-ANINL int qfast_type(const uint8_t* p, uint32_t threshold) {
+ANINL int qfast_type_stride(const uint8_t* p, int stride, uint32_t threshold) {
   uint32x4_t a = vdupq_n_u32(0), b = a;
-  for (int i = 0; i < 16; i += 4, p += 4 * BPS) {
+  for (int i = 0; i < 16; i += 4, p += 4 * stride) {
     uint16x8_t dc = vpaddlq_u8(vld1q_u8(p));
-    dc = vpadalq_u8(dc, vld1q_u8(p + BPS));
-    dc = vpadalq_u8(dc, vld1q_u8(p + 2 * BPS));
-    dc = vpadalq_u8(dc, vld1q_u8(p + 3 * BPS));
+    dc = vpadalq_u8(dc, vld1q_u8(p + stride));
+    dc = vpadalq_u8(dc, vld1q_u8(p + 2 * stride));
+    dc = vpadalq_u8(dc, vld1q_u8(p + 3 * stride));
     uint32x4_t w = vpaddlq_u16(dc);
     a = vaddq_u32(a, w);
     b = vmlaq_u32(b, w, w);
   }
   unsigned m = vaddvq_u32(a);
   return threshold * vaddvq_u32(b) < m * m;
+}
+ANINL int qfast_type(const uint8_t* p, uint32_t threshold) {
+  return qfast_type_stride(p, BPS, threshold);
 }
 typedef struct {
   VP8EncIterator it;
@@ -158,16 +161,42 @@ ANINL void qchroma(VP8EncIterator* it, int use_dc, int use_tm) {
 }
 static void qsegment(Analysis* job) {
   VP8EncIterator* it = &job->it;
+  const WebPPicture* pic = it->enc->pic;
+  const int pw = pic->width, ph = pic->height;
+  const int ys = pic->y_stride, uvs = pic->uv_stride;
   _Alignas(32) uint8_t scratch[32];
   const unsigned q = 8 + 9 * (int)it->enc->config->quality / 100;
   do {
-    VP8IteratorImport(it, scratch);
+    const int x = it->x, y = it->y;
+    int type;
+    if (x > 0 && y > 0 && (x + 1) * 16 <= pw && (y + 1) * 16 <= ph) {
+      const uint8_t* ysrc = pic->y + ((size_t)y * ys + x) * 16;
+      const uint8_t* usrc = pic->u + ((size_t)y * uvs + x) * 8;
+      const uint8_t* vsrc = pic->v + ((size_t)y * uvs + x) * 8;
+      uint8_t* uv_in = it->yuv_in + U_OFF_ENC;
+      it->u_left[-1] = usrc[-uvs - 1];
+      it->v_left[-1] = vsrc[-uvs - 1];
+      for (int j = 0; j < 8; ++j) {
+        it->u_left[j] = usrc[j * uvs - 1];
+        it->v_left[j] = vsrc[j * uvs - 1];
+        vst1q_u8(uv_in + j * BPS,
+                 vcombine_u8(vld1_u8(usrc + j * uvs), vld1_u8(vsrc + j * uvs)));
+      }
+      it->y_top = scratch;
+      it->uv_top = scratch + 16;
+      vst1q_u8(scratch + 16,
+               vcombine_u8(vld1_u8(usrc - uvs), vld1_u8(vsrc - uvs)));
+      type = qfast_type_stride(ysrc, ys, q);
+    } else {
+      VP8IteratorImport(it, scratch);
+      type = qfast_type(it->yuv_in, q);
+    }
     qchroma(it, 1, 1);
     int dc = qhist(it->yuv_in + U_OFF_ENC, it->yuv_p + C8DC8);
     int tm = qhist(it->yuv_in + U_OFF_ENC, it->yuv_p + C8TM8);
     int peak = qw_max(dc, tm);
     int a = qw_max(0, 255 - ((peak + 2) >> 2));
-    *it->mb = (VP8MBInfo){.type = qfast_type(it->yuv_in, q), .uv_mode = tm < dc, .alpha = a};
+    *it->mb = (VP8MBInfo){.type = type, .uv_mode = tm < dc, .alpha = a};
     job->alphas[a]++;
     job->alpha += a;
     job->uv_alpha += peak;
@@ -177,10 +206,10 @@ static void qsegment(Analysis* job) {
 // In this pass imported edges come from the original picture, so stripes
 // can be processed independently. VP8IteratorInit resets shared buffers and
 // must run on the caller before launching any stripes.
-static int analysis(VP8Encoder* enc, int threads) {
+static int analysis(VP8Encoder* enc, int threads, wll_mem* mem) {
   const int h = enc->mb_h, n = h * enc->mb_w;
   const int k = qw_min(h, qw_workers(threads, n, 32));
-  Analysis* a = calloc(k, sizeof *a);
+  Analysis* a = wll_mem_calloc(mem, k, sizeof *a);
   if (!a) return 0;
   for (int i = 0; i < k; ++i) {
     VP8EncIterator* it = &a[i].it;
@@ -200,6 +229,6 @@ static int analysis(VP8Encoder* enc, int threads) {
   enc->alpha = (int)(a->alpha / n);
   enc->uv_alpha = (int)(a->uv_alpha / n);
   AssignSegments(enc, a->alphas);
-  free(a);
+  wll_mem_free(mem, a);
   return 1;
 }

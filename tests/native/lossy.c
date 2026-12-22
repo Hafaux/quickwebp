@@ -157,6 +157,29 @@ static void check_case(wll_encoder* enc, wll_decoder* dec, int w, int h, int q,
   }
   WebPMemoryWriterClear(&control);
   wll_free(data);
+  // The compact mode may change RGB. Compare the chosen pixels with an
+  // independent decoder, and compare the files across scheduling choices.
+  data = NULL;
+  for (int i = 0; i < 3; ++i) {
+    assert(!wll_encoder_set_threads(enc, workers[i]));
+    assert(!wll_decoder_set_threads(dec, workers[i]));
+    uint8_t* next = NULL;
+    size_t n = 0;
+    assert(!wll_encoder_encode_lossy_compact(enc, src, w, h, pitch, q, &next, &n));
+    if (!i) {
+      data = next;
+      size = n;
+      assert(WebPDecodeRGBAInto(data, size, ref, bytes, 4 * w));
+      for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+          assert(src[y * pitch + 4 * x + 3] == ref[4 * (y * w + x) + 3]);
+    } else {
+      assert(size == n && !memcmp(data, next, n));
+      wll_free(next);
+    }
+    check_decode(dec, data, size, ref, w, h, seed + i);
+  }
+  wll_free(data);
   if (extra) {
     control = stock(src, w, h, (int)pitch, q, seed + 1);
     assert(WebPDecodeRGBAInto(control.mem, control.size, ref, bytes, 4 * w));
@@ -349,7 +372,7 @@ int main(int argc, char** argv) {
                    batch((int)k);
                  });
   puts(
-      "Verified 990 lossy encodes and 2310 padded decodes across three "
+      "Verified 1980 lossy encodes and 3300 padded decodes across three "
       "concurrent callers.");
   check_masks();
   check_mask_schedule();

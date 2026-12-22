@@ -1178,9 +1178,11 @@ def export_checks():
     backing = bytearray(random.Random(83).randbytes(205 * 37))
     view = Surface(49, 37, memoryview(backing)[1:], stride=205).view((3, 5, 43, 29))
     packed = Surface(43, 29, view.rgba())
-    for quality in (0, 75, 100):
-        blob = view.to_webp(mode="lossy", quality=quality)
-        assert blob == packed.to_webp(mode="lossy", quality=quality, threads=1)
+    for mode, quality in product(("lossy", "lossy-compact"), (0, 75, 100)):
+        blob = view.to_webp(mode=mode, quality=quality)
+        assert blob == packed.to_webp(mode=mode, quality=quality, threads=1)
+        with qs._webp.Codec() as codec:
+            assert blob == codec.encode(view.rgba(), 43, 29, mode=mode, quality=quality)
         decoded = Surface.from_webp(blob)
         assert decoded.rgba()[3::4] == view.rgba()[3::4]
         for angle in (0, 90, 153):
@@ -1225,12 +1227,13 @@ def export_checks():
                 for key in names:
                     assert copy.extract(key).rgba() == atlas.extract(key).rgba()
                 checks += 1
-        blob, buf = atlas.export(mode="lossy", quality=87)
-        assert buf == answer
-        assert blob == atlas.image.to_webp(mode="lossy", quality=87, threads=1)
-        copy = qs.Atlas.from_metadata(blob, buf)
-        for key in names:
-            assert copy.extract(key).rgba()[3::4] == atlas.extract(key).rgba()[3::4]
+        for mode in ("lossy", "lossy-compact"):
+            blob, buf = atlas.export(mode=mode, quality=87)
+            assert buf == answer
+            assert blob == atlas.image.to_webp(mode=mode, quality=87, threads=1)
+            copy = qs.Atlas.from_metadata(blob, buf)
+            for key in names:
+                assert copy.extract(key).rgba()[3::4] == atlas.extract(key).rgba()[3::4]
         public = qs.Atlas(atlas.image, dict(atlas.frames))
         assert public.metadata_json() == answer
     # Exercise all decimal widths, including the largest allowed coordinate.

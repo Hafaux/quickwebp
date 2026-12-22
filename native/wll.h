@@ -68,6 +68,16 @@ wll_status wll_encoder_encode_lossy(wll_encoder* enc, const uint8_t* rgba,
 wll_status wll_encode_lossy_rgba(const uint8_t* rgba, int width, int height,
                                  size_t stride, int quality, uint8_t** out,
                                  size_t* out_size);
+/* Opt-in denser lossy VP8 at the same quality scale, using RD mode selection
+ * and trellis quantization. Preserves alpha exactly. */
+wll_status wll_encoder_encode_lossy_compact(wll_encoder* enc,
+                                            const uint8_t* rgba, int width,
+                                            int height, size_t stride,
+                                            int quality, uint8_t** out,
+                                            size_t* out_size);
+wll_status wll_encode_lossy_compact_rgba(const uint8_t* rgba, int width,
+                                         int height, size_t stride, int quality,
+                                         uint8_t** out, size_t* out_size);
 
 /* Decoding.
  *
