@@ -11,19 +11,19 @@ typedef struct {
 } QStage;
 enum { BUFFER = 12, BUSY = 65536 };
 typedef struct {
-  VP8Decoder mode, coeff;
+  VP8Decoder mode, coeff, rebuild;
   VP8Decoder* out;
   VP8Io* io;
   QRow rows[BUFFER];
   _Atomic int error;
   int height;
   const void* tab;
-  QStage stages[3];
+  QStage stages[4];
 } Pipeline;
 
 // The mode reader can run ahead until the ring is full. Coefficients
-// depend on modes, and rendering depends on coefficients. The renderer
-// owns the original decoder, including deblocking and fancy upsampling.
+// depend on modes, and reconstruction depends on coefficients. The final
+// stage owns the original decoder for deblocking and fancy upsampling.
 static inline int modes(VP8Decoder* d, QRow r, int y) {
   d->mb_data = r.blocks;
   d->mb_y = y;
@@ -67,11 +67,29 @@ static int serial(VP8Decoder* d, VP8Io* io, const Lookup* tab) {
   }
   return 1;
 }
+static inline int materialize(VP8Decoder* d, QRow r, int y) {
+  VP8ThreadContext* ctx = &d->thread_ctx;
+  ctx->mb_y = y;
+  ctx->id = y % BUFFER;
+  ctx->mb_data = r.blocks;
+  ReconstructRow(d, ctx);
+  return 1;
+}
+static inline int finish_pixels(VP8Decoder* d, VP8Io* io, QRow r, int y) {
+  VP8ThreadContext* ctx = &d->thread_ctx;
+  ctx->mb_y = y;
+  ctx->id = y % BUFFER;
+  ctx->filter_row = d->filter_type > 0;
+  ctx->f_info = r.filters;
+  return FinishRow(d, io);
+}
 static inline int completed(Pipeline* p, int j) {
   return atomic_load_explicit(&p->stages[j].done, memory_order_acquire) & (BUSY - 1);
 }
 static inline int available(Pipeline* p, int j) {
-  return j ? completed(p, j - 1) : qw_min(completed(p, 2) + BUFFER, p->height);
+  // Filtering reads across row boundaries, so retain the last completed
+  // row of pixels until its successor has also passed through the filter.
+  return j ? completed(p, j - 1) : qw_min(completed(p, 3) + BUFFER - 1, p->height);
 }
 static int task(Pipeline* p, int j) {
   QStage* s = &p->stages[j];
@@ -84,7 +102,8 @@ static int task(Pipeline* p, int j) {
     QRow r = p->rows[y % BUFFER];
     int ok = !j       ? modes(&p->mode, r, y)
              : j == 1 ? coeffs(&p->coeff, r, y, p->tab)
-                      : recon(p->out, p->io, r, y);
+             : j == 2 ? materialize(&p->rebuild, r, y)
+                      : finish_pixels(p->out, p->io, r, y);
     if (!ok) {
       atomic_store(&p->error, 1);
       return 1;
@@ -97,14 +116,28 @@ static int task(Pipeline* p, int j) {
 }
 
 #include "lossy/partitions.h"
+static size_t ring_size(const VP8Decoder* d) {
+  const size_t count = (BUFFER - 1) * d->mb_w;
+  const size_t lines = BUFFER * 16 + kFilterExtraRows[d->filter_type];
+  // The decoder already owns space for one row of blocks and filters.
+  // The three sample planes share one aligned allocation, including the
+  // padding above row zero for the filter when the buffer wraps around.
+  return count * (sizeof(VP8MBData) + sizeof(VP8FInfo)) + WEBP_ALIGN_CST +
+         lines * (d->cache_y_stride + d->cache_uv_stride);
+}
 static int pipeline(VP8Decoder* d, VP8Io* io, int threads, const Lookup* tab, uint8_t* mem) {
   const int w = d->mb_w, h = d->mb_h;
-  if (threads == 1 || h < 3 || w * h < 48) return serial(d, io, tab);
-  const size_t count = (BUFFER - 1) * w;
   if (!mem) return serial(d, io, tab);
+  const size_t count = (BUFFER - 1) * w;
+  const int extra = kFilterExtraRows[d->filter_type];
+  uint8_t* cache = (uint8_t*)WEBP_ALIGN(mem + count * (sizeof(VP8MBData) + sizeof(VP8FInfo)));
+  d->num_caches = BUFFER;
+  d->cache_y = cache + extra * d->cache_y_stride;
+  d->cache_u = d->cache_y + BUFFER * 16 * d->cache_y_stride + (extra / 2) * d->cache_uv_stride;
+  d->cache_v = d->cache_u + BUFFER * 8 * d->cache_uv_stride + (extra / 2) * d->cache_uv_stride;
   Pipeline stack;
   Pipeline* p = &stack;
-  p->mode = p->coeff = *d;
+  p->mode = p->coeff = p->rebuild = *d;
   p->out = d;
   p->io = io;
   p->height = h;
@@ -115,16 +148,17 @@ static int pipeline(VP8Decoder* d, VP8Io* io, int threads, const Lookup* tab, ui
     p->rows[i].filters = (VP8FInfo*)(mem + count * sizeof(VP8MBData)) + (i - 1) * w;
   }
   atomic_init(&p->error, 0);
-  for (int j = 0; j < 3; j++) {
+  for (int j = 0; j < 4; j++) {
     atomic_init(&p->stages[j].done, 0);
   }
   if (!tab || !d->num_parts_minus_one || !wave(p, threads))
-    qw_apply(2, ^(size_t k) {
-      const int prev = k == 0 ? 1 : 2;
-      while (completed(p, 2) < h && !atomic_load_explicit(&p->error, memory_order_relaxed)) {
+    qw_apply(qw_min(threads, 3), ^(size_t k) {
+      const int prev = (k + 1) % 4;
+      while (completed(p, 3) < h && !atomic_load_explicit(&p->error, memory_order_relaxed)) {
         if (task(p, prev)) continue;
         if (prev != 1 && task(p, 1)) continue;
         if (prev != 2 && task(p, 2)) continue;
+        if (prev != 3 && task(p, 3)) continue;
         if (!task(p, 0)) qw_relax();
       }
     });

@@ -1,14 +1,15 @@
 /* Copyright 2010 Google Inc. All Rights Reserved.
  * Adapted for QuickWebP. See third_party/libwebp/COPYING and PATENTS. */
 
-// Include the two VP8 translation units that expose private parsing and
-// reconstruction helpers. Only our probability parser replaces a function.
+// Including these VP8 units here makes their private parsing, reconstruction
+// and filtering functions available to the staged decoder.
 #include <limits.h>
 #include <stdatomic.h>
 
 #include "lossy/codec.h"
 #include "lossy/parallel.h"
 #include "src/dec/vp8_dec.c"
+#include "src/dec/frame_dec.c"
 
 #include "lossy/probabilities.h"
 #include "lossy/reader.h"
@@ -77,11 +78,7 @@ static wll_status render(wll_decoder* dec, wll_mem* mem, int threads,
   Lookup* table =
       hdr->compressed_size >= 4800 ? wll_mem_alloc(mem, sizeof(Lookup)) : NULL;
   const int concurrent = threads > 1 && d->mb_h >= 3 && d->mb_w * d->mb_h >= 48;
-  const size_t count = (BUFFER - 1) * d->mb_w;
-  uint8_t* ring =
-      concurrent
-          ? wll_mem_alloc(mem, count * (sizeof(VP8MBData) + sizeof(VP8FInfo)))
-          : NULL;
+  uint8_t* ring = concurrent ? wll_mem_alloc(mem, ring_size(d)) : NULL;
 
   // All shared allocations are complete. Until the join, the lossless
   // worker has exclusive access to dec and its work buffer cache.
@@ -96,7 +93,13 @@ static wll_status render(wll_decoder* dec, wll_mem* mem, int threads,
       status = get_mask(dec, mask_workers, alpha, alpha_size, mask, w, h);
     });
   if (table) build_table(d, table);
-  const int ok = pipeline(d, io, threads - mask_workers, table, ring);
+  // For a single token partition, dense images spend most of the
+  // time in the serial coefficient reader. Two workers can keep up.
+  int jobs = threads - mask_workers;
+  if (!d->num_parts_minus_one &&
+      (pixels < 32768 || hdr->compressed_size * 10 > pixels))
+    jobs = qw_min(jobs, 2);
+  const int ok = pipeline(d, io, jobs, table, ring);
   if (q) {
     dispatch_sync(q, ^{
                   });

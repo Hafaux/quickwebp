@@ -12,6 +12,7 @@ INCLUDED = {
     "frame_enc.c",  # encode.c
     "picture_csp_enc.c",  # color.c
     "tree_dec.c",
+    "frame_dec.c",
     "vp8_dec.c",  # decode.c
 }
 SIMD = {

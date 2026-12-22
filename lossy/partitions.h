@@ -99,11 +99,13 @@ static int wave(Pipeline* p, int threads) {
     VP8Decoder local = p->coeff;
     VP8MB info[1 + (WLL_LOSSY_MAX_DIMENSION + 15) / 16];
     local.mb_info = info + 1;
-    while (completed(p, 2) < h && !atomic_load_explicit(&p->error, memory_order_relaxed)) {
+    while (completed(p, 3) < h && !atomic_load_explicit(&p->error, memory_order_relaxed)) {
       if (k == 1 && task(p, 2)) continue;
       if (k == 2 && task(p, 0)) continue;
+      if (k == 3 && task(p, 3)) continue;
       if (wavejob(g, &local)) continue;
       if (task(p, 2)) continue;
+      if (task(p, 3)) continue;
       if (!task(p, 0)) qw_relax();
     }
   });
