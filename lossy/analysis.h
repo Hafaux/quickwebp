@@ -65,9 +65,24 @@ static __attribute__((noinline)) int outside(const uint8_t* v) {
   }
   return vmaxvq_u8(peak);
 }
+// Each row holds eight U and eight V samples at stride BPS.
+ANINL int equal_uv(const uint8_t* restrict src, const uint8_t* restrict ref) {
+  uint8x16_t a = vdupq_n_u8(0), b = a, c = a, d = a;
+#pragma clang loop unroll(full)
+  for (int y = 0; y < 8; y += 4) {
+    a = vorrq_u8(a, veorq_u8(vld1q_u8(src + y * BPS), vld1q_u8(ref + y * BPS)));
+    b = vorrq_u8(b, veorq_u8(vld1q_u8(src + (y + 1) * BPS), vld1q_u8(ref + (y + 1) * BPS)));
+    c = vorrq_u8(c, veorq_u8(vld1q_u8(src + (y + 2) * BPS), vld1q_u8(ref + (y + 2) * BPS)));
+    d = vorrq_u8(d, veorq_u8(vld1q_u8(src + (y + 3) * BPS), vld1q_u8(ref + (y + 3) * BPS)));
+  }
+  return !vmaxvq_u8(vorrq_u8(vorrq_u8(a, b), vorrq_u8(c, d)));
+}
 static int qhist(const uint8_t* restrict pix, const uint8_t* restrict ref) {
   int16x8_t out[16];
   uint8_t bins[128];
+  // For zero residual all transformed values land in bin zero, including
+  // the small rounding bias in the first AC coefficient.
+  if (equal_uv(pix, ref)) return 0;
   qforward(pix, ref, out);
   uint8x16_t peak = vdupq_n_u8(0), c0 = peak, c1 = peak, c2 = peak, c31 = peak;
 #pragma clang loop unroll(full)

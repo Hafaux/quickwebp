@@ -87,6 +87,18 @@ static inline void fw8(const uint8_t* src, const uint8_t* ref,
   qforward(src, ref, z);
   qtile(z, dst, uv);
 }
+// Check every source sample, including the replicated edge padding.
+ANINL int flat16(const uint8_t* src) {
+  uint8x16_t check = vdupq_n_u8(*src), a = vdupq_n_u8(0), b = a, c = a, d = a;
+#pragma clang loop unroll(full)
+  for (int y = 0; y < 16; y += 4) {
+    a = vorrq_u8(a, veorq_u8(check, vld1q_u8(src + y * BPS)));
+    b = vorrq_u8(b, veorq_u8(check, vld1q_u8(src + (y + 1) * BPS)));
+    c = vorrq_u8(c, veorq_u8(check, vld1q_u8(src + (y + 2) * BPS)));
+    d = vorrq_u8(d, veorq_u8(check, vld1q_u8(src + (y + 3) * BPS)));
+  }
+  return !vmaxvq_u8(vorrq_u8(vorrq_u8(a, b), vorrq_u8(c, d)));
+}
 static int rebuild_y(VP8EncIterator* it, VP8ModeScore* rd, uint8_t* out,
                      int mode) {
   const VP8Encoder* enc = it->enc;
@@ -116,6 +128,15 @@ static int rebuild_uv(VP8EncIterator* it, VP8ModeScore* rd, uint8_t* out,
   const uint8_t* ref = it->yuv_p + VP8UVModeOffsets[mode];
   const uint8_t* src = it->yuv_in + U_OFF_ENC;
   const VP8SegmentInfo* dqm = &enc->dqm[it->mb->segment];
+  // Error diffusion, when enabled, can change DC even on an exact match.
+  static const DError zero = {{0}};
+  if (equal_uv(src, ref) &&
+      (!it->top_derr || (!memcmp(it->top_derr[it->x], zero, sizeof(zero)) &&
+                         !memcmp(it->left_derr, zero, sizeof(zero))))) {
+    for (int y = 0; y < 8; ++y)
+      vst1q_u8(out + y * BPS, vld1q_u8(src + y * BPS));
+    return 0;
+  }
   int16_t tmp[8][16];
   fw8(src, ref, tmp, 1);
   if (it->top_derr != NULL) CorrectDCValues(it, &dqm->uv, tmp, rd);
@@ -145,22 +166,34 @@ static void fast_mb(VP8EncIterator* it, VP8ModeScore* rd, int dc_only) {
     int best = 0;
     score_t score = MAX_COST;
     const uint8_t* src = it->yuv_in + Y_OFF_ENC;
+    // Distortion is nonnegative. Mode zero has the lowest fixed rate, so
+    // an exact DC prediction cannot lose. Keep libwebp's forced edge modes.
+    const int rate = 106;
     if (dc_only)
       best = 0;
-    else if ((!it->x || !it->y) && IsFlatSource16(src))
+    else if ((!it->x || !it->y) && flat16(src))
       best = it->x ? 2 : 0;
     else
       for (int mode = 0; mode < 4; ++mode) {
         const uint8_t* ref = it->yuv_p + VP8I16ModeOffsets[mode];
         score_t s = (score_t)fast_cost16(src, ref) * RD_DISTO_MULT +
-                    106 * VP8FixedCostsI16[mode];
+                    rate * VP8FixedCostsI16[mode];
         if (s < score) {
           score = s;
           best = mode;
+          if (score == rate * VP8FixedCostsI16[0]) break;
         }
       }
     VP8SetIntra16Mode(it, best);
-    rd->nz = rebuild_y(it, rd, it->yuv_out + Y_OFF_ENC, best);
+    // A perfect match quantizes to all zeros at every quality. emit_block
+    // only reads coefficient levels for blocks marked nonzero.
+    if (score == rate * VP8FixedCostsI16[best]) {
+      for (int y = 0; y < 16; y++)
+        vst1q_u8(it->yuv_out + Y_OFF_ENC + y * BPS, vld1q_u8(src + y * BPS));
+      rd->nz = 0;
+    } else {
+      rd->nz = rebuild_y(it, rd, it->yuv_out + Y_OFF_ENC, best);
+    }
     rd->nz |= rebuild_uv(it, rd, it->yuv_out + U_OFF_ENC, it->mb->uv_mode);
   }
   VP8SetSkip(it, rd->nz == 0);

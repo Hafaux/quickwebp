@@ -61,6 +61,116 @@ static void check_intra4(void) {
 }
 #endif
 
+// Compare the shortcuts against libwebp's complete mode search, transform,
+// quantizer and inverse. Cover every quantizer, both block types, every pair
+// of neighboring intra4 modes and a single changed sample at each Y/U/V offset.
+static void check_predictions(void) {
+  static VP8Encoder enc;
+  enc.preds_w = 8;
+  enc.mb_w = 3;
+  _Alignas(32) uint8_t src[YUV_SIZE_ENC], out[3][YUV_SIZE_ENC],
+      pred[PRED_SIZE_ENC], boundary[128];
+  uint8_t modes[2][48];
+  VP8ModeScore ref, got;
+  VP8MBInfo mb = {0};
+  DError derr[2] = {0};
+  uint32_t nz[2] = {0};
+  VP8EncIterator it = {.x = 1,
+                       .y = 1,
+                       .nz = nz + 1,
+                       .yuv_in = src,
+                       .yuv_p = pred,
+                       .enc = &enc,
+                       .mb = &mb,
+                       .y_left = boundary + 16,
+                       .u_left = boundary + 48,
+                       .v_left = boundary + 64,
+                       .y_top = boundary + 80,
+                       .uv_top = boundary + 112,
+                       .top_derr = derr};
+  VP8SegmentInfo* const d = &enc.dqm[0];
+  unsigned count = 0;
+  for (int q = 0; q < 128; ++q) {
+    d->y1.q[0] = kDcTable[q];
+    d->y1.q[1] = kAcTable[q];
+    d->y2.q[0] = 2 * kDcTable[q];
+    d->y2.q[1] = kAcTable2[q];
+    d->uv.q[0] = kDcTable[qw_min(q, 117)];
+    d->uv.q[1] = kAcTable[q];
+    ExpandMatrix(&d->y1, 0);
+    ExpandMatrix(&d->y2, 1);
+    ExpandMatrix(&d->uv, 2);
+    for (int type = 0; type < 2; ++type) {
+      for (int k = 0; k < 100 + 384 + 3; ++k) {
+        const int c = (q * 2 + type + 73 * k) & 255;
+        memset(src, c, sizeof(src));
+        memset(boundary, c, sizeof(boundary));
+        memset(modes, 0, sizeof(modes));
+        if (k < 100) {
+          for (int y = 0; y < 4; y++) {
+            modes[0][1 + y] = k / 10;
+            modes[0][8 + 8 * y] = k % 10;
+          }
+          memcpy(modes[1], modes[0], sizeof(modes[1]));
+        } else if (k < 484) {
+          int i = k - 100;
+          int offset = (i & 15) + ((i >> 4) & 15) * BPS +
+                       (i >= 256 ? U_OFF_ENC : Y_OFF_ENC);
+          src[offset] ^= 1 << (q & 7);
+        }
+        // Nonzero incoming diffusion defeats a perfect UV prediction.
+        derr[1][0][0] = k == 484 ? 73 : 0;
+        it.left_derr[1][1] = k == 485 ? -64 : 0;
+        it.top_derr = k == 486 ? NULL : derr;
+        mb.type = type;
+        mb.uv_mode = k & 1;
+        it.yuv_out = out[0];
+        it.yuv_out2 = out[1];
+        it.preds = modes[0] + 9;
+        VP8MakeLuma16Preds(&it);
+        VP8MakeChroma8Preds(&it);
+        RefineUsingDistortion(&it, 0, 0, &ref);
+        const uint8_t* expected_out = it.yuv_out;
+        memset(pred, 123, sizeof(pred));
+        memset(out[2], ~c, sizeof(out[2]));
+        it.preds = modes[1] + 9;
+        it.yuv_out = out[2];
+        mb.type = type;
+        fast_mb(&it, &got, 0);
+        assert(ref.nz == got.nz && mb.skip == (ref.nz == 0));
+        assert(!memcmp(modes[0], modes[1], sizeof(modes[0])));
+        if (got.nz & (1u << 24))
+          assert(!memcmp(ref.y_dc_levels, got.y_dc_levels,
+                         sizeof(got.y_dc_levels)));
+        for (int i = 0; i < 16; ++i) {
+          if (got.nz & (1u << i))
+            assert(!memcmp(ref.y_ac_levels[i], got.y_ac_levels[i],
+                           sizeof(got.y_ac_levels[i])));
+          if (i < 8 && (got.nz & (1u << (16 + i))))
+            assert(!memcmp(ref.uv_levels[i], got.uv_levels[i],
+                           sizeof(got.uv_levels[i])));
+          // Only the two edges leave the block in VP8IteratorSaveBoundary.
+          assert(out[2][i * BPS + 15] == expected_out[i * BPS + 15]);
+          assert(out[2][15 * BPS + i] == expected_out[15 * BPS + i]);
+          if (i < 8) {
+            assert(out[2][i * BPS + U_OFF_ENC + 7] ==
+                   expected_out[i * BPS + U_OFF_ENC + 7]);
+            assert(out[2][i * BPS + V_OFF_ENC + 7] ==
+                   expected_out[i * BPS + V_OFF_ENC + 7]);
+          }
+        }
+        assert(!memcmp(out[2] + 7 * BPS + U_OFF_ENC,
+                       expected_out + 7 * BPS + U_OFF_ENC, 16));
+        ++count;
+      }
+    }
+  }
+  printf(
+      "Verified %u flat and near-flat macroblocks against full "
+      "reconstruction.\n",
+      count);
+}
+
 static WebPMemoryWriter target(Plan plan, int single, size_t* bytes) {
   WebPConfig c;
   WebPPicture pic;
@@ -113,6 +223,7 @@ int main(void) {
 #ifdef QW_FAST_I4
   check_intra4();
 #endif
+  check_predictions();
   assert(one_size < HEADER_MAX);
   assert(normal_size > none_size && none_size > large_size &&
          large_size > dc_size);

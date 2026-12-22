@@ -60,34 +60,76 @@ ANINL void store_pred(uint8_t* dst, uint8x16_t p) {
   vst1q_lane_u32((uint32_t*)(dst + 3 * BPS), words, 3);
 }
 
+// If the input and the complete 37-byte prediction boundary are constant,
+// all ten candidates reproduce the block. The winner depends only on the
+// neighbors' modes. Use the first minimum of VP8FixedCostsI4[top][left].
+// tests/native/limits.c checks all 100 combinations against the full search.
+ANINL int flat_i4(VP8EncIterator* it, VP8ModeScore* rd) {
+  const uint8_t* b = it->i4_boundary;
+  uint8x16_t x = vdupq_n_u8(it->yuv_in[Y_OFF_ENC]);
+  uint8x16_t ne =
+      vorrq_u8(veorq_u8(vld1q_u8(b), x), veorq_u8(vld1q_u8(b + 16), x));
+  ne = vorrq_u8(ne, veorq_u8(vld1q_u8(b + 21), x));
+  if (!vmaxvq_u8(ne) && flat16(it->yuv_in + Y_OFF_ENC)) {
+    static const uint8_t optmode[NUM_BMODES][NUM_BMODES] = {
+        {0, 0, 0, 3, 0, 0, 0, 0, 8, 0}, {0, 1, 1, 3, 0, 0, 0, 0, 8, 0},
+        {0, 2, 2, 0, 2, 2, 0, 2, 3, 0}, {0, 1, 0, 3, 0, 0, 0, 0, 8, 3},
+        {0, 0, 0, 8, 4, 5, 9, 0, 8, 0}, {0, 1, 2, 3, 5, 5, 0, 0, 0, 0},
+        {0, 0, 0, 9, 9, 2, 0, 0, 9, 0}, {0, 0, 2, 0, 0, 2, 6, 7, 0, 0},
+        {0, 1, 0, 3, 8, 0, 0, 0, 8, 3}, {0, 0, 0, 3, 0, 0, 0, 0, 8, 0}};
+    const uint8_t* top = it->preds - it->enc->preds_w;
+    for (int y = 0; y < 4; y++) {
+      uint8_t* modes = rd->modes_i4 + y * 4;
+      int left = it->preds[y * it->enc->preds_w - 1];
+      for (int i = 0; i < 4; i++) modes[i] = left = optmode[top[i]][left];
+      top = modes;
+    }
+    VP8SetIntra4Mode(it, rd->modes_i4);
+    for (int y = 0; y < 16; y++) vst1q_u8(it->yuv_out + Y_OFF_ENC + y * BPS, x);
+    return 1;
+  }
+  return 0;
+}
+
 // Keep all 16 samples in one register. Only the bottom and right edges
 // need to survive the macroblock for subsequent predictions.
 static void fast_i4(VP8EncIterator* it, VP8ModeScore* rd) {
   int nz = 0;
   VP8IteratorStartI4(it);
+  if (flat_i4(it, rd)) {
+    rd->nz = rebuild_uv(it, rd, it->yuv_out + U_OFF_ENC, it->mb->uv_mode);
+    return;
+  }
   memset(it->i4_boundary + 37, 0, 3);
   do {
     const uint8_t* src = it->yuv_in + Y_OFF_ENC + VP8Scan[it->i4];
     const uint16_t* costs = GetCostModeI4(it, rd->modes_i4);
     uint8x16_t pred[10];
     predict4(it->i4_top, pred);
-    int best = choose4(Load4x4_NEON(src), pred, costs);
+    uint8x16_t pixels = Load4x4_NEON(src);
+    int best = choose4(pixels, pred, costs);
     rd->modes_i4[it->i4] = best;
-    _Alignas(4) uint8_t ref[4 * BPS];
-    store_pred(ref, pred[best]);
-    int16_t tmp[16];
-    FTransform_NEON(src, ref, tmp);
-    nz |= quick_quant(tmp, rd->y_ac_levels[it->i4],
-                      &it->enc->dqm[it->mb->segment].y1)
-          << it->i4;
-    int16x8x2_t t = {{vld1q_s16(tmp), vld1q_s16(tmp + 8)}};
-    TransformPass_NEON(&t);
-    TransformPass_NEON(&t);
-    int16x8_t lo = vrsraq_n_s16(
-        vreinterpretq_s16_u16(vmovl_u8(vget_low_u8(pred[best]))), t.val[0], 3);
-    int16x8_t hi = vrsraq_n_s16(
-        vreinterpretq_s16_u16(vmovl_high_u8(pred[best])), t.val[1], 3);
-    uint8x16_t result = vcombine_u8(vqmovun_s16(lo), vqmovun_s16(hi));
+    uint8x16_t result = pred[best];
+    // Skip the forward transform for exact predictions and the inverse
+    // transform whenever the quantizer leaves no nonzero coefficient.
+    if (vmaxvq_u8(veorq_u8(result, pixels))) {
+      _Alignas(4) uint8_t ref[4 * BPS];
+      store_pred(ref, result);
+      int16_t tmp[16];
+      FTransform_NEON(src, ref, tmp);
+      if (quick_quant(tmp, rd->y_ac_levels[it->i4],
+                      &it->enc->dqm[it->mb->segment].y1)) {
+        nz |= 1 << it->i4;
+        int16x8x2_t t = {{vld1q_s16(tmp), vld1q_s16(tmp + 8)}};
+        TransformPass_NEON(&t);
+        TransformPass_NEON(&t);
+        int16x8_t lo = vrsraq_n_s16(
+            vreinterpretq_s16_u16(vmovl_u8(vget_low_u8(result))), t.val[0], 3);
+        int16x8_t hi = vrsraq_n_s16(
+            vreinterpretq_s16_u16(vmovl_high_u8(result)), t.val[1], 3);
+        result = vcombine_u8(vqmovun_s16(lo), vqmovun_s16(hi));
+      }
+    }
     int i = it->i4;
     uint8_t* top = it->i4_top;
     if ((i & 3) != 3) {
