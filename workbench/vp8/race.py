@@ -76,8 +76,14 @@ def measure(calls, args, rng):
     rng.shuffle(names)
     samples = {}
     for name in names:
-        warm = calls[name](1)
-        n = max(1, min(1000, round(args.ms / max(warm, 0.00005))))
+        # Every implementation has just processed this image for validation.
+        # A zero target times one call without a separate calibration loop.
+        warm = calls[name](1) if args.ms else None
+        n = (
+            1
+            if warm is None
+            else max(1, min(1000, round(args.ms / max(warm, 0.00005))))
+        )
         samples[name] = dict(n=n, warm_ms=warm, ms=[])
     for _ in range(args.rounds):
         rng.shuffle(names)
@@ -246,7 +252,12 @@ def main():
     parser.add_argument("--sources", choices=SOURCE_NAMES, nargs="+")
     parser.add_argument("--seed", type=int, default=SEEDS[0])
     parser.add_argument("--rounds", type=int, default=5)
-    parser.add_argument("--ms", type=float, default=0.4)
+    parser.add_argument(
+        "--ms",
+        type=float,
+        default=0.4,
+        help="Calibration target per sample, or 0 for one call",
+    )
     parser.add_argument("--limit", type=int)
     args = parser.parse_args()
     args.group = args.group or ("wpd" if args.suite == "wpd" else "development")
@@ -265,11 +276,11 @@ def main():
     if (
         not 0 <= args.quality <= 100
         or args.rounds < 1
-        or args.ms <= 0
+        or args.ms < 0
         or (args.limit is not None and args.limit < 1)
     ):
         parser.error(
-            "Expected quality 0–100, positive rounds, target ms and sample count"
+            "Expected quality 0–100, nonnegative target ms, positive rounds and sample count"
         )
     dest = args.out
     if not dest.name.endswith(".jsonl.gz") or dest.exists():

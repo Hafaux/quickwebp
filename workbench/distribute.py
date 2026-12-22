@@ -49,6 +49,8 @@ def files():
             yield item
     for folder in (
         "native",
+        "lossy",
+        "third_party/libwebp",
         "sprites",
         "workbench",
         "tests",
@@ -59,9 +61,14 @@ def files():
             rel = path.relative_to(ROOT)
             if path.is_symlink() or "target" in rel.parts or "__pycache__" in rel.parts:
                 continue
+            required = (
+                rel.as_posix() == "workbench/pins/vp8.txt"
+                or folder == "third_party/libwebp"
+                and path.name in ("COPYING", "PATENTS", "AUTHORS")
+            )
             if (
                 path.is_file()
-                and path.suffix in SOURCE
+                and (required or path.suffix in SOURCE)
                 and not path.name.startswith(".")
             ):
                 yield path

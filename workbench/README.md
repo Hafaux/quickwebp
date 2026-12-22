@@ -5,6 +5,7 @@ Run commands from the repository root. Start with [the local tests](../tests/REA
 | Task | Entry point |
 | --- | --- |
 | Build external codecs, a previous QuickWebP baseline and the current codec | [build.sh](build.sh) |
+| Verify VP8, compare lossy encoders and decoders, and reproduce the quality checks | [Lossy WebP guide](vp8/README.md) |
 | Check development inputs and time the native and Python APIs | [run.sh](run.sh) |
 | Prepare and measure the full image collection | [holdout.sh](holdout.sh) |
 | Inspect the method, expected results and dependencies | [Benchmark guide](../docs/benchmarks.md) |
@@ -19,6 +20,6 @@ Run commands from the repository root. Start with [the local tests](../tests/REA
 
 [atlas_workflow.py](atlas_workflow.py) covers the full atlas pipeline. [sprite_bench.py](sprite_bench.py), [transform_bench.py](transform_bench.py) and [pack_bench.py](pack_bench.py) time individual steps. [analyze_sprites.py](analyze_sprites.py) verifies the measurements and separates comparisons with identical pixels from those with visible or hidden pixel changes.
 
-The Rust crates under [challengers](challengers/) and [rotation](rotation/) are comparison adapters. [pins](pins/) contains download checksums. [patches/apple.patch](patches/apple.patch) reconstructs an older baseline from WLL. The current codec is [native](../native/).
+The Rust crates under [challengers](challengers/) and [rotation](rotation/) are comparison adapters. [pins](pins/) contains download checksums. [patches/apple.patch](patches/apple.patch) reconstructs an older baseline from WLL. The codec uses [native](../native/), [lossy](../lossy/) and [the pinned VP8 sources](../third_party/libwebp/).
 
 Results go under `.work`. Use a fresh `QUICKWEBP_RESULTS` path for a different codec build. Keep spare space for several gigabytes of reference inputs when running the full suite.

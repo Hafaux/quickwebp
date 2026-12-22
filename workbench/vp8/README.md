@@ -48,7 +48,7 @@ The base comparisons open files made by libwebp method 0, libwebp method 4 and Q
 "$PYTHON" workbench/vp8/inputs.py
 for seed in 132491 315067 677560; do
   "$PYTHON" workbench/vp8/race.py core ".work/vp8/core-$seed.jsonl.gz" \
-    --group reserved --rounds 5 --ms 0.4 --quality 75 --seed "$seed"
+    --group reserved --rounds 1 --ms 0 --quality 75 --seed "$seed"
 done
 "$PYTHON" workbench/vp8/summarize.py .work/vp8/core-*.jsonl.gz
 "$PYTHON" workbench/vp8/summarize.py .work/vp8/core-*.jsonl.gz --subset alpha --json
@@ -58,7 +58,7 @@ Optional supplementary collections cover small transparent icons, image codec te
 
 ## What the timer includes
 
-- Each pass independently shuffles inputs and interleaves the codecs on each input. A warm call sets a repetition count to approach the `--ms` target. Each sample reports time per image. The runner records all samples, including warm-up times, build hashes, input hashes, pixel hashes and tool versions.
+- Each pass independently shuffles inputs and interleaves the codecs on each input. Each codec processes the input for validation before timing. A warm call sets a repetition count to approach the `--ms` target. With `--ms 0` the runner skips the separate calibration and measures one call per round. The reserved run uses three separately shuffled passes of one call per image and implementation. Small per-image differences are sensitive to noise. Each sample reports time per image. The runner records all samples, including warm-up times, build hashes, input hashes, pixel hashes and tool versions.
 - Encoding starts with an RGBA buffer. It includes import, encoding, transparency, the complete WebP container and output release. Decoding starts with an in-memory WebP and ends with straight RGBA pixels in a caller-provided buffer. Each codec can reuse its own context. The Go helper times its calls inside its own process. Disk access, interprocess transport, Python, validation and quality metrics stay outside the measured interval.
 - The runner checks that each file contains a single VP8 image, preserves alpha exactly and can be decoded independently. QuickWebP must match libwebp 1.6.0 method 0 in all four decoded channels and produce identical bytes with one and automatic workers. The decoder must match libwebp on every byte, including colors behind transparency. Other implementations with different pixels are listed separately in the results.
 - The supplemental metrics in [quality.c](quality.c) measure visible RGB composited onto black. PSNR pools squared error over all channels and pixels. SSIM uses full-range BT.601 luma, non-overlapping 8×8 windows, population moments and pixel weighting. Partial edge windows are included. These metrics help compare different reconstructions. The exact RGBA checks also cover hidden colors.

@@ -1,6 +1,6 @@
 # QuickSprites
 
-Build a game texture from straight RGBA8 pixels or lossless still WebPs. You can let the packer choose frame positions, supply your own drawing order, or reuse a compiled layout. Pixel operations run on the CPU. The Python module requires Python 3.10 or later and uses the standard library.
+Build a game texture from straight RGBA8 pixels or lossy and lossless still WebPs. You can let the packer choose frame positions, supply your own drawing order, or reuse a compiled layout. Pixel operations run on the CPU. The Python module requires Python 3.10 or later and uses the standard library.
 
 On Apple Silicon run these commands from the QuickWebP source tree.
 
@@ -11,7 +11,7 @@ python3 sprites/check.py
 python3 sprites/demo.py --out sprite-example
 ```
 
-On Windows x64 extract the full archive and run `python check_sprites.py --short`. Place both Python modules and the adjacent libraries on the import path. The native compositor builds and runs independently for raw RGBA. Reading or writing lossless WebP additionally needs QuickWebP.
+On Windows x64 extract the full archive and run `python check_sprites.py --short`. Place both Python modules and the adjacent libraries on the import path. The native compositor builds and runs independently for raw RGBA. Reading or writing WebP additionally needs QuickWebP.
 
 The Mac build targets the local CPU. On Arm processors with the Scalable Matrix Extension, large copies can move a whole vector at once and quarter turns can load rows and write columns of a tile. The input and output buffers may have different row spacing. Other targets use smaller vector shuffles. The native checks build both versions on a supported Mac. Use `-DQS_NO_SME` when compiling the renderer to force the portable path.
 
@@ -30,7 +30,7 @@ from quicksprites import Surface, pack
 coin = Surface(30, 30).clear((246, 180, 51, 255))
 spark = Surface(9, 41).clear((117, 230, 246, 150))
 sprites = {"coin": coin, "spark": spark}
-# You can also add a lossless still frame directly.
+# You can also add a lossy or lossless still WebP directly.
 # sprites["star"] = Path("star.webp").read_bytes()
 atlas = pack(sprites, max_size=(2048, 2048), allow_rotate=True,
              padding=1, extrude=1, trim=False)
@@ -49,6 +49,7 @@ Each `rect` is `[x, y, width, height]` in sheet pixels from the top left. It exc
 - `power_of_two=True` rounds both output dimensions up to powers of two within `max_size`. The single-page packer is deterministic. A failed fit raises `ValueError`. The heuristic can miss some possible arrangements.
 - `strategy="fast"` sorts frames into rows by height and checks a few sheet widths. If those rows do not fit, it tries a skyline layout. `strategy="tight"` always tries the skyline too and keeps the smaller area. It can take longer. Neither strategy alters any source pixels.
 - `Surface.to_webp(mode="fast")` favors time. `mode="compact"` spends additional time on compression. Both preserve the exact sheet pixels.
+- `Surface.to_webp(mode="lossy", quality=85)` and `atlas.export(mode="lossy", quality=85)` preserve the alpha plane and can change RGB. Use integer quality 0–100, default 75. Choose lossless for pixel art, exact hidden colors and texture masks stored in RGB. Lossy is useful for painted artwork or large backgrounds. Leave room between neighboring frames to limit color bleed.
 
 ## Reopen a sheet or reuse a layout
 
@@ -83,7 +84,7 @@ second = refresh()
 
 `arrange` pins the sources and calculates the rectangles once. Editing source pixels affects the next render. The trim bounds are fixed, so arrange again if content expands outside them. A reused target is cleared before redrawing. In the example `first.image` and `second.image` both refer to `storage`. Call `layout.render()` to allocate separate sheets. `frames` is a read-only mapping for packed sheets. Its Python records are created from native rectangles on first lookup.
 
-If only a few sprites change, use `layout.patch(atlas, changes)`. It updates the named frames and their extruded edges in place and leaves other pixels alone. Supply the original-size art and an atlas rendered by that layout. You can pass loaded surfaces or lossless WebPs. For trimmed frames the new visible pixels must fit inside the original trim rectangle. Patching changes only that sheet. The next full render still reads the original sources. Encoding a modified sheet still writes the complete WebP.
+If only a few sprites change, use `layout.patch(atlas, changes)`. It updates the named frames and their extruded edges in place and leaves other pixels alone. Supply the original-size art and an atlas rendered by that layout. You can pass loaded surfaces or still WebPs. For trimmed frames the new visible pixels must fit inside the original trim rectangle. Patching changes only that sheet. The next full render still reads the original sources. Encoding a modified sheet still writes the complete WebP.
 
 ## Choose positions and layer translucent art
 
@@ -131,7 +132,7 @@ A `WebP(data)` checks the header and holds the original bytes until use. A fully
 
 ## Use PNG files and arrays
 
-The package accepts straight, unpremultiplied RGBA bytes from any loader. For PNG assets, Pillow can do the file I/O. Pass lossless WebPs as bytes to keep them compressed until the layout renders.
+The package accepts straight, unpremultiplied RGBA bytes from any loader. For PNG assets, Pillow can do the file I/O. Pass still WebPs as bytes to keep them compressed until the layout renders.
 
 ```python
 from pathlib import Path
@@ -140,7 +141,7 @@ from quicksprites import Surface, pack
 
 def load_asset(path):
     if path.suffix.lower() == ".webp":
-        return path.read_bytes()  # Lossless still WebP only.
+        return path.read_bytes()  # Still WebP, lossy or lossless.
     with Image.open(path) as image:
         rgba = image.convert("RGBA")
         return Surface(*rgba.size, rgba.tobytes())
@@ -161,11 +162,11 @@ Give each calling thread a separate `Batch`. Keep the target exclusive and all i
 
 Overlapping WebP layers can decode in parallel. Workers finish a group of inputs, then each owns a strip of the output and blends those layers in order. The shared workspace holds up to 8 MiB of decoded pixels plus up to 2,048 command records. Larger inputs use individual worker buffers. Codec memory, other worker buffers and the target are separate from that limit.
 
-Supported dimensions are 1 to 16,384 per side. The default compressed-input limit is 32 million pixels per image. Supply `WebP(data, max_pixels=...)` to change it. Budget separately for the total size of decoded inputs, sheets, concurrent workers and intermediate images. This experimental build is for trusted inputs and does not support animation, lossy WebP, embedded metadata or color management.
+Supported dimensions are 1 to 16,384 per side for raw and lossless images, and 1 to 16,383 for lossy WebP. The default compressed-input limit is 32 million pixels per image. Supply `WebP(data, max_pixels=...)` to change it. Budget separately for the total size of decoded inputs, sheets, concurrent workers and intermediate images. This experimental build is for trusted inputs and does not support animation, embedded metadata round trips or color management.
 
 ## C applications
 
-Include `quicksprites.h` and make `wll.h` available on the include path. Pass `NULL` for the optional codec if all inputs are raw. To enable lossless decoding, link QuickWebP and initialize `qs_webp_api api = QS_WEBP_API`. Pass `&api` to `qs_create`. Initialize all fields in `qs_command`, including the crop and requested size. A zero-initialized opacity means zero coverage.
+Include `quicksprites.h` and make `wll.h` available on the include path. Pass `NULL` for the optional codec if all inputs are raw. To enable VP8 and VP8L decoding, link QuickWebP and initialize `qs_webp_api api = QS_WEBP_API`. Pass `&api` to `qs_create`. Initialize all fields in `qs_command`, including the crop and requested size. A zero-initialized opacity means zero coverage.
 
 ```c
 #include "quicksprites.h"

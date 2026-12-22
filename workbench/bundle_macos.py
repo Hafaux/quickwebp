@@ -147,8 +147,11 @@ clang -std=c11 -Inative -Isprites tests/check_link.c .cache/*.dylib -Wl,-rpath,@
 Open `sprites/example.html` for a local interactive example. The usage
 sections of `sprites/README.md` explain automatic packing, layers, filters
 and transparency. Build scripts and benchmark controls are in the separate
-source archive. Use trusted inputs. Only still lossless WebP and straight
-RGBA8 are supported. The code includes a modified version of WLL.
+source archive. Use trusted inputs. QuickWebP reads VP8 and VP8L stills.
+The default fast mode and compact mode preserve all straight RGBA8 bytes.
+Use `mode="lossy", quality=75` for VP8 with exact alpha. Quality accepts
+integers from 0 to 100. Even quality 100 can change RGB. The code includes
+modified versions of WLL and libwebp.
 See `LICENSE` and `NOTICE` for attribution and licensing.
 """
     contents["README.md"] = intro.encode()
