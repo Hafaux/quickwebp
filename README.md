@@ -1,6 +1,6 @@
 # QuickWebP
 
-Encode and decode **lossy and lossless still WebP** and build sprite sheets from Python or C. QuickWebP keeps transparency exact in all three modes. Its lossless modes also preserve every color, including RGB under fully transparent pixels. QuickSprites packs, rotates, resizes and composites images in memory. The two libraries can also run independently.
+Encode and decode **lossy and lossless still WebP** and build sprite sheets from Python or C. All four modes preserve transparency exactly. Its lossless modes also preserve every color, including RGB under fully transparent pixels. QuickSprites packs, rotates, resizes and composites images in memory. The two libraries can also run independently.
 
 [Downloads](https://github.com/Hafaux/quickwebp/releases/latest) · [Codec guide](docs/codec.md) · [Sprite guide](sprites/README.md) · [Lossy results](docs/lossy.md) · [All benchmarks](docs/benchmarks.md) · [Tests](tests/README.md)
 
@@ -63,9 +63,10 @@ with Codec() as codec:
 | --- | --- | --- |
 | `fast` (default) | Every RGBA byte | Fast lossless saves |
 | `compact` | Every RGBA byte | Smaller lossless files |
-| `lossy` | Every alpha byte | Photos and textured assets. Integer quality 0–100, default 75 |
+| `lossy` | Every alpha byte | Fastest photo and texture saves |
+| `lossy-compact` | Every alpha byte | Smaller photo and texture files with additional encoding work |
 
-The codec takes straight, packed RGBA8. Decoding automatically recognizes VP8, VP8 with an alpha plane, and VP8L. Even quality 100 can change RGB in lossy mode. Animation, color management and metadata round trips are outside its scope.
+The codec takes straight, packed RGBA8. Decoding automatically recognizes VP8, VP8 with an alpha plane, and VP8L. Both lossy modes accept integer quality 0–100 and default to 75. Even quality 100 can change RGB. Animation, color management and metadata round trips are outside its scope.
 
 ## Build from source
 

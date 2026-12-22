@@ -1,6 +1,6 @@
 # QuickWebP for Windows x64
 
-QuickWebP saves and opens lossy and lossless still WebP images on 64-bit Windows for Intel and AMD. Fast and compact preserve all four channels of straight RGBA8, including hidden colors. For lossy WebP use `codec.encode(rgba, width, height, mode="lossy", quality=75)`. It preserves alpha exactly. Quality accepts integers from 0 to 100. Even quality 100 can change RGB. The decoder recognizes VP8 and VP8L automatically. Use trusted files for evaluation. This unsigned experimental build does not handle animation, color management or metadata round trips.
+QuickWebP saves and opens lossy and lossless still WebP images on 64-bit Windows for Intel and AMD. Fast and compact preserve all four channels of straight RGBA8, including hidden colors. For lossy WebP use `codec.encode(rgba, width, height, mode="lossy", quality=75)`. Use `mode="lossy-compact"` to spend additional time on smaller files. Both lossy modes preserve alpha exactly. Quality accepts integers from 0 to 100 and defaults to 75. Even quality 100 can change RGB. The decoder recognizes VP8 and VP8L automatically. Use trusted files for evaluation. This unsigned experimental build does not handle animation, color management or metadata round trips.
 
 ## Start here
 
@@ -77,7 +77,7 @@ The first two commands validate synthetic inputs. The other commands report in-m
 
 For lossless testing, Fast must match WLL Fast byte for byte. Compact must be identical across worker settings. Every decoder must return the original RGBA bytes on each stream.
 
-For lossy testing, QuickWebP must produce the same file with automatic and single-worker settings. The decoded RGBA must match the fastest libwebp preset (method 0) exactly, including transparency. The default libwebp preset (method 4) has its own reference pixels. Every decoder is checked against an independent libwebp decode of each file, including the original if supplied. A very large image that forces an encoder to change predictions to fit a VP8 partition can fail this strict comparison.
+For lossy testing, both presets must produce the same file with automatic and single-worker settings. The fast preset must match the decoded RGBA of libwebp method 0 exactly. Compact and libwebp method 4 each have their own reference pixels. Every file must preserve the original alpha values. Every decoder is checked against an independent libwebp decode of each file, including the original if supplied. A very large image that forces an encoder to change predictions to fit a VP8 partition can fail this strict comparison.
 
 Timings use warmed, reusable contexts. They include encoding and releasing the output or decoding into a caller-owned buffer. The timer excludes disk access, Python overhead, PNG loading and pixel comparisons. Each table sums the median times for its images. The one-worker and automatic results show the effect of parallelism on latency. Test a representative set of real files on an idle machine.
 

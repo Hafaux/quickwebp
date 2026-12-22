@@ -49,7 +49,7 @@ Each `rect` is `[x, y, width, height]` in sheet pixels from the top left. It exc
 - `power_of_two=True` rounds both output dimensions up to powers of two within `max_size`. The single-page packer is deterministic. A failed fit raises `ValueError`. The heuristic can miss some possible arrangements.
 - `strategy="fast"` sorts frames into rows by height and checks a few sheet widths. If those rows do not fit, it tries a skyline layout. `strategy="tight"` always tries the skyline too and keeps the smaller area. It can take longer. Neither strategy alters any source pixels.
 - `Surface.to_webp(mode="fast")` favors time. `mode="compact"` spends additional time on compression. Both preserve the exact sheet pixels.
-- `Surface.to_webp(mode="lossy", quality=85)` and `atlas.export(mode="lossy", quality=85)` preserve the alpha plane and can change RGB. Use integer quality 0–100, default 75. Choose lossless for pixel art, exact hidden colors and texture masks stored in RGB. Lossy is useful for painted artwork or large backgrounds. Leave room between neighboring frames to limit color bleed.
+- `Surface.to_webp(mode="lossy", quality=85)` and `atlas.export(mode="lossy", quality=85)` preserve the alpha plane and can change RGB. Use `mode="lossy-compact"` with either method to spend more time on smaller files. Both modes accept integer quality 0–100 and default to 75. Choose lossless for pixel art, exact hidden colors and texture masks stored in RGB. Lossy is useful for painted artwork or large backgrounds. Leave room between neighboring frames to limit color bleed.
 
 ## Reopen a sheet or reuse a layout
 

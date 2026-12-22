@@ -1171,7 +1171,7 @@ def invalid():
     b.extend(b"X")
 
 
-def export_checks():
+def export_checks(lossy_only=False):
     # A view with both an unaligned base and row padding should encode
     # exactly like its packed copy. Compositing a VP8 source must sample the
     # same pixels as explicitly decoding the source before drawing.
@@ -1216,7 +1216,7 @@ def export_checks():
         atlas = pack(sprites, trim=trim, allow_rotate=rotate)
         obj = atlas.metadata()
         answer = json.dumps(obj, separators=(",", ":")).encode("ascii")
-        for mode in ("fast", "compact"):
+        for mode in () if lossy_only else ("fast", "compact"):
             blob, buf = atlas.export(mode=mode, threads=1)
             assert buf == answer == atlas.metadata_json()
             assert blob == atlas.image.to_webp(mode=mode, threads=1)
@@ -1234,8 +1234,11 @@ def export_checks():
             copy = qs.Atlas.from_metadata(blob, buf)
             for key in names:
                 assert copy.extract(key).rgba()[3::4] == atlas.extract(key).rgba()[3::4]
+            checks += 1
         public = qs.Atlas(atlas.image, dict(atlas.frames))
         assert public.metadata_json() == answer
+    if lossy_only:
+        return checks
     # Exercise all decimal widths, including the largest allowed coordinate.
     frames = {}
     for w in (1, 9, 10, 99, 100, 999, 1000, 9999, 10000, 16384):
@@ -1263,6 +1266,9 @@ def export_checks():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--short", action="store_true")
+    parser.add_argument(
+        "--lossy-only", action="store_true", help="check VP8 sprite export and import"
+    )
     parser.add_argument("--require-accelerator", action="store_true")
     parser.add_argument("--json", type=Path)
     opt = parser.parse_args()
@@ -1274,6 +1280,12 @@ def main():
         and qs._bound_renderer()
     ):
         parser.error("Missing CPython batch accelerator")
+    if opt.lossy_only:
+        checks = export_checks(lossy_only=True)
+        print(
+            f"Verified both VP8 presets on strided surfaces and {checks} atlas exports."
+        )
+        return
     rng = random.Random(441892)
     report = {
         "buffer_alignment": buffer_alignment(),

@@ -53,18 +53,20 @@ def payloads(img, enc, q):
     return files
 
 
-def costs(fn, img, files, writers, readers, args, rng):
+def costs(fn, img, files, writers, readers, args, rng, ops=OPS):
     w, h, rgba = img
     out = C.create_string_buffer(4 * w * h)
     times = (cpu.u64 * 2)()
     result = {}
-    for op in rng.sample(OPS, len(OPS)):
+    for op in rng.sample(ops, len(ops)):
         data = files.get(op)
         group = readers if data else writers
         expected = ctl.decode(ctl.REF, img, data) if data else rgba
         rows = result[op] = {k: dict(ms=[]) for k in group}
         order = list(group)
-        for rep in range(args.rounds + 1):
+        # A zero target means one native call per sample. The untimed
+        # correctness pass already exercised each encoder on this input.
+        for rep in range(0 if args.ms else 1, args.rounds + 1):
             rng.shuffle(order)
             for k in order:
                 row, imp = rows[k], group[k]

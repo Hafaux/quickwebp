@@ -186,8 +186,9 @@ def lossless_streams(name, files):
 
 
 def lossy_streams(name, files, decoder, w, h, rgba):
-    if files["Quick 1"] != files["Quick auto"]:
-        raise ValueError(f"{name} differed between lossy worker settings")
+    for mode in ("Quick", "Compact"):
+        if files[f"{mode} 1"] != files[f"{mode} auto"]:
+            raise ValueError(f"{name} differed between worker settings for {mode}")
     target = decoder.reference(files["libwebp m0"], w, h)
     alpha = rgba[3::4]
     for key, data in files.items():
@@ -196,9 +197,11 @@ def lossy_streams(name, files, decoder, w, h, rgba):
         decoded = decoder.reference(data, w, h)
         if decoded[3::4] != alpha:
             raise ValueError(f"{name} changed transparency with {key}")
-        if key != "libwebp m4" and decoded != target:
+        if key in ("Quick 1", "Quick auto", "libwebp m0 MT") and decoded != target:
             raise ValueError(f"{name} differs from libwebp method 0 with {key}")
-    return {k: files[k] for k in ("libwebp m0", "libwebp m4", "Quick auto")}
+    return {
+        k: files[k] for k in ("libwebp m0", "libwebp m4", "Quick auto", "Compact auto")
+    }
 
 
 def run_one(timer, encoders, decoders, image, rounds, rng, check_only, lossy):
@@ -324,6 +327,8 @@ def main():
             encoders = {
                 "Quick 1": Session(stack, quick, 256 + q, 1),
                 "Quick auto": Session(stack, quick, 256 + q, 0),
+                "Compact 1": Session(stack, quick, 512 + q, 1),
+                "Compact auto": Session(stack, quick, 512 + q, 0),
                 "libwebp m0": Session(stack, ref, 256 + q, 1),
                 "libwebp m0 MT": Session(stack, ref, 256 + q, 2),
                 "libwebp m4": Session(stack, ref, 512 + q, 2),
@@ -358,7 +363,7 @@ def main():
             for image in read_files(args.images)
         ]
     match = (
-        "Lossy matches libwebp method 0 after decoding, with exact alpha."
+        "Lossy matches libwebp method 0 after decoding. Both VP8 presets preserve alpha."
         if args.lossy
         else "Fast matches WLL Fast byte for byte."
     )

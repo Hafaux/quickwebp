@@ -6,6 +6,7 @@ import random
 import sys
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from itertools import repeat
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -172,10 +173,12 @@ def roundtrip(codec, rgba, w, h):
     return modes
 
 
-def test(threads):
+def test(threads, lossy_only=False):
     cases = []
     with quickwebp.Codec(threads=threads) as codec:
         cases.extend(lossy(codec))
+        if lossy_only:
+            return cases
         for i, (w, h) in enumerate(
             [
                 (1, 1),
@@ -221,7 +224,11 @@ def interchange(path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--reference", type=Path)
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument("--reference", type=Path)
+    scope.add_argument(
+        "--lossy-only", action="store_true", help="check both VP8 presets"
+    )
     parser.add_argument("--expect-isa", choices=("sse2", "ssse3", "avx2"))
     args = parser.parse_args()
     if not __debug__:
@@ -237,10 +244,13 @@ def main():
         flush=True,
     )
     with ThreadPoolExecutor(3) as pool:
-        cases = list(pool.map(test, (0, 1, 2, 3, 16)))
+        cases = list(pool.map(test, (0, 1, 2, 3, 16), repeat(args.lossy_only)))
     assert all(c == cases[0] for c in cases)
+    if args.lossy_only:
+        print("Verified both VP8 presets across five worker settings.")
+        return
     print(
-        "Verified three modes, libwebp pixel hashes, parallel callers, output padding "
+        "Verified four modes, libwebp pixel hashes, parallel callers, output padding "
         "and ownership in five worker configurations.",
         flush=True,
     )

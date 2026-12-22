@@ -5,7 +5,7 @@ QuickWebP saves and opens **lossy and lossless still WebP** images on Apple Sili
 - **Fast** aims for the shortest time to save one image. Its output must match WLL Fast byte for byte.
 - **Compact** spends more time looking for smaller representations. The file size depends on the image. Fast can sometimes produce a smaller file.
 - **Lossy** compresses color using VP8 and preserves alpha exactly. It accepts an integer `quality` between 0 and 100. Higher values usually mean less visible error and larger files. Even at 100 the image can change, particularly around sharp, colorful edges. The default is 75.
-- **Lossy-compact** (`mode="lossy-compact"`) uses the same VP8 quality-to-quantizer mapping, segmentation and loop filter strengths as `lossy`, while spending extra time on chroma/intra-4×4 prediction selection, rate-distortion quantization and size-gated gradient alpha filtering for smaller files with exact alpha preservation.
+- **Lossy-compact** (`mode="lossy-compact"`) uses the same 0–100 scale and default of 75. It spends more time choosing predictions and which details to keep. This usually makes files smaller than `lossy`. The decoded colors can differ between the presets. Both preserve alpha exactly.
 - **Decode** recognizes VP8L and VP8 automatically, including WebP files with a separate alpha plane. It applies the in-loop filter signaled by VP8 and uses interpolated chroma upsampling for full-resolution RGBA.
 
 The core Python codec takes tightly packed 8-bit RGBA with straight alpha, in row order. Animation, ICC color management, EXIF orientation and metadata round trips are outside its scope. The test suite concentrates on valid images. Use this experimental build with trusted inputs.
@@ -26,10 +26,11 @@ with Codec() as codec:
         w, h, pixels = codec.decode(data)
         assert (w, h, pixels) == (16, 16, rgba)
         print(mode, len(data), "bytes")
-    data = codec.encode(rgba, 16, 16, mode="lossy", quality=85)
-    w, h = codec.decode_into(data, pixels)
-    assert (w, h) == (16, 16) and pixels[3::4] == rgba[3::4]
-    print("lossy", len(data), "bytes")
+    for mode in ("lossy", "lossy-compact"):
+        data = codec.encode(rgba, 16, 16, mode=mode, quality=85)
+        w, h = codec.decode_into(data, pixels)
+        assert (w, h) == (16, 16) and pixels[3::4] == rgba[3::4]
+        print(mode, len(data), "bytes")
 PY
 ```
 
@@ -58,7 +59,9 @@ The lossless decoder combines short prefix codes into table lookups. Some stream
 
 ### Lossy color and exact alpha
 
-The [VP8 encoder](../lossy/encode.c) targets the decoded pixels of libwebp's fastest preset, method 0, at the same quality. The RGBA import uses the same gamma and transparency weighting as the normal libwebp conversion. Color uses 4:2:0 sampling. Each 2×2 group shares chroma, so choose a lossless mode when adjacent pixels must keep independent colors. The separate WebP alpha plane is stored raw or compressed with a reversible filter and lossless coding.
+The [fast lossy encoder](../lossy/encode.c) targets the decoded pixels of libwebp's fastest preset, method 0, at the same quality. The RGBA import uses the same gamma and transparency weighting as the normal libwebp conversion. Color uses 4:2:0 sampling. Each 2×2 group shares chroma, so choose a lossless mode when adjacent pixels must keep independent colors. The separate WebP alpha plane is stored raw or compressed with a reversible filter and lossless coding.
+
+The [compact encoder](../lossy/dense.h) considers all four chroma predictors and prices the bit cost of keeping a final small coefficient. It uses its own loop filter strength. Below quality 85 it skips the initial texture analysis and can adjust the quantizer near [transparency edges](../lossy/coverage.h). At higher qualities it uses the full spatial analysis. Completely transparent blocks can reuse predicted colors. In partially visible blocks, the encoder extends nearby colors into clear areas before compression. These choices can affect colors near edges.
 
 Workers compute prediction and quantization in rows, advancing only after the required neighboring blocks are ready. The encoder counts the actual symbols and uses those counts to choose probabilities. It can write up to eight interleaved streams of coefficient data in parallel. This changes the compressed bytes while keeping the same reconstruction. For large frames a bounded buffer stores symbols. If they do not fit, the encoder recomputes them in strips.
 

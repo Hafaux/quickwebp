@@ -97,6 +97,25 @@ Each caller has its own codec context and takes the next available image. Each d
 
 The first pass through a batch warms the contexts. Five more passes interleave the implementations, reshuffling their order between passes. The runner takes the median for each batch, sums those times for a complete pass over the collection and then takes the median over the three seeds. In the JSON file `summary` groups results by operation, caller count and implementation. A label ending in `1` uses one internal worker **per caller**. Increasing the caller count and increasing the worker count can both make a busy application slower.
 
+## Compare the lossy presets
+
+[presets.py](presets.py) compares both QuickWebP modes with three configurations of the pinned libwebp revision. It measures full native saves from RGBA, then opens each kind of QuickWebP file with QuickWebP, WPD and libwebp. The optional baseline is a previous QuickWebP build made with `./build-native.sh`. With it the runner also times that version and requires the new fast preset to match its files byte for byte.
+
+After building the controls, use these commands from a Git checkout with the v0.2.0 tag. The reserved run requires the collection prepared by `inputs.py` above.
+
+```sh
+out=.work/vp8/presets
+mkdir -p "$out/v020"
+git archive v0.2.0 | tar -x -C "$out/v020"
+"$out/v020/build-native.sh"
+base="$out/v020/.cache/tuned.dylib"
+"$PYTHON" workbench/vp8/presets.py "$out/dev.json.gz" --baseline "$base" --rounds 5
+"$PYTHON" workbench/vp8/presets.py "$out/dev_single.json.gz" --baseline "$base" --rounds 5 --threads 1
+"$PYTHON" workbench/vp8/presets.py "$out/reserved.json.gz" --baseline "$base" --group reserved --rounds 3
+```
+
+The defaults are quality 75 and automatic worker selection. Each round measures one call per implementation in shuffled order. The summary adds per-image median elapsed and process CPU times. The independent stock decoder checks transparency, verifies the fast preset against libwebp method 0 and supplies the reference pixels for every timed decode. Both QuickWebP encoders must produce identical files in serial and automatic operation. The [quality metrics](quality.c) use RGB composited onto black. The JSON includes every input hash, encoded and decoded hashes, sizes, quality measurements, individual times and aggregate results.
+
 ## CPU time and memory
 
 The [resource runner](resources.py) measures these separately from the latency runs. Both commands default to the same three seeds at quality 75. Each writes a new gzip file with the raw observations, build hashes, image hashes and summary.
