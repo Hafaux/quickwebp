@@ -132,26 +132,27 @@ static void empty_run(uint16_t t[3][128], const VP8BandProbas* data) {
     }
   }
 }
-static void build_table(const VP8Decoder* d, Lookup* t) {
-  for (int type = 0; type < 4; ++type) {
-    Group* group[8];
-    if (type != 1) empty_run(t->empty[type], &d->proba.bands[type][type == 0]);
-    for (int b = (type == 0); b < 8; ++b) {
-      const VP8BandProbas* data = &d->proba.bands[type][b];
-      if (!memcmp(data, CoeffsProba0[type][b], sizeof(*data)))
-        group[b] = &common[type][b];
-      else {
-        group[b] = &t->t[type][b];
-        for (int c = 0; c < 3; c++) {
-          Transition* dst = group[b]->go + 128 * c;
-          // Only the first five probabilities affect the transition.
-          if (!memcmp(data->probas[c], CoeffsProba0[type][b][c], 5))
-            memcpy(dst, common[type][b].go + 128 * c, 128 * sizeof(*dst));
-          else
-            create_list(dst, data->probas[c], !c && b != (type == 0));
-        }
+static void build_type(const VP8Decoder* d, Lookup* t, int type) {
+  Group* group[8];
+  if (type != 1) empty_run(t->empty[type], &d->proba.bands[type][type == 0]);
+  for (int b = (type == 0); b < 8; ++b) {
+    const VP8BandProbas* data = &d->proba.bands[type][b];
+    if (!memcmp(data, CoeffsProba0[type][b], sizeof(*data)))
+      group[b] = &common[type][b];
+    else {
+      group[b] = &t->t[type][b];
+      for (int c = 0; c < 3; c++) {
+        Transition* dst = group[b]->go + 128 * c;
+        // Only the first five probabilities affect the transition.
+        if (!memcmp(data->probas[c], CoeffsProba0[type][b][c], 5))
+          memcpy(dst, common[type][b].go + 128 * c, 128 * sizeof(*dst));
+        else
+          create_list(dst, data->probas[c], !c && b != (type == 0));
       }
     }
-    for (int j = (type == 0); j < 16; j++) t->pos[type][j] = group[kBands[j]];
   }
+  for (int j = (type == 0); j < 16; j++) t->pos[type][j] = group[kBands[j]];
+}
+static void build_table(const VP8Decoder* d, Lookup* t) {
+  for (int type = 0; type < 4; ++type) build_type(d, t, type);
 }

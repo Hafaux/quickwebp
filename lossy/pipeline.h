@@ -15,9 +15,9 @@ typedef struct {
   VP8Decoder* out;
   VP8Io* io;
   QRow rows[BUFFER];
-  _Atomic int error;
+  _Atomic int error, next_table, built;
   int height;
-  const void* tab;
+  Lookup* tab;
   QStage stages[4];
 } Pipeline;
 
@@ -115,6 +115,25 @@ static int task(Pipeline* p, int j) {
   return 1;
 }
 
+// The mode reader does not use coefficient probabilities. Let one
+// worker start it immediately while the others build the four block
+// types. A worker can claim every type itself if it is the only one
+// scheduled. The acquire/release increments publish the four disjoint
+// regions before a coefficient reader can use any of them.
+static void prepare_coefficients(Pipeline* p, size_t worker) {
+  if (!p->tab) return;
+  if (worker == 1) task(p, 0);
+  for (;;) {
+    int i = atomic_fetch_add_explicit(&p->next_table, 1, memory_order_relaxed);
+    if (i >= 4) break;
+    build_type(&p->coeff, p->tab, 3 - i);
+    if (atomic_fetch_add_explicit(&p->built, 1, memory_order_acq_rel) == 3) return;
+  }
+  while (atomic_load_explicit(&p->built, memory_order_acquire) < 4) {
+    if (!task(p, 0)) qw_relax();
+  }
+}
+
 #include "lossy/partitions.h"
 static size_t ring_size(const VP8Decoder* d) {
   const size_t count = (BUFFER - 1) * d->mb_w;
@@ -125,9 +144,12 @@ static size_t ring_size(const VP8Decoder* d) {
   return count * (sizeof(VP8MBData) + sizeof(VP8FInfo)) + WEBP_ALIGN_CST +
          lines * (d->cache_y_stride + d->cache_uv_stride);
 }
-static int pipeline(VP8Decoder* d, VP8Io* io, int threads, const Lookup* tab, uint8_t* mem) {
+static int pipeline(VP8Decoder* d, VP8Io* io, int threads, Lookup* tab, uint8_t* mem) {
   const int w = d->mb_w, h = d->mb_h;
-  if (!mem) return serial(d, io, tab);
+  if (!mem) {
+    if (tab) build_table(d, tab);
+    return serial(d, io, tab);
+  }
   const size_t count = (BUFFER - 1) * w;
   const int extra = kFilterExtraRows[d->filter_type];
   uint8_t* cache = (uint8_t*)WEBP_ALIGN(mem + count * (sizeof(VP8MBData) + sizeof(VP8FInfo)));
@@ -148,11 +170,14 @@ static int pipeline(VP8Decoder* d, VP8Io* io, int threads, const Lookup* tab, ui
     p->rows[i].filters = (VP8FInfo*)(mem + count * sizeof(VP8MBData)) + (i - 1) * w;
   }
   atomic_init(&p->error, 0);
+  atomic_init(&p->next_table, 0);
+  atomic_init(&p->built, 0);
   for (int j = 0; j < 4; j++) {
     atomic_init(&p->stages[j].done, 0);
   }
   if (!tab || !d->num_parts_minus_one || !wave(p, threads))
     qw_apply(qw_min(threads, 3), ^(size_t k) {
+      prepare_coefficients(p, k);
       const int prev = (k + 1) % 4;
       while (completed(p, 3) < h && !atomic_load_explicit(&p->error, memory_order_relaxed)) {
         if (task(p, prev)) continue;

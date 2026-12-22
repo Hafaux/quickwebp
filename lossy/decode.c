@@ -119,12 +119,12 @@ static wll_status render(wll_decoder* dec, wll_mem* mem, int threads,
       if (status == WLL_OK)
         atomic_store_explicit(&output->ready, mask, memory_order_release);
     });
-  if (table) build_table(d, table);
-  // For a single token partition, dense images spend most of the
-  // time in the serial coefficient reader. Two workers can keep up.
+  // With one token partition, a dense stream or a light filter puts
+  // most of the work in the serial coefficient reader. Two workers
+  // usually suffice for the rest of the pipeline on those frames.
   int jobs = threads - mask_workers;
-  if (!d->num_parts_minus_one &&
-      (pixels < 32768 || hdr->compressed_size * 10 > pixels))
+  if (!d->num_parts_minus_one && (pixels < 32768 || d->filter_type < 2 ||
+                                  hdr->compressed_size * 15 > pixels))
     jobs = qw_min(jobs, 2);
   const int ok = pipeline(d, io, jobs, table, ring);
   if (q) {
