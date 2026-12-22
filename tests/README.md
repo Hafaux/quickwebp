@@ -7,7 +7,8 @@ PYTHON=python3 ./tests/run.sh
 ```
 
 - [check_link.c](check_link.c) links a standalone C application with both libraries and checks a rotated WebP, including hidden colors.
-- [check_codec.py](check_codec.py) exercises both encoders, parallel calls, thread ownership, output padding and reuse across five worker settings.
+- [check_codec.py](check_codec.py) exercises all three encoding modes, parallel calls, thread ownership, output padding and reuse across five worker settings.
+- [The gradient mask test](native/gradient.c) compares the SIMD decoder with a scalar reference on 56,320 masks. The Python checks also build raw and compressed gradient masks inside complete WebP files.
 - [The sprite checks](../sprites/check.py) compare native operations with independent pixel calculations, including every alpha pair. Pass `--short` to shorten the suite. Pass `--require-accelerator` to require the optional CPython extension and test both it and the fallback.
 - [The demo](../sprites/demo.py) builds an atlas, writes it to `.work/example` and verifies all 12 extracted frames.
 
@@ -15,10 +16,13 @@ PYTHON=python3 ./tests/run.sh
 
 ```sh
 ./tests/sanitize.sh
+./tests/sanitize-vp8.sh --large
 ./tests/sanitize-sprites.sh
 ```
 
 These scripts compile local test executables under `.work`. They run AddressSanitizer and UndefinedBehaviorSanitizer together and ThreadSanitizer separately. The [native tests](native/) cover vector masks, boundaries, thread configurations, ordered blending, rotations and filtering. The codec script also reads external reference streams if the [comparison build and fixtures](../docs/benchmarks.md#reproduce-the-checks) are present. Set `PYTHON` to the same interpreter used to prepare them.
+
+The [VP8 tests](native/lossy.c) use a separately linked stock decoder and encoder. They check exact alpha, default and custom filtering, odd strides, worker counts, still streams with one to eight coefficient partitions and concurrent callers. The optional `--large` cases force the bounded working area to fill. [Partition limits](native/limits.c) exercises each fallback using reduced size limits. The [boolean writer](native/boolean.c), [coefficient reader](native/coefficients.c), [RGBA import](native/import_vp8.c) and [color output](native/rgba_vp8.c) also have direct checks in the offline suite.
 
 ## Comparisons
 

@@ -17,6 +17,7 @@
 #include "lossy/coefficients.h"
 #include "lossy/pipeline.h"
 #include "lossy/output.h"
+#include "lossy/gradient.h"
 
 static wll_status map_status(VP8StatusCode status) {
   switch (status) {
@@ -54,9 +55,12 @@ static wll_status get_mask(wll_decoder* dec, int workers, const uint8_t* data,
   }
   if (filter) {
     VP8FiltersInit();
-    for (int y = 0; y < h; ++y)
-      WebPUnfilters[filter](y ? out + (y - 1) * w : NULL, src + y * w,
-                            out + y * w, w);
+    WebPUnfilters[filter](NULL, src, out, w);
+    if (filter == WEBP_FILTER_GRADIENT)
+      qw_gradient_rows(src, out, w, h);
+    else
+      for (int y = 1; y < h; ++y)
+        WebPUnfilters[filter](out + (y - 1) * w, src + y * w, out + y * w, w);
   }
   return WLL_OK;
 }

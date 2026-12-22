@@ -14,6 +14,48 @@ sys.path.insert(0, str(ROOT))
 import quickwebp  # noqa: E402
 
 
+def gradient_masks(codec):
+    """Construct both encodings of a gradient-filtered ALPH chunk."""
+
+    def chunk(tag, payload):
+        length = len(payload).to_bytes(4, "little")
+        return tag + length + payload + b"\0" * (len(payload) & 1)
+
+    w, h = 135, 66
+    color = codec.encode(b"\x33\x55\x77\xff" * (w * h), w, h, mode="lossy")
+    assert color[12:16] == b"VP8 "
+    header = (
+        b"\x10\0\0\0" + (w - 1).to_bytes(3, "little") + (h - 1).to_bytes(3, "little")
+    )
+    prefix = b"WEBP" + chunk(b"VP8X", header)
+    alpha = bytearray(w * h)
+    residual = bytearray(w * h)
+    for y in range(h):
+        for x in range(w):
+            i = y * w + x
+            alpha[i] = (x * 53 + (y // 21 if x < 97 else y * x) * 47) & 255
+            if not y:
+                pred = alpha[i - 1] if x else 0
+            elif not x:
+                pred = alpha[i - w]
+            else:
+                pred = alpha[i - 1] + alpha[i - w] - alpha[i - w - 1]
+            residual[i] = (alpha[i] - min(255, max(0, pred))) & 255
+    plane = bytearray(b"\0\0\0\xff" * (w * h))
+    plane[1::4] = residual
+    vp8l = codec.encode(bytes(plane), w, h)
+    assert vp8l[12:16] == b"VP8L" and vp8l[20] == 0x2F
+    # ALPH already has dimensions, so omit the five-byte VP8L header.
+    compressed = vp8l[25 : 20 + int.from_bytes(vp8l[16:20], "little")]
+    expected = bytearray(codec.decode(color)[2])
+    expected[3::4] = alpha
+    for mask in (b"\x0c" + residual, b"\x0d" + compressed):
+        payload = prefix + chunk(b"ALPH", mask) + color[12:]
+        data = b"RIFF" + len(payload).to_bytes(4, "little") + payload
+        assert codec.decode(data) == (w, h, expected)
+        yield data
+
+
 def lossy(codec):
     # Golden hashes of RGBA after encoding with libwebp 1.6.0 method 0 and
     # decoding with WebPDecodeRGBAInto. This also checks the x64 SIMD ports.
@@ -71,6 +113,7 @@ def lossy(codec):
         with unittest.TestCase().assertRaises(ValueError):
             codec.decode(data, max_pixels=w * h - 1)
         results.append(data)
+    results.extend(gradient_masks(codec))
     for quality in (-1, 101, 2**40):
         with unittest.TestCase().assertRaises(ValueError):
             codec.encode(b"RGBA", 1, 1, mode="lossy", quality=quality)
