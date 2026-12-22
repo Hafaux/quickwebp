@@ -61,6 +61,7 @@ name = "challengers"
 version = "0.1.0"
 dependencies = [
  "image-webp",
+ "rusty_webp",
  "zenwebp",
 ]
 
@@ -217,6 +218,16 @@ name = "rustversion"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
+
+[[package]]
+name = "rusty_webp"
+version = "0.5.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7bf7f9d75a2a69808852e833f330130fd3c456850c81d2342165def84472a4bc"
+dependencies = [
+ "byteorder-lite",
+ "quick-error",
+]
 
 [[package]]
 name = "safe_unaligned_simd"

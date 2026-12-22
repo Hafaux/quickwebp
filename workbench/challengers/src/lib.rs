@@ -13,7 +13,15 @@ pub unsafe extern "C" fn encode_image(
     out: *mut *mut u8,
 ) -> usize {
     let src = slice::from_raw_parts(rgba, (w * h * 4) as usize);
-    let bytes = if mode == 0 {
+    let bytes = if mode >= 1024 {
+        let config = zenwebp::LossyConfig::new()
+            .with_quality((mode & 127) as f32)
+            .with_method(((mode >> 7) & 7) as u8);
+        let Ok(b) = EncodeRequest::lossy(&config, src, PixelLayout::Rgba8, w, h).encode() else {
+            return 0;
+        };
+        b
+    } else if mode == 0 {
         let config = LosslessConfig::new()
             .with_method(0)
             .with_quality(0.0)
@@ -65,19 +73,43 @@ pub unsafe extern "C" fn decode_image(
             .ok()
             == Some((w, h))) as i32;
     }
-    let Ok(mut decoder) = WebPDecoder::new(Cursor::new(src)) else {
-        return 0;
-    };
-    if decoder.dimensions() != (w, h) {
-        return 0;
-    }
-    if decoder.has_alpha() {
-        return decoder.read_image(dst).is_ok() as i32;
-    }
+    // Both crates expose RGB for opaque images. Include the same in-place
+    // RGB to RGBA conversion in both timings.
     let pixels = (w * h) as usize;
-    if decoder.read_image(&mut dst[..3 * pixels]).is_err() {
-        return 0;
+    macro_rules! read {
+        ($result:expr) => {{
+            let Ok(mut decoder) = $result else {
+                return 0;
+            };
+            if decoder.dimensions() != (w, h) {
+                return 0;
+            }
+            if decoder.has_alpha() {
+                return decoder.read_image(dst).is_ok() as i32;
+            }
+            if decoder.read_image(&mut dst[..3 * pixels]).is_err() {
+                return 0;
+            }
+        }};
     }
+    if mode == 2 {
+        read!(rusty_webp::WebPDecoder::new(Cursor::new(src)));
+    } else {
+        read!(WebPDecoder::new(Cursor::new(src)));
+    }
+    #[cfg(target_arch = "aarch64")]
+    let pixels = {
+        use std::arch::aarch64::*;
+        let mut i = pixels;
+        let out = dst.as_mut_ptr();
+        while i >= 16 {
+            i -= 16;
+            let rgb = vld3q_u8(out.add(i * 3));
+            let rgba = uint8x16x4_t(rgb.0, rgb.1, rgb.2, vdupq_n_u8(255));
+            vst4q_u8(out.add(i * 4), rgba);
+        }
+        i
+    };
     for i in (0..pixels).rev() {
         dst.copy_within(3 * i..3 * i + 3, 4 * i);
         dst[4 * i + 3] = 255;

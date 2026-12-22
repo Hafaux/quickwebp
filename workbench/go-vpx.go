@@ -37,7 +37,7 @@ func serve(r io.Reader, w *bufio.Writer) error {
 				return err
 			}
 			rgba = nil
-			if request[4] != 1 {
+			if request[4]&255 != 1 && request[4]&255 != 4 {
 				if n != width*height*4 {
 					return fmt.Errorf("invalid RGBA length")
 				}
@@ -53,6 +53,14 @@ func serve(r io.Reader, w *bufio.Writer) error {
 				var err error
 				if request[4] == 2 {
 					err = alternate.Encode(&enc, rgba)
+				} else if request[4] >= 3 {
+					// Lossy control for the VP8 study. Method zero is the
+					// fastest. The high bits optionally cap parallelism.
+					err = webp.Encode(&enc, rgba, webp.EncodeOptions{
+						Quality: int(request[4]>>8) & 127,
+						Threads: int(request[4] >> 16),
+						Method:  0,
+					})
 				} else {
 					err = webp.Encode(&enc, rgba, webp.EncodeOptions{Lossless: true, Exact: true, Method: 0})
 				}
@@ -64,7 +72,11 @@ func serve(r io.Reader, w *bufio.Writer) error {
 		} else {
 			for range max(1, count) {
 				// ReaderAt + Seeker lets the decoder read from the original slice.
-				m, err := webp.Decode(bytes.NewReader(input))
+				// The lossy comparison only uses opaque images here.
+				// Premultiplied RGBA and straight RGBA then coincide.
+				m, err := webp.Decode(bytes.NewReader(input), webp.Options{
+					ToRGBA: request[4]&255 == 4, Threads: int(request[4] >> 16),
+				})
 				if err != nil {
 					return err
 				}
@@ -73,11 +85,18 @@ func serve(r io.Reader, w *bufio.Writer) error {
 		}
 		ns := time.Since(start).Nanoseconds()
 		if rgba == nil {
-			pix, ok := decoded.(*image.NRGBA)
-			if !ok || pix.Stride != 4*pix.Rect.Dx() || pix.Rect.Dx() != width || pix.Rect.Dy() != height {
+			var stride int
+			switch pix := decoded.(type) {
+			case *image.NRGBA:
+				stride, result = pix.Stride, pix.Pix
+			case *image.RGBA:
+				stride, result = pix.Stride, pix.Pix
+			default:
+				return fmt.Errorf("unexpected decoded image %T", decoded)
+			}
+			if stride != 4*width || decoded.Bounds() != image.Rect(0, 0, width, height) {
 				return fmt.Errorf("unexpected decoded image %T %v", decoded, decoded.Bounds())
 			}
-			result = pix.Pix
 		}
 		if err := binary.Write(w, order, [2]uint64{uint64(ns), uint64(len(result))}); err != nil {
 			return err

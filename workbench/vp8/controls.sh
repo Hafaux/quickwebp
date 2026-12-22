@@ -1,0 +1,81 @@
+#!/bin/sh
+# After workbench/build.sh, build the additional lossy controls on Apple silicon.
+set -eu
+cd "$(dirname "$0")/../.."
+. ./toolchain.sh
+base=.work/vp8
+src=$base/pins
+out=$base/build
+jobs=${WORKBENCH_JOBS:-4}
+mkdir -p "$src" "$out"
+if [ ! -f .cache/ref/libwebp.a ] || [ ! -f .cache/stock.dylib ]; then
+  echo 'Run workbench/build.sh first.' >&2
+  exit 1
+fi
+if [ -f "$src/vp8.txt" ] && ! cmp -s workbench/pins/vp8.txt "$src/vp8.txt"; then
+  echo 'Pins changed. Use a fresh .work/vp8 directory for this comparison.' >&2
+  exit 1
+fi
+cp workbench/pins/vp8.txt "$src/vp8.txt"
+# Include the independently published WPD stills. Use an atomic rename
+# so interrupted downloads and source extractions are not reused.
+while read -r name repo rev sum; do
+  file="$src/$name.tar.gz"
+  if [ ! -f "$file" ]; then
+    curl -fsSL --retry 3 "https://codeload.github.com/$repo/tar.gz/$rev" -o "$file.part"
+    mv "$file.part" "$file"
+  fi
+  printf '%s  %s\n' "$sum" "$file" | shasum -a 256 -c -
+  if [ ! -d "$src/$name" ]; then
+    tmp=$(mktemp -d "$src/$name.XXXXXX")
+    tar -xzf "$file" --strip-components=1 -C "$tmp"
+    mv "$tmp" "$src/$name"
+  fi
+done < workbench/pins/vp8.txt
+
+cmake -G Ninja -S "$src/libwebp" -B "$out/libwebp-head" -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_C_FLAGS="-mcpu=native -flto" -DWEBP_BUILD_EXTRAS=OFF \
+  -DWEBP_BUILD_ANIM_UTILS=OFF -DWEBP_BUILD_CWEBP=OFF -DWEBP_BUILD_DWEBP=OFF \
+  -DWEBP_BUILD_GIF2WEBP=OFF -DWEBP_BUILD_IMG2WEBP=OFF -DWEBP_BUILD_VWEBP=OFF \
+  -DWEBP_BUILD_WEBPINFO=OFF -DWEBP_BUILD_WEBPMUX=OFF
+cmake --build "$out/libwebp-head" -j "$jobs" --target webp sharpyuv
+adapter() {
+  clang -std=c11 -dynamiclib -Wall -Wextra -Werror -mcpu=native -O3 -flto \
+    -I"$1/src" workbench/vp8/controls.c workbench/vp8/quality.c \
+    "$2/libwebp.a" "$2/libsharpyuv.a" \
+    -o "$out/$3.dylib"
+}
+adapter .cache/libwebp-1.6.0 .cache/ref google
+adapter "$src/libwebp" "$out/libwebp-head" head
+
+mkdir -p "$out/libvpx-head" "$out/ffmpeg-head"
+(
+  cd "$out/libvpx-head"
+  if [ ! -f Makefile ]; then
+    CC=clang CXX=clang++ CFLAGS="-O3 -mcpu=native -flto" CXXFLAGS="-O3 -mcpu=native -flto" \
+      ../../pins/libvpx/configure --target=arm64-darwin25-gcc --enable-pic \
+      --enable-realtime-only --disable-vp9 --disable-examples --disable-tools \
+      --disable-unit-tests --disable-docs --disable-install-docs
+  fi
+  make -j "$jobs"
+)
+(
+  cd "$out/ffmpeg-head"
+  if [ ! -f ffbuild/config.mak ]; then
+    ../../pins/ffmpeg/configure --disable-programs --disable-doc --disable-network \
+      --disable-autodetect --disable-avformat --disable-avfilter --disable-swresample \
+      --disable-swscale --disable-avdevice --disable-everything --enable-decoder=webp,vp8 \
+      --disable-debug --enable-pic --enable-lto --extra-cflags='-O3 -mcpu=native'
+  fi
+  make -j "$jobs"
+)
+# Give both video decoders the same fast, exact RGBA conversion as QuickWebP.
+# The libvpx encoder also gets our fast RGBA import and a reusable context.
+clang -O3 -mcpu=native -flto -std=c11 -fblocks -DNDEBUG -dynamiclib -DHAVE_CONFIG_H \
+  -I. -Inative -I.cache/ref -I.cache/libwebp-1.6.0 -I.cache/libwebp-1.6.0/src \
+  -I"$out/ffmpeg-head" -I"$src/ffmpeg" -I"$out/libvpx-head" -I"$src/libvpx" \
+  workbench/vp8/other.c lossy/color.c "$out/libvpx-head/libvpx.a" \
+  "$out/ffmpeg-head/libavcodec/libavcodec.a" "$out/ffmpeg-head/libavutil/libavutil.a" \
+  .cache/ref/libwebp.a .cache/ref/libsharpyuv.a -o "$out/other.dylib"
+
+PYTHONPATH=workbench:. "${PYTHON:-python3}" -c 'from compare_go import build; print(build())'
