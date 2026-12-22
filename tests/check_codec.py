@@ -248,6 +248,10 @@ def main():
     assert all(c == cases[0] for c in cases)
     if args.lossy_only:
         print("Verified both VP8 presets across five worker settings.")
+        fingerprint = hashlib.sha256()
+        for data in cases[0]:
+            fingerprint.update(data)
+        print(f"Fixture files SHA-256  {fingerprint.hexdigest()}")
         return
     print(
         "Verified four modes, libwebp pixel hashes, parallel callers, output padding "

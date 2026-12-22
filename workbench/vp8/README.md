@@ -112,7 +112,10 @@ base="$out/v020/.cache/tuned.dylib"
 "$PYTHON" workbench/vp8/presets.py "$out/dev.json.gz" --baseline "$base" --rounds 5
 "$PYTHON" workbench/vp8/presets.py "$out/dev_single.json.gz" --baseline "$base" --rounds 5 --threads 1
 "$PYTHON" workbench/vp8/presets.py "$out/reserved.json.gz" --baseline "$base" --group reserved --rounds 3
+"$PYTHON" workbench/vp8/preset_report.py "$out" "$out/results.html"
 ```
+
+The [offline report](preset_report.py) uses the Python standard library. Point it at `records/presets` in the extracted benchmark archive to check the totals from the raw measurements and regenerate the interactive comparison without rebuilding any codec.
 
 The defaults are quality 75 and automatic worker selection. Each round measures one call per implementation in shuffled order. The summary adds per-image median elapsed and process CPU times. The independent stock decoder checks transparency, verifies the fast preset against libwebp method 0 and supplies the reference pixels for every timed decode. Both QuickWebP encoders must produce identical files in serial and automatic operation. The [quality metrics](quality.c) use RGB composited onto black. The JSON includes every input hash, encoded and decoded hashes, sizes, quality measurements, individual times and aggregate results.
 

@@ -42,6 +42,8 @@ python3.12 workbench/bundle_macos.py --demo sprites/example
 
 Each command builds in an isolated folder and writes to `.work/release`. The second targets the local CPU and uses the suffix `-native`. The packager extracts each ZIP, checks hashes and library paths, builds and runs a separate C client, tests the Python interfaces and regenerates the demo images and frame map.
 
+For changes confined to the lossy codec, add `--lossy-only` to both commands. This keeps the archive and C checks, exercises both lossy presets and the sprite export paths, and skips the unrelated Python tests and demo rebuild. Compare the printed fixture digest between packages to check whether their output files agree.
+
 For normal development, `./build-native.sh` and `./build-sprites.sh` target the local CPU. Set `QUICKWEBP_CPU=apple-m1` and `MACOSX_DEPLOYMENT_TARGET=11.0` for both commands to build the baseline manually. See [the Windows build guide](../workbench/windows/README.md#rebuild-from-source) for the corresponding cross-build.
 
 ## Package lossy measurements

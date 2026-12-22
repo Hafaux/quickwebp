@@ -64,7 +64,7 @@ def build(folder, baseline):
     return env["MACOSX_DEPLOYMENT_TARGET"]
 
 
-def package(target, demo, baseline):
+def package(target, demo, baseline, lossy_only=False):
     if sys.platform != "darwin" or platform.machine() != "arm64":
         raise RuntimeError("Run on the Apple Silicon host used for the build")
     cpu = subprocess.check_output(
@@ -203,23 +203,32 @@ See `LICENSE` and `NOTICE` for attribution and licensing.
             check=True,
         )
         subprocess.run(["./check-link"], cwd=root, check=True)
-        for script, opts in (
+        checks = [
             ("tests/check_codec.py", []),
             ("sprites/check.py", ["--require-accelerator"]),
-            ("sprites/demo.py", ["--out", "fresh"]),
-        ):
+        ]
+        if lossy_only:
+            for _, opts in checks:
+                opts.append("--lossy-only")
+        else:
+            checks.append(("sprites/demo.py", ["--out", "fresh"]))
+        for script, opts in checks:
             subprocess.run(
                 [sys.executable, "-I", "-B", "-S", script, *opts],
                 cwd=root,
                 check=True,
             )
-        for key in ("pickups", "upright"):
-            if digest(root / f"fresh/{key}.webp") != manifest[f"example/{key}.webp"]:
-                raise RuntimeError(f"Rebuilt {key} image differs from the example")
-        if json.loads((root / "example/pickups.json").read_text()) != json.loads(
-            (root / "fresh/pickups.json").read_text()
-        ):
-            raise RuntimeError("Rebuilt frame map differs from the example")
+        if not lossy_only:
+            for key in ("pickups", "upright"):
+                if (
+                    digest(root / f"fresh/{key}.webp")
+                    != manifest[f"example/{key}.webp"]
+                ):
+                    raise RuntimeError(f"Rebuilt {key} image differs from the example")
+            if json.loads((root / "example/pickups.json").read_text()) != json.loads(
+                (root / "fresh/pickups.json").read_text()
+            ):
+                raise RuntimeError("Rebuilt frame map differs from the example")
         archive.replace(target)
     print(f"{digest(target)}  {target}  ({len(contents)} files)")
 
@@ -231,8 +240,16 @@ if __name__ == "__main__":
         "--baseline", action="store_true", help="Target Apple M1 and macOS 11"
     )
     cli.add_argument("--demo", type=Path, help="Compare against a saved demo")
+    cli.add_argument(
+        "--lossy-only",
+        action="store_true",
+        help="Limit Python runtime checks to both lossy presets and VP8 sprite export",
+    )
     args = cli.parse_args()
     suffix = "" if args.baseline else "-native"
     package(
-        args.out or OUT / f"QuickWebP-Mac-arm64{suffix}.zip", args.demo, args.baseline
+        args.out or OUT / f"QuickWebP-Mac-arm64{suffix}.zip",
+        args.demo,
+        args.baseline,
+        args.lossy_only,
     )
