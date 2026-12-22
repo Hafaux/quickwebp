@@ -46,7 +46,20 @@ For changes confined to the lossy codec, add `--lossy-only` to both commands. Th
 
 For normal development, `./build-native.sh` and `./build-sprites.sh` target the local CPU. Set `QUICKWEBP_CPU=apple-m1` and `MACOSX_DEPLOYMENT_TARGET=11.0` for both commands to build the baseline manually. See [the Windows build guide](../workbench/windows/README.md#rebuild-from-source) for the corresponding cross-build.
 
-## Package lossy measurements
+## Package v0.3.0 lossy measurements
+
+Run the [preset comparison](../workbench/vp8/README.md#compare-the-lossy-presets) from the measured checkout. Keep its three compressed records in `.work/vp8/presets` and use
+
+```sh
+python3.12 workbench/vp8/preset_report.py .work/vp8/presets \
+  .work/release/QuickWebP-results.html
+python3.12 workbench/distribute.py --record presets=.work/vp8/presets \
+  --out .work/release/QuickWebP-benchmarks.zip
+```
+
+The archive holds the sources and raw samples under `records/presets`. From the extracted root, run `python3.12 workbench/vp8/preset_report.py records/presets results.html` to check the totals and regenerate the comparison offline.
+
+## Package v0.2.0 lossy measurements
 
 The [VP8 workbench](../workbench/vp8/README.md) describes the runs and [the results](lossy.md) list the exact settings. From the measured checkout, collect the completed records in `.work/vp8/evidence` and run
 
