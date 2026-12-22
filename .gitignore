@@ -1,0 +1,28 @@
+# Generated binaries, benchmark fixtures and local tooling
+/.cache
+/.holdout
+/.work
+/.local
+/sprite-example/
+target
+*.so
+*.o
+*.a
+*.dylib
+*.dll
+*.pyd
+*.exe
+*.dSYM/
+*.zip
+
+# Local Python and editor state
+__pycache__/
+*.py[cod]
+.venv/
+.env
+.env.*
+.ruff_cache/
+.pytest_cache/
+.DS_Store
+.idea/
+.vscode/

@@ -1,0 +1,9 @@
+LIBRARY compare
+EXPORTS
+  create
+  destroy
+  encode_image
+  release_image
+  decode_image
+  time_encode
+  time_decode

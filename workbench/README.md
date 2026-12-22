@@ -1,0 +1,24 @@
+# Benchmark and release tools
+
+Run commands from the repository root. Start with [the local tests](../tests/README.md) to check a normal build. The tools below are optional and have their own dependencies. The release libraries can be used without installing any benchmark controls.
+
+| Task | Entry point |
+| --- | --- |
+| Build external codecs, a previous QuickWebP baseline and the current codec | [build.sh](build.sh) |
+| Check development inputs and time the native and Python APIs | [run.sh](run.sh) |
+| Prepare and measure the full image collection | [holdout.sh](holdout.sh) |
+| Inspect the method, expected results and dependencies | [Benchmark guide](../docs/benchmarks.md) |
+| Measure packing, transforms and complete sprite sheets | [Sprite guide](../sprites/README.md#reproduce-the-checks-and-timings) and [measure-sprites.sh](measure-sprites.sh) |
+| Try a verified ARM kernel inside the codec | [Zerolang experiments](zero/README.md) |
+| Build and test Windows DLLs | [Windows x64 guide](windows/README.md) |
+| Prepare local downloads | [Release guide](../docs/releases.md) |
+
+## Where to look
+
+[corpus.py](corpus.py) and [qoi.py](qoi.py) prepare the input bytes. [measure.py](measure.py) records hashes before timing and uses [implementations.py](implementations.py) to select adapters. [timer.c](timer.c) times the native calls. [analyze.py](analyze.py), [reserved.py](reserved.py) and [stability.py](stability.py) read the saved samples. [cpu.py](cpu.py) and [memory.py](memory.py) record resource use separately.
+
+[atlas_workflow.py](atlas_workflow.py) covers the full atlas pipeline. [sprite_bench.py](sprite_bench.py), [transform_bench.py](transform_bench.py) and [pack_bench.py](pack_bench.py) time individual steps. [analyze_sprites.py](analyze_sprites.py) verifies the measurements and separates comparisons with identical pixels from those with visible or hidden pixel changes.
+
+The Rust crates under [challengers](challengers/) and [rotation](rotation/) are comparison adapters. [pins](pins/) contains download checksums. [patches/apple.patch](patches/apple.patch) reconstructs an older baseline from WLL. The current codec is [native](../native/).
+
+Results go under `.work`. Use a fresh `QUICKWEBP_RESULTS` path for a different codec build. Keep spare space for several gigabytes of reference inputs when running the full suite.

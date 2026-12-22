@@ -1,0 +1,375 @@
+--- a/src/dec.c
++++ b/src/dec.c
+@@ -12,6 +12,8 @@
+  * are bounds checked. Reading past the end of the data is an error.
+  */
+ #include <stdlib.h>
++#include <arm_neon.h>
++#include <dispatch/dispatch.h>
+ #include <string.h>
+ #if defined(__SSE2__)
+ #include <emmintrin.h>
+@@ -365,8 +367,8 @@
+  * (so its bits 16 and up are clear); PAIR_RED: red fits too; PAIR_CACHE:
+  * green is a color cache code. Without PAIR_GREEN, green takes the normal
+  * table. */
+-#define PAIR_BITS 11
+-#define MANY_PAIR_BITS 10 /* with many groups */
++#define PAIR_BITS 13
++#define MANY_PAIR_BITS 11 /* with many groups */
+ #define PAIR_LEN_MASK 63u
+ #define PAIR_GREEN (1u << 6)
+ #define PAIR_LITERAL (1u << 7)
+@@ -396,6 +398,7 @@
+ } transform;
+ 
+ struct wll_decoder {
++  int pipeline;
+   wll_mem mem;
+   htables tables;
+   htables scratch;
+@@ -441,7 +444,9 @@
+   size_t stride;
+   uint32_t* tmp;       /* one row */
+   uint32_t* tmp2;      /* one row, for color indexing's output */
+-  uint32_t* pred_rows; /* two rows of predictor output */
++  uint32_t* pred_rows; /* two history rows and four working rows */
++  dispatch_queue_t queue;
++  int submitted;
+   int next_row;        /* first row not yet written */
+   colorcache cc;
+ } state;
+@@ -513,6 +518,8 @@
+ 
+ /* Fills a pair table indexed by `bits` <= PAIR_BITS bits. */
+ static void build_pairs(const group* g, uint32_t* pairs, int bits) {
++  unsigned complete = 0;
++  uint32_t fused[1 << PAIR_BITS];
+   for (uint32_t idx = 0; idx < (1u << bits); ++idx) {
+     int gl, rl;
+     const int green = peek_symbol(g->tab[GREEN], g->codes[GREEN].root_bits,
+@@ -533,6 +540,22 @@
+       }
+     }
+     pairs[idx] = e;
++    if (g->alpha_trivial && (e & PAIR_RED)) {
++      const int consumed = (int)(e & PAIR_LEN_MASK);
++      int bl;
++      const int blue = peek_symbol(g->tab[BLUE],g->codes[BLUE].root_bits,
++                                   idx >> consumed,&bl);
++      if (consumed + bl <= bits) {
++        // A literal without PAIR_GREEN carries all three color channels.
++        e = (e & 0x00ffff00u) | ((uint32_t)blue<<24) |
++            PAIR_LITERAL | (uint32_t)(consumed+bl);
++        ++complete;
++      }
++    }
++    fused[idx] = e;
++  }
++  if (complete >= (1u << bits)*7/8) {
++    memcpy(pairs, fused, (1u << bits)*sizeof(*pairs));
+   }
+ }
+ 
+@@ -762,6 +785,12 @@
+       const int len = (int)(e & PAIR_LEN_MASK);
+       buf >>= len;
+       nbits -= len;
++      if (!with_alpha && !(e & PAIR_GREEN)) {
++        const uint32_t px = alpha_bits | (e & 0x00ffff00u) | (e >> 24);
++        data[pos++] = px;
++        CACHE_INSERT(px);
++        continue;
++      }
+       uint32_t green_red = e & 0x00ffff00u;
+       if (!(e & PAIR_RED)) {
+         hentry r = red_tab[buf & red_mask];
+@@ -786,7 +815,7 @@
+       nbits -= b.bits;
+       uint32_t alpha = alpha_bits;
+       if (with_alpha) {
+-        /* Pair, blue and alpha take at most 41 of the refilled bits. */
++        /* Pair, blue and alpha take at most 43 of the refilled bits. */
+         hentry a = alpha_tab[buf & alpha_mask];
+         if (a.sub) {
+           buf >>= alpha_root;
+@@ -887,7 +916,17 @@
+       row += (int)(c / (size_t)xsize);
+       col = (int)(c % (size_t)xsize);
+       if (br_overrun(&br)) return 0;
+-      if (is_main) process_rows(st, row);
++      // Hand off only complete rows. Later LZ copies can read these
++      // residuals but never modify them. One serial worker owns inverse
++      // transforms and the output, including the predictor history.
++      if (is_main) {
++        if (!st->queue) {
++          if (row-st->next_row>=12) process_rows(st,row);
++        } else if (row - st->submitted >= 12 || row == ysize) {
++          st->submitted = row;
++          dispatch_async(st->queue, ^{ process_rows(st,row); });
++        }
++      }
+     }
+   }
+   st->br = br;
+@@ -1060,7 +1099,18 @@
+     case 10:
+       FROM_LEFT(average2(average2(left, up[x - 1]), average2(up[x], up[x + 1])));
+     case 11: select_run(in, up, out, x0, x1); break;
+-    case 12: FROM_LEFT(clamped_add_subtract_full(left, up[x], up[x - 1]));
++    case 12: {
++      uint8x8_t p = vreinterpret_u8_u32(vdup_n_u32(left));
++      for (int x=x0; x<x1; ++x) {
++        const uint8x8_t t = vreinterpret_u8_u32(vdup_n_u32(up[x]));
++        const uint8x8_t tl = vreinterpret_u8_u32(vdup_n_u32(up[x-1]));
++        const uint16x8_t a = vaddw_u8(vsubl_u8(t,tl),p);
++        const uint8x8_t pred = vqmovun_s16(vreinterpretq_s16_u16(a));
++        p = vadd_u8(pred,vreinterpret_u8_u32(vdup_n_u32(in[x])));
++        out[x] = vget_lane_u32(vreinterpret_u32_u8(p),0);
++      }
++      break;
++    }
+     case 13: FROM_LEFT(clamped_add_subtract_half(left, up[x], up[x - 1]));
+     default: FROM_ABOVE(ARGB_BLACK); /* 0, and 14 and 15 as libwebp */
+   }
+@@ -1209,7 +1259,19 @@
+     const int8_t g2r = (int8_t)(m & 0xff), g2b = (int8_t)((m >> 8) & 0xff);
+     const int8_t r2b = (int8_t)((m >> 16) & 0xff);
+     const int x1 = x0 + tile < width ? x0 + tile : width;
+-    for (int x = x0; x < x1; ++x) {
++    int x = x0;
++    for (; x+8<=x1; x+=8) {
++      uint8x8x4_t p = vld4_u8((const uint8_t*)(in+x));
++      const int8x8_t g = vreinterpret_s8_u8(p.val[1]);
++      const int8x8_t dr = vshrn_n_s16(vmull_s8(g,vdup_n_s8(g2r)),5);
++      const int8x8_t db = vshrn_n_s16(vmull_s8(g,vdup_n_s8(g2b)),5);
++      p.val[2] = vadd_u8(p.val[2],vreinterpret_u8_s8(dr));
++      const int8x8_t r = vreinterpret_s8_u8(p.val[2]);
++      const int8x8_t rb = vshrn_n_s16(vmull_s8(r,vdup_n_s8(r2b)),5);
++      p.val[0] = vadd_u8(p.val[0],vreinterpret_u8_s8(vadd_s8(db,rb)));
++      vst4_u8((uint8_t*)(out+x),p);
++    }
++    for (; x < x1; ++x) {
+       const uint32_t v = in[x];
+       const int8_t green = (int8_t)(v >> 8);
+       const int red = (int)(((v >> 16) + (uint32_t)color_delta(g2r, green)) &
+@@ -1273,12 +1335,70 @@
+   }
+ }
+ 
++// Four consecutive Select rows form a wavefront. At column x the four
++// lanes reconstruct (y,x), (y+1,x-1), (y+2,x-2), (y+3,x-3). For lanes
++// 1..3, the pixel above is one lane back in the previous result.
++static inline uint32x4_t diagonal_load(const uint32_t *p, int step) {
++  return (uint32x4_t){p[0],p[step],p[2*step],p[3*step]};
++}
++
++static void select_four(state *st, int y, int w) {
++  const uint32_t *src = st->pixels + (size_t)y*w;
++  const uint32_t *up = st->pred_rows + ((y-1)&1)*w;
++  uint32_t *dst = st->pred_rows + 2*w;
++  for (int i=0; i<4; ++i) {
++    const uint32_t *top = i==0 ? up : dst+(i-1)*w;
++    dst[i*w] = add_pixels(src[i*w],top[0]);
++    select_run(src+i*w,top,dst+i*w,1,4-i);
++  }
++  uint32x4_t left = diagonal_load(dst+3,w-1);
++  uint32x4_t tl = {up[3],dst[2],dst[w+1],dst[2*w]};
++  for (int x=4; x<w; ++x) {
++    const uint32x4_t top = vextq_u32(vdupq_n_u32(up[x]),left,3);
++    const uint8x16_t a = vreinterpretq_u8_u32(tl);
++    const uint8x16_t b = vreinterpretq_u8_u32(top);
++    const uint8x16_t c = vreinterpretq_u8_u32(left);
++    const uint32x4_t dl = vdotq_u32(vdupq_n_u32(0),vabdq_u8(c,a),vdupq_n_u8(1));
++    const uint32x4_t dt = vdotq_u32(vdupq_n_u32(0),vabdq_u8(b,a),vdupq_n_u8(1));
++    const uint32x4_t pred = vbslq_u32(vcleq_u32(dl,dt),top,left);
++    const uint32x4_t r = diagonal_load(src+x,w-1);
++    left = vreinterpretq_u32_u8(vaddq_u8(vreinterpretq_u8_u32(pred),
++                                         vreinterpretq_u8_u32(r)));
++    tl = top;
++    dst[x] = left[0];
++    dst[x+w-1] = left[1];
++    dst[x+2*(w-1)] = left[2];
++    dst[x+3*(w-1)] = left[3];
++  }
++  for (int i=0; i<4; ++i) {
++    if (i) select_run(src+i*w,dst+(i-1)*w,dst+i*w,w-i,w);
++    write_rgba_row(w,dst+i*w,st->rgba+(size_t)(y+i)*st->stride,1);
++  }
++  memcpy(st->pred_rows+((y+3)&1)*w,dst+3*w,(size_t)w*4);
++}
++
++static int four_eligible(const state *st, int y) {
++  if (y == 0 || st->width < 16 || st->num_transforms != 2 ||
++      st->transforms[0].type != SUBTRACT_GREEN_TRANSFORM ||
++      st->transforms[1].type != PREDICTOR_TRANSFORM) return 0;
++  const transform *t = &st->transforms[1];
++  for (int r = y >> t->bits; r <= (y+3) >> t->bits; ++r)
++    for (int i=0; i<t->xsize; ++i)
++      if (((t->data[r*t->xsize+i]>>8)&15)!=11) return 0;
++  return 1;
++}
++
+ /* Writes rows [st->next_row, end_row) of the main image: the inverse
+  * transforms in reverse order, then RGBA output. The decoded pixels stay
+  * untouched, since later copies refer to them. */
+ static void process_rows(state* st, int end_row) {
+   WLL_TIMER_START(timer);
+   for (int y = st->next_row; y < end_row; ++y) {
++    if (y+4<=end_row && four_eligible(st,y)) {
++      select_four(st,y,st->width);
++      y+=3;
++      continue;
++    }
+     const uint32_t* row = st->pixels + (size_t)y * (size_t)st->xsize;
+     int add_green = 0;
+     for (int i = st->num_transforms - 1; i >= 0; --i) {
+@@ -1571,7 +1691,7 @@
+   /* Pixels. */
+   {
+     const size_t n = (size_t)xsize * (size_t)height;
+-    const size_t rows = 4 * (size_t)width;
++    const size_t rows = 8 * (size_t)width;
+     st.pixels = (uint32_t*)wll_mem_alloc(&dec->mem, n * sizeof(uint32_t));
+     if (rows > dec->rows_cap) {
+       free(dec->rows);
+@@ -1586,7 +1706,18 @@
+     st.tmp2 = dec->rows + width;
+     st.pred_rows = dec->rows + 2 * (size_t)width;
+     cache_start(&st, cache_bits);
+-    if (!decode_pixels(&st, st.pixels, xsize, height, 1)) {
++    if (dec->pipeline && n >= 32768 && height >= 32) {
++      st.queue = dispatch_queue_create("vp8l.rows",
++          dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL,
++                                                  QOS_CLASS_USER_INITIATED,0));
++    }
++    const int ok = decode_pixels(&st, st.pixels, xsize, height, 1);
++    // Drain on both success and failure before returning any scratch memory.
++    if (st.queue) {
++      dispatch_sync(st.queue, ^{});
++      dispatch_release(st.queue);
++    }
++    if (!ok) {
+       status = WLL_ERR_INVALID_DATA;
+       goto done;
+     }
+@@ -1671,3 +1802,5 @@
+   if (height != NULL) *height = h;
+   return WLL_OK;
+ }
++
++void wll_pipeline(wll_decoder *dec, int enabled) { dec->pipeline = enabled; }
+--- a/src/fast.c
++++ b/src/fast.c
+@@ -14,6 +14,7 @@
+  * never stored as tokens; only the (rare) copies are listed.
+  */
+ #include "fast.h"
++#include <arm_neon.h>
+ 
+ #include <stdlib.h>
+ #include <string.h>
+@@ -430,6 +431,42 @@
+ #endif
+ 
+ /* The select residuals of a row; `up` is NULL for the first row. */
++// ARM64 fast path. Four independent pixels per vector. Sum absolute
++// differences within each RGBA pixel using a dot product against ones.
++static inline uint32x4_t sad4(uint8x16_t a, uint8x16_t b) {
++  return vdotq_u32(vdupq_n_u32(0), vabdq_u8(a,b), vdupq_n_u8(1));
++}
++
++
++static void convert_neon(const uint8_t* src, int width, uint32_t* dst,
++                         uint32_t* all) {
++  uint8x16_t alpha = vdupq_n_u8(255);
++  int x=0;
++  for (; x+16<=width; x+=16) {
++    const uint8x16x4_t p = vld4q_u8(src+x*4);
++    uint8x16x4_t v = {{vsubq_u8(p.val[2],p.val[1]),p.val[1],
++                       vsubq_u8(p.val[0],p.val[1]),p.val[3]}};
++    alpha = vandq_u8(alpha,p.val[3]);
++    vst4q_u8((uint8_t*)(dst+x),v);
++  }
++  if (vminvq_u8(alpha)!=255) *all=0;
++  convert_row_c(src+x*4,width-x,dst+x,all);
++}
++
++static void select_neon(const uint32_t* cur, const uint32_t* up, int width,
++                        uint32_t* out) {
++  int x = 1;
++  for (; x + 4 <= width; x += 4) {
++    const uint8x16_t t = vld1q_u8((const uint8_t*)(up + x));
++    const uint8x16_t l = vld1q_u8((const uint8_t*)(cur + x - 1));
++    const uint8x16_t tl = vld1q_u8((const uint8_t*)(up + x - 1));
++    const uint8x16_t p = vbslq_u8(vreinterpretq_u8_u32(
++        vcleq_u32(sad4(l,tl), sad4(t,tl))), t, l);
++    vst1q_u8((uint8_t*)(out+x), vsubq_u8(vld1q_u8((const uint8_t*)(cur+x)),p));
++  }
++  select_row_c(cur,up,x,width,out);
++}
++
+ static void residual_row(const uint32_t* cur, const uint32_t* up, int width,
+                          uint32_t* out, int use_avx2) {
+   if (up == NULL) {
+@@ -444,7 +481,7 @@
+   }
+ #endif
+   (void)use_avx2;
+-  select_row_c(cur, up, 1, width, out);
++  select_neon(cur, up, width, out);
+ }
+ 
+ /* ------------------------------------------------------------------------ */
+@@ -483,6 +520,33 @@
+   equal_masks_c(res, k, k1, width, eql, equ);
+ }
+ #endif
++
++// Turn 16 comparisons into a bit mask, preserving raster order.
++static inline uint32_t equality16(const uint32_t* a, const uint32_t* b) {
++  const uint32x4_t weights = {1,2,4,8};
++  uint32x4_t bits = vdupq_n_u32(0);
++  for (int i = 0; i < 16; i += 4) {
++    const uint32x4_t equal = vceqq_u32(vld1q_u32(a+i), vld1q_u32(b+i));
++    bits = vorrq_u32(bits, vandq_u32(equal, vshlq_u32(weights,vdupq_n_s32(i))));
++  }
++  return vaddvq_u32(bits);
++}
++
++static void masks_neon(const uint32_t* res, size_t k, size_t end,
++                       size_t width, uint64_t* eql, uint64_t* equ) {
++  if (k == 0) {
++    equal_masks_c(res,k,end,width,eql,equ);
++    return;
++  }
++  size_t aligned = (k+15) & ~(size_t)15;
++  if (aligned>end) aligned=end;
++  equal_masks_c(res,k,aligned,width,eql,equ);
++  for (k=aligned; k+16<=end; k+=16) {
++    eql[k>>6] |= (uint64_t)equality16(res+k,res+k-1) << (k&63);
++    equ[k>>6] |= (uint64_t)equality16(res+k,res+k-width) << (k&63);
++  }
++  equal_masks_c(res,k,end,width,eql,equ);
++}
+ 
+ /* Turns the equality masks into copy candidates: bit k is set when four
+  * pixels from k on all equal their left (or all their upper) neighbours,
+@@ -670,7 +734,7 @@
+     } else
+ #endif
+     {
+-      convert_row_c(src, width, cur, &alpha_all);
++      convert_neon(src, width, cur, &alpha_all);
+     }
+     uint32_t* out = res + (size_t)y * (size_t)width;
+     residual_row(cur, y > 0 ? prev : NULL, width, out, use_avx2);
+@@ -681,7 +745,7 @@
+     } else
+ #endif
+     {
+-      equal_masks_c(res, k0, k0 + (size_t)width, (size_t)width, eql, equ);
++      masks_neon(res, k0, k0 + (size_t)width, (size_t)width, eql, equ);
+     }
+     uint32_t* tmp = cur;
+     cur = prev;

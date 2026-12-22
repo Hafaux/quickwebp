@@ -1,0 +1,22 @@
+LIBRARY quickwebp
+EXPORTS
+    create
+    destroy
+    encode_image
+    release_image
+    wll_get_info
+    decode_image
+    wll_encode_rgba
+    wll_free
+    wll_encoder_new
+    wll_encoder_free
+    wll_encoder_set_threads
+    wll_encoder_set_level
+    wll_encoder_encode
+    wll_decode_rgba
+    wll_decoder_new
+    wll_decoder_free
+    wll_decoder_set_threads
+    wll_decoder_decode
+    wll_encoder_set_cache_limit
+    wll_decoder_set_cache_limit

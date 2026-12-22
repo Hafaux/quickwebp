@@ -1,0 +1,74 @@
+"""Cross-check the Python API including buffer boundaries and thread ownership."""
+
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from io import BytesIO
+from pathlib import Path
+from unittest import TestCase
+
+from PIL import Image
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from quickwebp import Codec  # noqa: E402
+
+raises = TestCase().assertRaises
+paths = sorted(Path(".cache").glob("*.png")) + sorted(
+    Path(".cache/kodak").glob("*.png")
+)
+if not paths:
+    raise RuntimeError("Run ./workbench/build.sh to get the reference images first")
+for settings in (
+    dict(pipeline=False),
+    dict(pipeline=True),
+    {},
+    dict(threads=3),
+    dict(threads=16),
+):
+    with Codec(**settings) as codec:
+        for path in paths:
+            with Image.open(path) as src:
+                w, h = src.size
+                raw = src.convert("RGBA").tobytes()
+            storage = bytearray(len(raw) + 7)
+            for mode in ("fast", "compact"):
+                data = codec.encode(raw, w, h, mode=mode)
+                assert codec.decode(data) == (w, h, raw)
+                storage[:] = b"\x91" * len(storage)
+                assert codec.decode_into(data, storage) == (w, h)
+                assert storage[:-7] == raw and storage[-7:] == b"\x91" * 7
+                with Image.open(BytesIO(data)) as decoded:
+                    assert decoded.size == (w, h)
+                    assert decoded.convert("RGBA").tobytes() == raw
+                with raises(ValueError):
+                    codec.decode(data, max_pixels=w * h - 1)
+                with raises(ValueError):
+                    codec.decode_into(data, storage, max_pixels=w * h - 1)
+                with raises(ValueError):
+                    codec.decode_into(data, bytearray(len(raw) - 1))
+                with raises(TypeError):
+                    codec.decode_into(data, bytes(len(raw)))
+        with ThreadPoolExecutor(1) as pool:
+            with raises(RuntimeError):
+                pool.submit(codec.encode, b"RGBA", 1, 1).result()
+        with raises(ValueError):
+            codec.encode(b"RGBA", 1, 1, mode="lossy")
+        with raises(ValueError):
+            codec.encode(b"RGBA", 2, 1)
+        with raises(TypeError):
+            codec.encode(b"RGBA", True, 1)
+        one = codec.encode(b"ABC\0", 1, 1)
+        assert codec.encode(b"ABC\0", 1, 1, mode="fast") == one
+        assert codec.decode(one) == (1, 1, b"ABC\0")
+    with raises(RuntimeError):
+        codec.encode(b"RGBA", 1, 1)
+    codec.close()
+
+for setting in (dict(threads=-1), dict(threads=17), dict(threads=0, pipeline=False)):
+    with raises(ValueError):
+        Codec(**setting)
+for setting in (dict(threads=False), dict(pipeline=0), dict(threads="auto")):
+    with raises(TypeError):
+        Codec(**setting)
+print(
+    f"Verified Python API, two modes and five scheduling configurations on {len(paths)} inputs."
+)

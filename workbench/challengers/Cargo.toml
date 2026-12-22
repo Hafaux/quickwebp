@@ -1,0 +1,17 @@
+[package]
+name = "challengers"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+zenwebp = "=0.5.2"
+image-webp = "=0.2.5"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = "none"
