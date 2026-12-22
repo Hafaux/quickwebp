@@ -33,12 +33,23 @@ static void tables(void) {
 static void colors(void) {
   for (int r = 0; r < 256; r++)
     for (int g = 0; g < 256; g++)
-      for (int b = 0; b < 256; b += 8) {
-        uint8_t t[8], u[8];
-        for (int i = 0; i < 8; i++) t[i] = b + i;
-        vst1_u8(u, luma8(vdup_n_u8(r), vdup_n_u8(g), vld1_u8(t)));
-        for (int i = 0; i < 8; i++)
+      for (int b = 0; b < 256; b += 16) {
+        uint8_t t[64], u[16], a[16], channel[16];
+        for (int i = 0; i < 16; ++i) {
+          t[4 * i] = r;
+          t[4 * i + 1] = g;
+          t[4 * i + 2] = b + i;
+          t[4 * i + 3] = i * 17;
+        }
+        uint8x16x4_t p = ya16(t, u, a);
+        for (int k = 0; k < 4; ++k) {
+          vst1q_u8(channel, p.val[k]);
+          for (int i = 0; i < 16; ++i) assert(channel[i] == t[4 * i + k]);
+        }
+        for (int i = 0; i < 16; i++) {
+          assert(a[i] == i * 17);
           assert(u[i] == VP8RGBToY(r, g, b + i, YUV_HALF));
+        }
       }
 }
 

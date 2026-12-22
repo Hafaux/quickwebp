@@ -152,6 +152,7 @@ static inline void mixed16(uint8x16x4_t x, uint8x16x4_t y, uint8_t* u,
   vst1_u8(u, convert_plane(z, r, g, 9719, 19081));
   vst1_u8(v, convert_plane(r, g, z, 24116, 4684));
 }
+#if !defined(__ARM_FEATURE_DOTPROD)
 static inline uint8x8_t luma8(uint8x8_t r, uint8x8_t g, uint8x8_t b) {
   uint16x8_t x = vmovl_u8(r), y = vmovl_u8(g), z = vmovl_u8(b);
   uint32x4_t u = vdupq_n_u32(32768 + (16 << 16));
@@ -164,15 +165,47 @@ static inline uint8x8_t luma8(uint8x8_t r, uint8x8_t g, uint8x8_t b) {
   return vmovn_u16(
       vuzp2q_u16(vreinterpretq_u16_u32(u), vreinterpretq_u16_u32(v)));
 }
+#endif
 static inline uint8x16x4_t ya16(const uint8_t* src, uint8_t* y, uint8_t* a) {
+#if defined(__ARM_FEATURE_DOTPROD)
+  // Split the exact 16-bit luma coefficients into two byte dot products.
+  // The alpha lane has weight zero. Reuse the same loads for chroma.
+  const uint8x16_t hi = vreinterpretq_u8_u32(
+      vdupq_n_u32((16839 >> 8) | ((33059 >> 8) << 8) | ((6420 >> 8) << 16)));
+  const uint8x16_t lo = vreinterpretq_u8_u32(
+      vdupq_n_u32((16839 & 255) | ((33059 & 255) << 8) | ((6420 & 255) << 16)));
+  const uint32x4_t add = vdupq_n_u32((16 << 8) + 128);
+  const uint8x16x4_t v = vld1q_u8_x4(src);
+  const uint8x16_t e0 = vuzp1q_u8(v.val[0], v.val[1]);
+  const uint8x16_t e1 = vuzp1q_u8(v.val[2], v.val[3]);
+  const uint8x16_t o0 = vuzp2q_u8(v.val[0], v.val[1]);
+  const uint8x16_t o1 = vuzp2q_u8(v.val[2], v.val[3]);
+  const uint8x16x4_t p = {{vuzp1q_u8(e0, e1), vuzp1q_u8(o0, o1),
+                           vuzp2q_u8(e0, e1), vuzp2q_u8(o0, o1)}};
+  uint32x4_t lum[4];
+#pragma clang loop unroll(full)
+  for (int j = 0; j < 4; ++j) {
+    const uint32x4_t upper = vdotq_u32(add, v.val[j], hi);
+    lum[j] = vdotq_u32(vshlq_n_u32(upper, 8), v.val[j], lo);
+  }
+  const uint16x8_t l =
+      vuzp2q_u16(vreinterpretq_u16_u32(lum[0]), vreinterpretq_u16_u32(lum[1]));
+  const uint16x8_t h =
+      vuzp2q_u16(vreinterpretq_u16_u32(lum[2]), vreinterpretq_u16_u32(lum[3]));
+  vst1q_u8(y, vuzp1q_u8(vreinterpretq_u8_u16(l), vreinterpretq_u8_u16(h)));
+#else
   uint8x16x4_t p = vld4q_u8(src);
   uint8x8_t l = luma8(vget_low_u8(p.val[0]), vget_low_u8(p.val[1]),
                       vget_low_u8(p.val[2]));
   uint8x8_t h = luma8(vget_high_u8(p.val[0]), vget_high_u8(p.val[1]),
                       vget_high_u8(p.val[2]));
   vst1q_u8(y, vcombine_u8(l, h));
+#endif
   if (a) vst1q_u8(a, p.val[3]);
   return p;
+}
+static inline uint8x16_t color_delta(uint8x16x4_t p) {
+  return vorrq_u8(veorq_u8(p.val[0], p.val[1]), veorq_u8(p.val[1], p.val[2]));
 }
 // Speculate only on opaque row pairs. If a pair actually contains any
 // transparency, restart it with exact alpha-weighted chroma. No alpha
@@ -193,8 +226,13 @@ static inline __attribute__((always_inline)) int convert_pair(
                  g = ya16(b + 4 * x, r + x, alpha ? q + x : NULL);
     uint8x16_t both = vandq_u8(f.val[3], g.val[3]);
     solid = vandq_u8(solid, both);
-    if (alpha && vminvq_u8(both) != 255 &&
-        vmaxvq_u8(vorrq_u8(f.val[3], g.val[3])) != 0)
+    // Grayscale inputs have equal channel sums even with alpha weights.
+    // Both chroma matrices have zero row sums before the 128 offset.
+    if (!vmaxvq_u8(vorrq_u8(color_delta(f), color_delta(g)))) {
+      vst1_u8(u + x / 2, vdup_n_u8(128));
+      vst1_u8(v + x / 2, vdup_n_u8(128));
+    } else if (alpha && vminvq_u8(both) != 255 &&
+               vmaxvq_u8(vorrq_u8(f.val[3], g.val[3])) != 0)
       mixed16(f, g, u + x / 2, v + x / 2);
     else
       uv16(f, g, u + x / 2, v + x / 2);
