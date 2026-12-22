@@ -2,12 +2,12 @@
  * Adapted for QuickWebP. See third_party/libwebp/COPYING and PATENTS. */
 // Intra16 needs all quantized coefficients but only the bottom and
 // right edges of the reconstructed block can affect later predictions.
-ANINL unsigned fast_cost16(const uint8_t* restrict src,
-                           const uint8_t* restrict ref) {
+ANINL unsigned block_sse(const uint8_t* restrict src,
+                         const uint8_t* restrict ref, int rows) {
 #if defined(__ARM_FEATURE_DOTPROD)
   uint32x4_t a = vdupq_n_u32(0), b = a, c = a, d = a;
 #pragma clang loop unroll(full)
-  for (int i = 0; i < 16; i += 4) {
+  for (int i = 0; i < rows; i += 4) {
     const uint8x16_t x =
         vabdq_u8(vld1q_u8(src + i * BPS), vld1q_u8(ref + i * BPS));
     const uint8x16_t y =
@@ -23,7 +23,7 @@ ANINL unsigned fast_cost16(const uint8_t* restrict src,
   }
   return vaddvq_u32(vaddq_u32(vaddq_u32(a, b), vaddq_u32(c, d)));
 #else
-  return VP8SSE16x16(src, ref);
+  return rows == 16 ? VP8SSE16x16(src, ref) : VP8SSE16x8(src, ref);
 #endif
 }
 #if defined(WEBP_USE_NEON)
@@ -186,7 +186,7 @@ static void fast_mb(VP8EncIterator* it, VP8ModeScore* rd, int dc_only) {
     else
       for (int mode = 0; mode < 4; ++mode) {
         const uint8_t* ref = it->yuv_p + VP8I16ModeOffsets[mode];
-        score_t s = (score_t)fast_cost16(src, ref) * RD_DISTO_MULT +
+        score_t s = (score_t)block_sse(src, ref, 16) * RD_DISTO_MULT +
                     rate * VP8FixedCostsI16[mode];
         if (s < score) {
           score = s;

@@ -1,5 +1,14 @@
 /* Copyright 2011 Google Inc. All Rights Reserved.
  * Adapted for QuickWebP. See third_party/libwebp/COPYING and PATENTS. */
+// First minimum of VP8FixedCostsI4[top][left] for each neighbor pair.
+// Checked against the pinned probability tables by tests/native/limits.c.
+static const uint8_t optmode[NUM_BMODES][NUM_BMODES] = {
+    {0, 0, 0, 3, 0, 0, 0, 0, 8, 0}, {0, 1, 1, 3, 0, 0, 0, 0, 8, 0},
+    {0, 2, 2, 0, 2, 2, 0, 2, 3, 0}, {0, 1, 0, 3, 0, 0, 0, 0, 8, 3},
+    {0, 0, 0, 8, 4, 5, 9, 0, 8, 0}, {0, 1, 2, 3, 5, 5, 0, 0, 0, 0},
+    {0, 0, 0, 9, 9, 2, 0, 0, 9, 0}, {0, 0, 2, 0, 0, 2, 6, 7, 0, 0},
+    {0, 1, 0, 3, 8, 0, 0, 0, 8, 3}, {0, 0, 0, 3, 0, 0, 0, 0, 8, 0}};
+
 #if WEBP_AARCH64 && BPS == 32 && defined(WEBP_USE_NEON) && \
     defined(__ARM_FEATURE_DOTPROD)
 #define QW_FAST_I4 1
@@ -71,12 +80,6 @@ ANINL int flat_i4(VP8EncIterator* it, VP8ModeScore* rd) {
       vorrq_u8(veorq_u8(vld1q_u8(b), x), veorq_u8(vld1q_u8(b + 16), x));
   ne = vorrq_u8(ne, veorq_u8(vld1q_u8(b + 21), x));
   if (!vmaxvq_u8(ne) && flat16(it->yuv_in + Y_OFF_ENC)) {
-    static const uint8_t optmode[NUM_BMODES][NUM_BMODES] = {
-        {0, 0, 0, 3, 0, 0, 0, 0, 8, 0}, {0, 1, 1, 3, 0, 0, 0, 0, 8, 0},
-        {0, 2, 2, 0, 2, 2, 0, 2, 3, 0}, {0, 1, 0, 3, 0, 0, 0, 0, 8, 3},
-        {0, 0, 0, 8, 4, 5, 9, 0, 8, 0}, {0, 1, 2, 3, 5, 5, 0, 0, 0, 0},
-        {0, 0, 0, 9, 9, 2, 0, 0, 9, 0}, {0, 0, 2, 0, 0, 2, 6, 7, 0, 0},
-        {0, 1, 0, 3, 8, 0, 0, 0, 8, 3}, {0, 0, 0, 3, 0, 0, 0, 0, 8, 0}};
     const uint8_t* top = it->preds - it->enc->preds_w;
     for (int y = 0; y < 4; y++) {
       uint8_t* modes = rd->modes_i4 + y * 4;
@@ -89,6 +92,91 @@ ANINL int flat_i4(VP8EncIterator* it, VP8ModeScore* rd) {
     return 1;
   }
   return 0;
+}
+
+ANINL void ftransform4_reg(uint8x16_t pixels, uint8x16_t pred,
+                           int16_t out[16]) {
+  int16x8_t lo =
+      vreinterpretq_s16_u16(vsubl_u8(vget_low_u8(pixels), vget_low_u8(pred)));
+  int16x8_t hi = vreinterpretq_s16_u16(vsubl_high_u8(pixels, pred));
+  int16x4_t d0 = vget_low_s16(lo), d1 = vget_high_s16(lo);
+  int16x4_t d2 = vget_low_s16(hi), d3 = vget_high_s16(hi);
+  int16x4x2_t t01 = vtrn_s16(d0, d1);
+  int16x4x2_t t23 = vtrn_s16(d2, d3);
+  int32x2x2_t p0 = vtrn_s32(vreinterpret_s32_s16(t01.val[0]),
+                            vreinterpret_s32_s16(t23.val[0]));
+  int32x2x2_t p1 = vtrn_s32(vreinterpret_s32_s16(t01.val[1]),
+                            vreinterpret_s32_s16(t23.val[1]));
+  int16x4_t c0 = vreinterpret_s16_s32(p0.val[0]),
+            c1 = vreinterpret_s16_s32(p1.val[0]);
+  int16x4_t c2 = vreinterpret_s16_s32(p0.val[1]),
+            c3 = vreinterpret_s16_s32(p1.val[1]);
+
+  int16x4_t a0 = vadd_s16(c0, c3), a1 = vadd_s16(c1, c2);
+  int16x4_t a2 = vsub_s16(c1, c2), a3 = vsub_s16(c0, c3);
+  int16x4_t r0 = vshl_n_s16(vadd_s16(a0, a1), 3);
+  int16x4_t r2 = vshl_n_s16(vsub_s16(a0, a1), 3);
+  int16x4_t r1 = vshrn_n_s32(
+      vmlal_n_s16(vmlal_n_s16(vdupq_n_s32(1812), a2, 2217), a3, 5352), 9);
+  int16x4_t r3 = vshrn_n_s32(
+      vmlal_n_s16(vmlal_n_s16(vdupq_n_s32(937), a3, 2217), a2, -5352), 9);
+
+  t01 = vtrn_s16(r0, r1);
+  t23 = vtrn_s16(r2, r3);
+  p0 = vtrn_s32(vreinterpret_s32_s16(t01.val[0]),
+                vreinterpret_s32_s16(t23.val[0]));
+  p1 = vtrn_s32(vreinterpret_s32_s16(t01.val[1]),
+                vreinterpret_s32_s16(t23.val[1]));
+  int16x4_t b0 = vreinterpret_s16_s32(p0.val[0]),
+            b1 = vreinterpret_s16_s32(p1.val[0]);
+  int16x4_t b2 = vreinterpret_s16_s32(p0.val[1]),
+            b3 = vreinterpret_s16_s32(p1.val[1]);
+
+  a0 = vadd_s16(vadd_s16(b0, b3), vdup_n_s16(7));
+  a1 = vadd_s16(b1, b2);
+  a2 = vsub_s16(b1, b2);
+  a3 = vsub_s16(b0, b3);
+  int16x4_t o0 = vshr_n_s16(vadd_s16(a0, a1), 4);
+  int16x4_t o2 = vshr_n_s16(vsub_s16(a0, a1), 4);
+  int16x4_t o1 = vsub_s16(
+      vshrn_n_s32(
+          vmlal_n_s16(vmlal_n_s16(vdupq_n_s32(12000), a2, 2217), a3, 5352), 16),
+      vreinterpret_s16_u16(vtst_s16(a3, a3)));
+  int16x4_t o3 = vshrn_n_s32(
+      vmlal_n_s16(vmlal_n_s16(vdupq_n_s32(51000), a3, 2217), a2, -5352), 16);
+
+  vst1q_s16(out, vcombine_s16(o0, o1));
+  vst1q_s16(out + 8, vcombine_s16(o2, o3));
+}
+
+ANINL uint8x16_t reconstruct4(uint8x16_t result, const int16_t tmp[16]) {
+  int16x8x2_t t = {{vld1q_s16(tmp), vld1q_s16(tmp + 8)}};
+  TransformPass_NEON(&t);
+  TransformPass_NEON(&t);
+  int16x8_t lo = vrsraq_n_s16(
+      vreinterpretq_s16_u16(vmovl_u8(vget_low_u8(result))), t.val[0], 3);
+  int16x8_t hi =
+      vrsraq_n_s16(vreinterpretq_s16_u16(vmovl_high_u8(result)), t.val[1], 3);
+  return vcombine_u8(vqmovun_s16(lo), vqmovun_s16(hi));
+}
+
+ANINL void advance4(VP8EncIterator* it, uint8x16_t result) {
+  int i = it->i4;
+  uint8_t* top = it->i4_top;
+  if ((i & 3) != 3) {
+    static const uint8_t edge[8] = {12, 13, 14, 15, 11, 7, 3, 255};
+    uint8x8_t x = vqtbl1_u8(result, vld1_u8(edge));
+    vst1_u8(top - 4, vset_lane_u8(top[3], x, 7));
+  } else {
+    uint32_t last = vgetq_lane_u32(vreinterpretq_u32_u8(result), 3);
+    memcpy(top - 4, &last, sizeof(last));
+    memcpy(top, top + 4, 4);
+  }
+  if (i >= 12 || (i & 3) == 3)
+    store_pred(it->yuv_out + Y_OFF_ENC + VP8Scan[i], result);
+  ++i;
+  it->i4 = i;
+  it->i4_top = it->i4_boundary + 17 + 4 * (i & 3) - (i & ~3);
 }
 
 // Keep all 16 samples in one register. Only the bottom and right edges
@@ -113,39 +201,15 @@ static void fast_i4(VP8EncIterator* it, VP8ModeScore* rd) {
     // Skip the forward transform for exact predictions and the inverse
     // transform whenever the quantizer leaves no nonzero coefficient.
     if (vmaxvq_u8(veorq_u8(result, pixels))) {
-      _Alignas(4) uint8_t ref[4 * BPS];
-      store_pred(ref, result);
       int16_t tmp[16];
-      FTransform_NEON(src, ref, tmp);
+      ftransform4_reg(pixels, result, tmp);
       if (quick_quant(tmp, rd->y_ac_levels[it->i4],
                       &it->enc->dqm[it->mb->segment].y1)) {
         nz |= 1 << it->i4;
-        int16x8x2_t t = {{vld1q_s16(tmp), vld1q_s16(tmp + 8)}};
-        TransformPass_NEON(&t);
-        TransformPass_NEON(&t);
-        int16x8_t lo = vrsraq_n_s16(
-            vreinterpretq_s16_u16(vmovl_u8(vget_low_u8(result))), t.val[0], 3);
-        int16x8_t hi = vrsraq_n_s16(
-            vreinterpretq_s16_u16(vmovl_high_u8(result)), t.val[1], 3);
-        result = vcombine_u8(vqmovun_s16(lo), vqmovun_s16(hi));
+        result = reconstruct4(result, tmp);
       }
     }
-    int i = it->i4;
-    uint8_t* top = it->i4_top;
-    if ((i & 3) != 3) {
-      static const uint8_t edge[8] = {12, 13, 14, 15, 11, 7, 3, 255};
-      uint8x8_t x = vqtbl1_u8(result, vld1_u8(edge));
-      vst1_u8(top - 4, vset_lane_u8(top[3], x, 7));
-    } else {
-      uint32_t last = vgetq_lane_u32(vreinterpretq_u32_u8(result), 3);
-      memcpy(top - 4, &last, sizeof(last));
-      memcpy(top, top + 4, 4);
-    }
-    if (i >= 12 || (i & 3) == 3)
-      store_pred(it->yuv_out + Y_OFF_ENC + VP8Scan[i], result);
-    ++i;
-    it->i4 = i;
-    it->i4_top = it->i4_boundary + 17 + 4 * (i & 3) - (i & ~3);
+    advance4(it, result);
   } while (it->i4 < 16);
   VP8SetIntra4Mode(it, rd->modes_i4);
   rd->nz = nz | rebuild_uv(it, rd, it->yuv_out + U_OFF_ENC, it->mb->uv_mode);

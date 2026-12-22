@@ -21,13 +21,18 @@ ANINL void qforward(const uint8_t* restrict pix, const uint8_t* restrict ref,
   for (int j = 0; j < 4; ++j) {
     uint8x16x2_t a = {{vld1q_u8(pix + j * BPS), vld1q_u8(pix + (j + 4) * BPS)}};
     uint8x16x2_t b = {{vld1q_u8(ref + j * BPS), vld1q_u8(ref + (j + 4) * BPS)}};
+    // Each shuffle gathers both columns of a butterfly. Widen the two
+    // halves separately so subtraction preserves signed differences.
+    const uint8x16_t outer = {0, 4, 8, 12, 16, 20, 24, 28, 3, 7, 11, 15, 19, 23, 27, 31};
+    const uint8x16_t inner = {1, 5, 9, 13, 17, 21, 25, 29, 2, 6, 10, 14, 18, 22, 26, 30};
     int16x8_t d[4];
-#pragma clang loop unroll(full)
-    for (int k = 0; k < 4; ++k) {
-      uint8x8_t idx = {0, 4, 8, 12, 16, 20, 24, 28};
-      idx = vadd_u8(idx, vdup_n_u8(k));
-      d[k] = wsub(vqtbl2_u8(a, idx), vqtbl2_u8(b, idx));
-    }
+    uint8x16_t x = vqtbl2q_u8(a, outer), y = vqtbl2q_u8(b, outer);
+    d[0] = wsub(vget_low_u8(x), vget_low_u8(y));
+    d[3] = vreinterpretq_s16_u16(vsubl_high_u8(x, y));
+    x = vqtbl2q_u8(a, inner);
+    y = vqtbl2q_u8(b, inner);
+    d[1] = wsub(vget_low_u8(x), vget_low_u8(y));
+    d[2] = vreinterpretq_s16_u16(vsubl_high_u8(x, y));
     int16x8_t x0 = vaddq_s16(d[0], d[3]), x1 = vaddq_s16(d[1], d[2]);
     int16x8_t x2 = vsubq_s16(d[1], d[2]), x3 = vsubq_s16(d[0], d[3]);
     tmp[4 * j] = vshlq_n_s16(vaddq_s16(x0, x1), 3);
@@ -159,6 +164,36 @@ ANINL void qchroma(VP8EncIterator* it, int use_dc, int use_tm) {
     }
   }
 }
+// Fast interior MB import directly into yuv_in (skips VP8IteratorImport
+// boundary branches on interior macroblocks; bit-identical to libwebp).
+ANINL void import_interior_mb(VP8EncIterator* restrict it) {
+  const WebPPicture* pic = it->enc->pic;
+  const int x = it->x, y = it->y;
+  if (x > 0 && y > 0 && (x + 1) * 16 <= pic->width && (y + 1) * 16 <= pic->height) {
+    const int ys = pic->y_stride, uvs = pic->uv_stride;
+    const uint8_t* ysrc = pic->y + ((size_t)y * ys + x) * 16;
+    const uint8_t* usrc = pic->u + ((size_t)y * uvs + x) * 8;
+    const uint8_t* vsrc = pic->v + ((size_t)y * uvs + x) * 8;
+    uint8_t* yd = it->yuv_in + Y_OFF_ENC;
+    uint8_t* uvd = it->yuv_in + U_OFF_ENC;
+#pragma clang loop unroll(full)
+    for (int j = 0; j < 16; j += 4) {
+      vst1q_u8(yd + j * BPS, vld1q_u8(ysrc + j * ys));
+      vst1q_u8(yd + (j + 1) * BPS, vld1q_u8(ysrc + (j + 1) * ys));
+      vst1q_u8(yd + (j + 2) * BPS, vld1q_u8(ysrc + (j + 2) * ys));
+      vst1q_u8(yd + (j + 3) * BPS, vld1q_u8(ysrc + (j + 3) * ys));
+    }
+#pragma clang loop unroll(full)
+    for (int j = 0; j < 8; j += 2) {
+      vst1q_u8(uvd + j * BPS, vcombine_u8(vld1_u8(usrc + j * uvs), vld1_u8(vsrc + j * uvs)));
+      vst1q_u8(uvd + (j + 1) * BPS,
+               vcombine_u8(vld1_u8(usrc + (j + 1) * uvs), vld1_u8(vsrc + (j + 1) * uvs)));
+    }
+  } else {
+    VP8IteratorImport(it, NULL);
+  }
+}
+
 static void qsegment(Analysis* job) {
   VP8EncIterator* it = &job->it;
   const WebPPicture* pic = it->enc->pic;
@@ -179,13 +214,11 @@ static void qsegment(Analysis* job) {
       for (int j = 0; j < 8; ++j) {
         it->u_left[j] = usrc[j * uvs - 1];
         it->v_left[j] = vsrc[j * uvs - 1];
-        vst1q_u8(uv_in + j * BPS,
-                 vcombine_u8(vld1_u8(usrc + j * uvs), vld1_u8(vsrc + j * uvs)));
+        vst1q_u8(uv_in + j * BPS, vcombine_u8(vld1_u8(usrc + j * uvs), vld1_u8(vsrc + j * uvs)));
       }
       it->y_top = scratch;
       it->uv_top = scratch + 16;
-      vst1q_u8(scratch + 16,
-               vcombine_u8(vld1_u8(usrc - uvs), vld1_u8(vsrc - uvs)));
+      vst1q_u8(scratch + 16, vcombine_u8(vld1_u8(usrc - uvs), vld1_u8(vsrc - uvs)));
       type = qfast_type_stride(ysrc, ys, q);
     } else {
       VP8IteratorImport(it, scratch);

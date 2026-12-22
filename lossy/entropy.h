@@ -181,7 +181,9 @@ static void* qmerge(VP8Encoder* enc, SymPart* parts, int kparts, const void** ta
       if (x[k] >= HOT_MIN) hflag |= 1u << (k + 5);
     }
     flags[i] = flag;
-    hot[i] = hflag;
+    // The first branch is either end-of-block or zero. Its transitions
+    // are already available for every probability in the single table.
+    hot[i] = hflag & ~(has_eob(i) ? 1u : 2u);
     unsigned b = x[7] + x[8], c = x[9] + x[10], d = b + c;
     unsigned e = x[5] + x[6], g = d + e;
     unsigned h = x[3] + x[4], u = x[2] + h, z = g + u;
@@ -237,7 +239,8 @@ static void* qmerge(VP8Encoder* enc, SymPart* parts, int kparts, const void** ta
         int k = __builtin_ctz(bits);
         PathBits* dst = paths + pi++;
         *dst = qpath(p + 11 * i, i, k);
-        tab[i * 16 + k] = (const void*)((uintptr_t)dst | 1u);
+        tab[i * 16 + k] =
+            dst->pos == 1 ? (const void*)single[dst->code[0]] : (const void*)((uintptr_t)dst | 1u);
       }
     }
   });
@@ -249,14 +252,7 @@ _Static_assert(_Alignof(PathBits) >= 2 && _Alignof(QWord32) >= 2, "VP8 token tab
 
 QINLINE void emit_path(QBits* q, uintptr_t raw) {
   const PathBits* p = (const PathBits*)(raw & ~(uintptr_t)1u);
-  for (int k = 0; k < p->pos; k++) {
-    unsigned t = single[p->code[k]][q->r];
-    unsigned s = (t >> 7) & 7;
-    q->v = (q->v + (t >> 10)) << s;
-    q->n += s;
-    q->r = t & 127;
-    if (q->n > 32) flush32(q);
-  }
+  for (int k = 0; k < p->pos; k++) apply_compact(q, single[p->code[k]][q->r]);
 }
 // Each partition interleaves whole rows. A 1024-symbol batch fits in
 // 8192 output bytes even if every symbol shifts by the maximum 49 bits.
@@ -280,12 +276,7 @@ static int qout(VP8BitWriter* bw, QBits* state, const Row* rows, int first, int 
       for (; j < end; j++) {
         const uintptr_t raw = (uintptr_t)tab[a->sym[j]];
         if (__builtin_expect(!(raw & 1u), 1)) {
-          const uint32_t t = ((const uint32_t*)raw)[q.r];
-          const unsigned s = (t >> 7) & 31;
-          q.v = (q.v << s) + (t >> 12);
-          q.r = t & 127;
-          q.n += s;
-          if (q.n > 32) flush32(&q);
+          apply_compact(&q, ((const uint32_t*)raw)[q.r]);
         } else {
           emit_path(&q, raw);
         }

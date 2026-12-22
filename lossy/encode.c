@@ -221,8 +221,8 @@ static int core(VP8Encoder* enc, int threads, wll_mem* mem, Plan plan,
   // Top-right dependencies give a critical path of w + 2 * (h - 1).
   // Allow one extra row to absorb uneven work across columns.
   const int parallel = qw_min((w + 1) / 2, n / (w + 2 * h - 2) + 1);
-  const int k = qw_min(
-      stripe, qw_min(parallel, qw_workers(threads, n, dense ? 16 : 48)));
+  const int k =
+      qw_min(stripe, qw_min(parallel, qw_workers(threads, n, dense ? 16 : 48)));
   const int jobs = qw_min(threads, p);
   uint16_t* a = wll_mem_alloc(mem, capacity * sizeof(*a));
   Row* rows = wll_mem_alloc(mem, h * sizeof(*rows));
@@ -330,7 +330,15 @@ static int pack_frame(VP8Encoder* enc) {
 static int frame(const WebPConfig* config, WebPPicture* pic, int threads,
                  wll_mem* mem, Plan plan, int single, size_t* mode_bytes,
                  int dense, int block_budget) {
-  VP8Encoder* enc = InitVP8Encoder(config, pic);
+  WebPConfig preset = *config;
+  if (dense) {
+    // At moderate quality the 4x4 search adapts to local activity.
+    // Avoid the separate analysis pass and the segment map. Finer
+    // quantizers still benefit from VP8's spatially varying steps.
+    if (preset.quality < 85) preset.segments = 1;
+    preset.filter_strength = 82;
+  }
+  VP8Encoder* enc = InitVP8Encoder(&preset, pic);
   if (!enc) return 0;
   __block int mask = 1;
   dispatch_queue_t q = NULL;
@@ -347,7 +355,12 @@ static int frame(const WebPConfig* config, WebPPicture* pic, int threads,
   }
   const int available = threads - (q ? p : 0);
   const int color_threads = qw_min(available, 12);
-  int ok = analysis(enc, color_threads, mem) &&
+  const int uniform = dense && preset.segments == 1;
+  if (uniform) {
+    ResetAllMBInfo(enc);
+    enc->uv_alpha = MID_ALPHA;
+  }
+  int ok = (uniform || analysis(enc, color_threads, mem)) &&
            core(enc, color_threads, mem, plan, single, mode_bytes, available,
                 dense, block_budget);
   if (q) {

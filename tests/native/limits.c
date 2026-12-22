@@ -57,6 +57,32 @@ static void check_intra4(void) {
       }
     }
     assert(best == choose4(vld1q_u8(src), pred, costs));
+    // Compare the register-only transform and both halves of the paired
+    // transform to libwebp. Change the second candidate and quantizer.
+    const int alt = (best + 1 + i % 9) % NUM_BMODES;
+    uint8_t block[4 * BPS] = {0};
+    for (int j = 0; j < 4; ++j) memcpy(block + j * BPS, src + j * 4, 4);
+    int16_t ra[16], rb[16], got[16];
+    VP8FTransform(block, ref + VP8I4ModeOffsets[best], ra);
+    VP8FTransform(block, ref + VP8I4ModeOffsets[alt], rb);
+    const uint8x16_t pixels = vld1q_u8(src);
+    ftransform4_reg(pixels, pred[best], got);
+    assert(!memcmp(ra, got, sizeof(ra)));
+    VP8Matrix matrix = {0};
+    for (int j = 0; j < 16; ++j) {
+      matrix.q[j] = 4 + i % (j ? 281 : 154);
+      matrix.iq[j] = (1 << QFIX) / matrix.q[j];
+    }
+    const int lambda = 1 + (i & 255);
+    const int64_t sa = score_dct_neon(vld1q_s16(ra), vld1q_s16(ra + 8),
+                                      &matrix, lambda, costs[best]);
+    const int64_t sb = score_dct_neon(vld1q_s16(rb), vld1q_s16(rb + 8),
+                                      &matrix, lambda, costs[alt]);
+    const int pick = ftransform4_pick_pair(pixels, pred[best], pred[alt],
+                                           &matrix, lambda, costs[best],
+                                           costs[alt], got);
+    assert(pick == (sb < sa));
+    assert(!memcmp(pick ? rb : ra, got, sizeof(got)));
   }
   puts("Verified 1,310,720 intra4 candidates and 131,072 mode decisions.");
 }
@@ -66,6 +92,14 @@ static void check_intra4(void) {
 // quantizer and inverse. Cover every quantizer, both block types, every pair
 // of neighboring intra4 modes and a single changed sample at each Y/U/V offset.
 static void check_predictions(void) {
+  for (int up = 0; up < NUM_BMODES; ++up)
+    for (int left = 0; left < NUM_BMODES; ++left) {
+      const uint16_t* costs = VP8FixedCostsI4[up][left];
+      int best = 0;
+      for (int m = 1; m < NUM_BMODES; ++m)
+        if (costs[m] < costs[best]) best = m;
+      assert(optmode[up][left] == best);
+    }
   static VP8Encoder enc;
   enc.preds_w = 8;
   enc.mb_w = 3;

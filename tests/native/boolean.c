@@ -100,8 +100,8 @@ static void decisions(void) {
     QWord word;
     qmake(&word, path.code, path.pos);
     for (unsigned r = 0; r < 128; r++) {
-      unsigned t = single[code][r], s = (t >> 7) & 7;
-      assert(word.step[r] == (t & 1023u) + ((uint64_t)(t >> 10) << (s + 13)));
+      unsigned t = single[code][r];
+      assert(word.step[r] == (t & 4095u) + ((uint64_t)(t >> 12) << 13));
       check(&word, &path, r + 128, sample() % 33);
     }
   }

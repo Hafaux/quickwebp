@@ -268,8 +268,8 @@ static inline unsigned qtree32(QWord32** out, int id, unsigned have,
   }
   return overflow;
 }
-// Short streams use a single decision at a time to avoid building a
-// 128-entry table for each symbol that only occurs once or twice.
+// Single decisions share the compact layout with longer paths. This
+// lets all frames reuse the same tables for end-of-block and zero bits.
 static uint32_t single[512][128];
 static __attribute__((constructor)) void init_single(void) {
   for (int k = 0; k < 512; k++)
@@ -277,8 +277,16 @@ static __attribute__((constructor)) void init_single(void) {
       unsigned w = i + 128, split = 1 + (((w - 1) * (k >> 1)) >> 8);
       unsigned a = (k & 1) ? w - split : split;
       unsigned s = __builtin_clz(a) - 24;
-      single[k][i] = ((a << s) - 128) + (s << 7) + ((w - a) << 10) * (k & 1);
+      single[k][i] =
+          ((a << s) - 128) + (s << 7) + ((w - a) << (12 + s)) * (k & 1);
     }
+}
+QINLINE void apply_compact(QBits* q, uint32_t t) {
+  const unsigned s = (t >> 7) & 31;
+  q->v = (q->v << s) + (t >> 12);
+  q->r = t & 127;
+  q->n += s;
+  if (q->n > 32) flush32(q);
 }
 QINLINE void apply_token(QBits* q, const uint64_t* code) {
   uint64_t t = code[q->r];
