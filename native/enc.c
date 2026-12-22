@@ -857,6 +857,9 @@ static int put_repeated_rows(wll_bw* bw, const uint8_t* src, size_t stride,
 }
 
 #include "indexed.h"
+#ifdef QUICKWEBP_VP8
+#include "alpha_encode.h"
+#endif
 
 static int is_solid(const uint8_t* rgba, size_t stride, int width, int height) {
   const size_t row = (size_t)width * 4;

@@ -170,6 +170,59 @@ static void check_case(wll_encoder* enc, wll_decoder* dec, int w, int h, int q,
   free(buf);
 }
 
+// A sample used to choose the ALPH representation can miss a rare value.
+// Check every palette bit width, the first unrepresentable count, and a
+// single outlier at the end of a packed row with an odd width.
+static void check_masks(void) {
+  enum { w = 517, h = 257, n = w * h };
+  static uint8_t src[n * 4], ref[n * 4];
+  uint32_t seed = 0xff4131u;
+  wll_encoder* enc = wll_encoder_new();
+  wll_decoder* dec = wll_decoder_new();
+  assert(enc && dec);
+  assert(!wll_decoder_set_threads(dec, 0));
+  int filters = 0;
+  for (int k = 1; k <= 23; ++k) {
+    for (int i = 0; i < n; ++i) {
+      uint32_t v = step(&seed) >> 8;
+      unsigned a = ((v % k) * 13 + 19) & 255;
+      if (k == 18 || k == 19) {
+        a = (i & 1) * 255;
+        if (k == 19 && i == n - 1) a = 109;
+      }
+      if (k == 20) a = (i % w * 17 + i / w) & 255;
+      // Linear ramps tie in both directions. Vary the row differences
+      // so this case specifically favors horizontal prediction.
+      if (k == 21) a = ((i / w) * (i / w)) & 255;
+      if (k == 22) a = (i % w) & 255;
+      if (k == 23) a = v >> 16;
+      src[4 * i + 3] = a;
+    }
+    uint8_t *one = NULL, *many = NULL;
+    size_t s, t;
+    assert(!wll_encoder_set_threads(enc, 1));
+    assert(!wll_encoder_encode_lossy(enc, src, w, h, w * 4, 75, &one, &s));
+    assert(!wll_encoder_set_threads(enc, 0));
+    assert(!wll_encoder_encode_lossy(enc, src, w, h, w * 4, 75, &many, &t));
+    assert(s == t && !memcmp(one, many, s));
+    assert(s > 38 && !memcmp(one + 30, "ALPH", 4));
+    uint32_t bytes;
+    memcpy(&bytes, one + 34, 4);
+    assert(bytes && bytes <= n + 1);
+    filters |= 1 << (one[38] & 15);
+    assert(WebPDecodeRGBAInto(one, s, ref, sizeof(ref), 4 * w));
+    for (int i = 3; i < 4 * n; i += 4) assert(src[i] == ref[i]);
+    check_decode(dec, many, t, ref, w, h, k);
+    wll_free(one);
+    wll_free(many);
+  }
+  // Raw, compressed without filtering, horizontal and vertical.
+  assert(filters == ((1 << 0) | (1 << 1) | (1 << 5) | (1 << 9)));
+  wll_encoder_free(enc);
+  wll_decoder_free(dec);
+  puts("Verified 23 masks, including a single rare value and packed row tails.");
+}
+
 static void batch(int k) {
   wll_encoder* enc = wll_encoder_new();
   wll_decoder* dec = wll_decoder_new();
@@ -220,6 +273,7 @@ int main(int argc, char** argv) {
   puts(
       "Verified 990 lossy encodes and 2310 padded decodes across three "
       "concurrent callers.");
+  check_masks();
   if (argc > 1 && !strcmp(argv[1], "--large")) {
     wll_encoder* enc = wll_encoder_new();
     wll_decoder* dec = wll_decoder_new();

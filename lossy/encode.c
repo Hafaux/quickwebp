@@ -321,7 +321,7 @@ static int frame(const WebPConfig* config, WebPPicture* pic, int threads,
   dispatch_queue_t q = NULL;
   const int p =
       enc->has_alpha && threads > 1 && pic->width * pic->height >= 16384
-          ? (qw_min(8, threads) + 3) / 4
+          ? (qw_min(16, threads) + 3) / 4
           : 0;
   if (p) {
     q = qw_queue("quickwebp.encode.alpha");

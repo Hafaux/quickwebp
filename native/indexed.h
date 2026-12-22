@@ -82,17 +82,21 @@ static inline void wide_literals(wide_strip* job, size_t i, size_t end) {
   for (; i < end; ++i) counts[p[i]]++;
 }
 
-static void wide_parse(wide_strip* job, int width) {
+// The palette path provides a fixed worst-case array (capacity = 0).
+// The alpha path may start with a short, growable list. It can also
+// omit the dictionary and restrict copies to the left or top neighbor.
+static inline __attribute__((always_inline)) int wide_scan(wide_strip* job, int width,
+                                                           uint32_t* prev, size_t capacity) {
   const uint8_t* s = job->index;
   const size_t n = job->count;
-  uint32_t prev[16384] = {0};
+
   size_t anchor = 0;
   for (size_t i = 1; i + 4 <= n;) {
     const uint8_t* p = s + i;
     const uint32_t v = load_rgba(p);
     const unsigned key = ((v & 0x00ffffffu) * 0x1e35a7bdu) >> 18;
-    const size_t old = prev[key];
-    prev[key] = (uint32_t)i;
+    const size_t old = prev ? prev[key] : 0;
+    if (prev) prev[key] = (uint32_t)i;
     const size_t limit = n - i < WLL_MAX_LENGTH ? n - i : WLL_MAX_LENGTH;
     size_t d = 0, len = 0;
     if (!((v ^ load_rgba(p - 1)) & 0x00ffffffu)) {
@@ -106,8 +110,8 @@ static void wide_parse(wide_strip* job, int width) {
         len = up;
       }
     }
-    if (old < i && i - old <= WLL_WINDOW_SIZE && !((v ^ load_rgba(s + old)) & 0x00ffffffu) &&
-        len < limit) {
+    if (prev && old < i && i - old <= WLL_WINDOW_SIZE &&
+        !((v ^ load_rgba(s + old)) & 0x00ffffffu) && len < limit) {
       size_t off = i - old;
       size_t far = index_match(p, off, limit);
       if (far >= 3 && (!len || far > len + 1)) {
@@ -125,7 +129,7 @@ static void wide_parse(wide_strip* job, int width) {
     }
     /* Keep the first few positions and spaced anchors of longer copies.
      * Hashes only propose a distance. index_match checks the actual bytes. */
-    if (d > 1) {
+    if (prev && d > 1) {
       for (size_t q = i + 1; q < i + len && q + 4 <= n; q += q - i < 4 ? 1 : 12) {
         uint32_t x = load_rgba(s + q) & 0x00ffffffu;
         prev[(x * 0x1e35a7bdu) >> 18] = (uint32_t)q;
@@ -141,13 +145,27 @@ static void wide_parse(wide_strip* job, int width) {
     wll_prefix_encode(plane, &sym, &nb, &ext);
     job->dist[sym]++;
     job->extra += nb;
+    if (capacity && job->used == capacity) {
+      size_t next = capacity * 2;
+      if (next > n / 3) next = n / 3;
+      if (next <= capacity) return 0;
+      wide_copy* more = realloc(job->copies, next * sizeof(*more));
+      if (!more) return 0;
+      job->copies = more;
+      capacity = next;
+    }
     job->copies[job->used++] = (wide_copy){(uint32_t)i, ((plane - 1) << 12) | (uint32_t)len};
     i += len;
     anchor = i;
   }
   wide_literals(job, anchor, n);
+  return 1;
 }
 
+static void wide_parse(wide_strip* job, int width) {
+  uint32_t prev[16384] = {0};
+  wide_scan(job, width, prev, 0);
+}
 static void wide_map(wide_strip* job, const uint8_t* rgba, size_t stride, int width, size_t start) {
   uint8_t* dst = job->index;
   const uint8_t* p = rgba + (start / width) * stride;
@@ -248,29 +266,15 @@ static void write_wide_table(wll_bw* bw, const uint32_t* colors, unsigned count,
   wll_bw_put(bw, 0, 1);
 }
 
-static int wide_output(wll_bw* bw, wide_strip* jobs, int parts, int workers, int* alpha_used) {
-  wide_palette* pal = &jobs[0].dict;
-  const unsigned first_count = pal->count;
-  for (int j = 0; j < parts; j++) {
-    wide_strip* job = jobs + j;
-    if (!job->ok) return 0;
-    for (unsigned i = 0; i < job->dict.count; i++) {
-      int v = j ? wide_id(pal, job->dict.colors[i]) : (int)i;
-      if (v < 0) return 0;
-      job->map[i] = (uint8_t)v;
-    }
-  }
-  if (pal->count <= 16) return 0;
-  uint8_t sorted[256];
-  uint32_t colors[256];
-  wide_order(pal, colors, sorted);
-  write_wide_table(bw, colors, pal->count, alpha_used);
-  jobs[0].dict.count = first_count;
+// The mask path already holds green bytes and includes the ALPH flags.
+// Only a color-indexed VP8L file needs a remap and the RIFF prefix.
+static int wide_stream(wll_bw* bw, wide_strip* jobs, int parts, int workers, const uint8_t* sorted,
+                       size_t limit) {
   uint32_t green[280] = {0}, dist[40] = {0}, zero[256] = {1};
   for (int j = 0; j < parts; j++) {
     wide_strip* job = jobs + j;
     for (unsigned i = 0; i < job->dict.count; i++) {
-      unsigned v = job->map[i] = sorted[job->map[i]];
+      unsigned v = job->map[i] = sorted ? sorted[job->map[i]] : i;
       green[v] += job->green[i];
     }
     for (int i = 256; i < 280; i++) green[i] += job->green[i];
@@ -297,9 +301,11 @@ static int wide_output(wll_bw* bw, wide_strip* jobs, int parts, int workers, int
    * Leave a private gap and combine boundary bits only after the join.
    * A backward move can never overwrite the next strip's source. */
   const size_t payload = (total + 7) >> 3;
-  bw->packet = malloc(20 + payload + 8 * parts);
+  if (payload >= limit) return 0;
+  const size_t prefix = sorted ? 20 : 0;
+  bw->packet = malloc(prefix + payload + 8 * parts);
   if (!bw->packet) return -1;
-  uint8_t* base = bw->packet + 20;
+  uint8_t* base = bw->packet + prefix;
   memcpy(base, bw->buf, bw->pos);
   for (int j = 0; j < parts; j++) jobs[j].target = base + (jobs[j].start >> 3) + 8 * j;
   const code_group* group = &g;
@@ -322,6 +328,27 @@ static int wide_output(wll_bw* bw, wide_strip* jobs, int parts, int workers, int
   if (total & 7) base[payload - 1] = (uint8_t)carry;
   bw->packet_size = payload;
   return 1;
+}
+
+static int wide_output(wll_bw* bw, wide_strip* jobs, int parts, int workers, int* alpha_used) {
+  wide_palette* pal = &jobs[0].dict;
+  const unsigned first_count = pal->count;
+  for (int j = 0; j < parts; j++) {
+    wide_strip* job = jobs + j;
+    if (!job->ok) return 0;
+    for (unsigned i = 0; i < job->dict.count; i++) {
+      int v = j ? wide_id(pal, job->dict.colors[i]) : (int)i;
+      if (v < 0) return 0;
+      job->map[i] = (uint8_t)v;
+    }
+  }
+  if (pal->count <= 16) return 0;
+  uint8_t sorted[256];
+  uint32_t colors[256];
+  wide_order(pal, colors, sorted);
+  write_wide_table(bw, colors, pal->count, alpha_used);
+  jobs[0].dict.count = first_count;
+  return wide_stream(bw, jobs, parts, workers, sorted, SIZE_MAX);
 }
 
 static int try_wide(wll_bw* bw, const uint8_t* rgba, size_t stride, int w, int h, int* alpha_used,

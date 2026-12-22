@@ -18,7 +18,8 @@ compile -DNDEBUG -dynamiclib @"$base/reference.rsp" \
 for sanitizer in address,undefined thread; do
   name="libquick-${sanitizer%%,*}.dylib"
   # A smaller scratch budget exercises the same stripe replay on modest inputs.
-  compile -DQUICKWEBP_VP8 -DQW_TOKEN_BLOCKS=8192 -DPATCH_ONLY -DNDEBUG -dynamiclib \
+  compile -DQUICKWEBP_VP8 -DQW_TOKEN_BLOCKS=8192 -DQW_ALPHA_COPY_LIMIT=64 \
+    -DPATCH_ONLY -DNDEBUG -dynamiclib \
     -fsanitize="$sanitizer" -fno-sanitize-recover=all -fno-omit-frame-pointer \
     "-Wl,-install_name,@rpath/$name,-exported_symbols_list,$base/exports" \
     native/*.c bridge.c @"$base/codec.rsp" -o "$base/$name"
@@ -29,8 +30,9 @@ for sanitizer in address,undefined thread; do
   TSAN_OPTIONS=halt_on_error=1 "$base/check-$sanitizer" "$@"
   compile -DQUICKWEBP_VP8 -DPATCH_ONLY \
     -fsanitize="$sanitizer" -fno-sanitize-recover=all -fno-omit-frame-pointer \
-    -Wl,-dead_strip tests/native/limits.c lossy/color.c lossy/alpha.c native/mem.c \
-    "$base/$name" "$base/libreference.dylib" -Wl,-rpath,@loader_path \
+    -Wl,-dead_strip tests/native/limits.c lossy/color.c lossy/alpha.c \
+    native/mem.c native/enc.c native/bitwriter.c native/huffman.c native/backward_refs.c \
+    "$base/libreference.dylib" -Wl,-rpath,@loader_path \
     -o "$base/check-limits-$sanitizer"
   TSAN_OPTIONS=halt_on_error=1 "$base/check-limits-$sanitizer"
   if [ "$sanitizer" = address,undefined ]; then
