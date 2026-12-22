@@ -47,42 +47,47 @@ QI int q_high(Reader* restrict br, const uint8_t* p) {
   }
   return x + 3 + (8 << group);
 }
-QNO int q_read(Reader* restrict state, int type,
-               const VP8BandProbas* const prob[], int ctx, const quant_t dq,
-               int n, int16_t* out) {
+QI int q_read(Reader* restrict state, int type,
+              const VP8BandProbas* const prob[], int ctx, const quant_t dq,
+              int n, int16_t* out) {
   Reader tmp = *state;
   Reader* q = &tmp;
   const Lookup* table = q->tab;
   Group* const* pos = table->pos[type];
   int first = n;
+  // Fold context and range into one index. Context 0 stores the range
+  // minus 128 in the table. After a signed one the range itself is the
+  // index for context 1. Larger magnitudes add 128 for context 2.
+  unsigned index = 128 * ctx + q->r - 128;
   while (n < 16) {
-    if (__builtin_expect(q->n < 32, 0)) {
+    ctx = index >> 7;
+    q->r = (index & 127) + 128;
+    if (__builtin_expect(q->n < 24, 0)) {
       if (__builtin_expect(q->end - q->src < 24, 0)) {
         *state = tmp;
         return tail_read(state, prob, ctx, dq, n, out, first);
       }
       ahead(q);
     }
-    const Transition* tr = &pos[n]->go[ctx][q->r - 128];
+    const Transition* tr = pos[n]->go + index;
     unsigned v = q->v >> 32;
-    if (v >> 24 < tr->end) {
-      q->r = (unsigned)tr->end << tr->s_end;
-      q->v <<= tr->s_end;
-      q->n -= tr->s_end;
-      break;
-    }
     if (v < tr->cut_zero) {
-      q->r = tr->r_zero;
+      if (v >> 24 < tr->end) {
+        q->r = (unsigned)tr->end << tr->s_end;
+        q->v <<= tr->s_end;
+        q->n -= tr->s_end;
+        *state = tmp;
+        return n;
+      }
+      index = tr->r_zero;
       q->v = (q->v - ((uint64_t)tr->end << 56)) << tr->s_zero;
       q->n -= tr->s_zero;
-      ctx = 0;
     } else if (v < tr->cut_one) {
       int sign = v >= tr->sign_one;
       unsigned off = sign ? tr->sign_one : tr->cut_zero;
       q->v = (q->v - ((uint64_t)off << 32)) << (tr->s_one + 1);
       q->n -= tr->s_one + 1;
-      q->r = (tr->r_one + 1 - sign) & ~1U;
-      ctx = 1;
+      index = (tr->r_one + 1 - sign) & ~1U;
       out[kZigzag[n]] = sign ? -dq[n != 0] : dq[n != 0];
     } else {
       if (__builtin_expect(tr->s_five == 255 || q->end - q->src < 24, 0)) {
@@ -100,6 +105,7 @@ QNO int q_read(Reader* restrict state, int type,
         q->v = (q->v - ((uint64_t)tr->cut_two << 32)) << tr->s_three;
         q->n -= tr->s_three;
         val = 3 + nofill(q, prob[n]->probas[ctx][5]);
+        if (__builtin_expect(q->n < 0, 0)) ahead(q);
       } else {
         q->r = tr->r_five;
         q->v = (q->v - ((uint64_t)tr->cut_four << 32)) << tr->s_five;
@@ -109,10 +115,11 @@ QNO int q_read(Reader* restrict state, int type,
         if (__builtin_expect(q->n < 0, 0)) ahead(q);
       }
       out[kZigzag[n]] = rs0(q, val) * dq[n != 0];
-      ctx = 2;
+      index = 128 + q->r;
     }
     ++n;
   }
+  q->r = (index & 127) + 128;
   *state = tmp;
   return n;
 }
@@ -154,9 +161,11 @@ static int qresidual(VP8Decoder* const dec, VP8MB* const mb,
 
   tnz = mb->nz & 0x0f;
   lnz = left_mb->nz & 0x0f;
+#pragma clang loop unroll(disable)
   for (y = 0; y < 4; ++y) {
     int l = lnz & 1;
     uint32_t nz_coeffs = 0;
+#pragma clang loop unroll(disable)
     for (x = 0; x < 4; ++x) {
       const int ctx = l + (tnz & 1);
       const int nz =
@@ -173,12 +182,15 @@ static int qresidual(VP8Decoder* const dec, VP8MB* const mb,
   out_t_nz = tnz;
   out_l_nz = lnz >> 4;
 
+#pragma clang loop unroll(disable)
   for (ch = 0; ch < 4; ch += 2) {
     uint32_t nz_coeffs = 0;
     tnz = mb->nz >> (4 + ch);
     lnz = left_mb->nz >> (4 + ch);
+#pragma clang loop unroll(disable)
     for (y = 0; y < 2; ++y) {
       int l = lnz & 1;
+#pragma clang loop unroll(disable)
       for (x = 0; x < 2; ++x) {
         const int ctx = l + (tnz & 1);
         const int nz = q_read(token_br, 2, bands[2], ctx, q->uv_mat, 0, dst);

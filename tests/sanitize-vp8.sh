@@ -26,4 +26,9 @@ for sanitizer in address,undefined thread; do
     -Wl,-rpath,@loader_path -o "$base/check-$sanitizer"
   echo "Testing with $sanitizer"
   TSAN_OPTIONS=halt_on_error=1 "$base/check-$sanitizer" "$@"
+  if [ "$sanitizer" = address,undefined ]; then
+    compile -fsanitize="$sanitizer" -fno-sanitize-recover=all -fno-omit-frame-pointer \
+      tests/native/rgba_vp8.c -o "$base/check-color"
+    "$base/check-color"
+  fi
 done

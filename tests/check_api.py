@@ -17,6 +17,7 @@ paths = sorted(Path(".cache").glob("*.png")) + sorted(
 )
 if not paths:
     raise RuntimeError("Run ./workbench/build.sh to get the reference images first")
+controls = {}
 for settings in (
     dict(pipeline=False),
     dict(pipeline=True),
@@ -25,20 +26,39 @@ for settings in (
     dict(threads=16),
 ):
     with Codec(**settings) as codec:
-        for path in paths:
+        for i, path in enumerate(paths):
             with Image.open(path) as src:
                 w, h = src.size
-                raw = src.convert("RGBA").tobytes()
+                rgba = src.convert("RGBA")
+                raw = rgba.tobytes()
+            if path not in controls:
+                # Exercise the reverse direction, including VP8 predictions
+                # and alpha streams produced outside QuickWebP.
+                stream = BytesIO()
+                rgba.save(
+                    stream, "WEBP", quality=(10, 60, 85, 100)[i % 4], method=i % 7
+                )
+                controls[path] = stream.getvalue()
+            with Image.open(BytesIO(controls[path])) as decoded:
+                assert codec.decode(controls[path]) == (
+                    w,
+                    h,
+                    decoded.convert("RGBA").tobytes(),
+                )
             storage = bytearray(len(raw) + 7)
-            for mode in ("fast", "compact"):
+            for mode in ("fast", "compact", "lossy"):
                 data = codec.encode(raw, w, h, mode=mode)
-                assert codec.decode(data) == (w, h, raw)
-                storage[:] = b"\x91" * len(storage)
-                assert codec.decode_into(data, storage) == (w, h)
-                assert storage[:-7] == raw and storage[-7:] == b"\x91" * 7
                 with Image.open(BytesIO(data)) as decoded:
                     assert decoded.size == (w, h)
-                    assert decoded.convert("RGBA").tobytes() == raw
+                    reference = decoded.convert("RGBA").tobytes()
+                if mode == "lossy":
+                    assert reference[3::4] == raw[3::4]
+                else:
+                    assert reference == raw
+                assert codec.decode(data) == (w, h, reference)
+                storage[:] = b"\x91" * len(storage)
+                assert codec.decode_into(data, storage) == (w, h)
+                assert storage[:-7] == reference and storage[-7:] == b"\x91" * 7
                 with raises(ValueError):
                     codec.decode(data, max_pixels=w * h - 1)
                 with raises(ValueError):
@@ -70,5 +90,5 @@ for setting in (dict(threads=False), dict(pipeline=0), dict(threads="auto")):
     with raises(TypeError):
         Codec(**setting)
 print(
-    f"Verified Python API, two modes and five scheduling configurations on {len(paths)} inputs."
+    f"Verified Python API, three modes and five scheduling configurations on {len(paths)} inputs."
 )

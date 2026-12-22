@@ -16,6 +16,7 @@
 #include "lossy/transitions.h"
 #include "lossy/coefficients.h"
 #include "lossy/pipeline.h"
+#include "lossy/output.h"
 
 static wll_status map_status(VP8StatusCode status) {
   switch (status) {
@@ -76,21 +77,31 @@ static wll_status render(wll_decoder* dec, wll_mem* mem, int threads,
   uint8_t* mask = unpack ? wll_mem_alloc(mem, pixels) : NULL;
   if (unpack && !mask) return WLL_ERR_OUT_OF_MEMORY;
   Lookup* table =
-      hdr->compressed_size >= 4800 ? wll_mem_alloc(mem, sizeof(Lookup)) : NULL;
-  const int concurrent = threads > 1 && d->mb_h >= 3 && d->mb_w * d->mb_h >= 48;
+      hdr->compressed_size >= 2304 ? wll_mem_alloc(mem, sizeof(Lookup)) : NULL;
+  const int concurrent = threads > 1 && d->mb_h >= 3 && d->mb_w * d->mb_h >= 24;
   uint8_t* ring = concurrent ? wll_mem_alloc(mem, ring_size(d)) : NULL;
 
   // All shared allocations are complete. Until the join, the lossless
   // worker has exclusive access to dec and its work buffer cache.
   __block wll_status status = WLL_OK;
-  dispatch_queue_t q = unpack && threads >= 3 && pixels >= 20480
+  dispatch_queue_t q = unpack && threads >= 3 && pixels >= 4096
                            ? qw_queue("quickwebp.decode.alpha")
                            : NULL;
   const int mask_workers =
       q ? qw_min(threads - 2, pixels >= 1048576 ? 3 : 1) : 0;
+  QPixelOutput* output = io->opaque;
+  output->deferred = h;
+  atomic_init(&output->ready, alpha && !unpack ? alpha + 1 : NULL);
+  if (unpack && !q) {
+    status = get_mask(dec, threads, alpha, alpha_size, mask, w, h);
+    if (status == WLL_OK)
+      atomic_store_explicit(&output->ready, mask, memory_order_release);
+  }
   if (q)
     dispatch_async(q, ^{
       status = get_mask(dec, mask_workers, alpha, alpha_size, mask, w, h);
+      if (status == WLL_OK)
+        atomic_store_explicit(&output->ready, mask, memory_order_release);
     });
   if (table) build_table(d, table);
   // For a single token partition, dense images spend most of the
@@ -104,17 +115,17 @@ static wll_status render(wll_decoder* dec, wll_mem* mem, int threads,
     dispatch_sync(q, ^{
                   });
     dispatch_release(q);
-  } else if (ok && unpack)
-    status = get_mask(dec, threads, alpha, alpha_size, mask, w, h);
+  }
 
   if (!ok) status = WLL_ERR_INVALID_DATA;
-  if (status == WLL_OK && alpha) {
+  if (status == WLL_OK && alpha && output->deferred) {
+    int rows = output->deferred;
     WebPInitAlphaProcessing();
     const int jobs =
-        qw_min(8, qw_min(h, qw_workers(threads, (int)pixels, 98304)));
+        qw_min(8, qw_min(rows, qw_workers(threads, rows * w, 98304)));
     qw_apply(jobs, ^(size_t k) {
-      int y = h * k / jobs;
-      int end = h * (k + 1) / jobs;
+      int y = rows * k / jobs;
+      int end = rows * (k + 1) / jobs;
       WebPDispatchAlpha((unpack ? mask : alpha + 1) + (size_t)y * w, w, w,
                         end - y, dst + (size_t)y * stride + 3, stride);
     });
@@ -138,7 +149,7 @@ wll_status qw_vp8_decode(wll_decoder* dec, wll_mem* mem, int workers,
     return WLL_ERR_INVALID_ARG;
   VP8Io io;
   WebPDecBuffer out;
-  WebPDecParams params = {0};
+  QPixelOutput output = {0};
   if (!VP8InitIo(&io) || !WebPInitDecBuffer(&out)) return WLL_ERR_UNSUPPORTED;
   io.data = data + hdr.offset;
   io.data_size = hdr.compressed_size;
@@ -149,8 +160,8 @@ wll_status qw_vp8_decode(wll_decoder* dec, wll_mem* mem, int workers,
   out.u.RGBA.rgba = dst;
   out.u.RGBA.stride = (int)stride;
   out.u.RGBA.size = stride * (h - 1) + (size_t)w * 4;
-  params.output = &out;
-  WebPInitCustomIo(&params, &io);
+  output.params.output = &out;
+  WebPInitCustomIo(&output.params, &io);
   VP8Decoder* d = VP8New();
   if (!d) return WLL_ERR_OUT_OF_MEMORY;
   wll_status status;
@@ -161,6 +172,7 @@ wll_status qw_vp8_decode(wll_decoder* dec, wll_mem* mem, int workers,
   else {
     status = map_status(VP8EnterCritical(d, &io));
     if (status == WLL_OK) {
+      if (w >= 17) output.params.emit = q_emit;
       if (VP8InitFrame(d, &io))
         status = render(dec, mem, workers, &hdr, d, &io, dst, (int)stride);
       else

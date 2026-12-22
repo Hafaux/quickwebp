@@ -9,7 +9,7 @@ typedef struct {
       s_three, r_five, s_five;
 } Transition;
 typedef struct {
-  Transition go[3][128];
+  Transition go[3 * 128];
 } Group;
 typedef struct {
   Group* pos[4][16];
@@ -88,7 +88,8 @@ static void create_list(Transition* dst, const uint8_t* p, int after_zero) {
     Pair cut_two = plus(one, qwiden(two, vsubq_u16(vsubq_u16(k, big_s), cs)));
     Pair sign =
         plus(zero, qwiden(vrshrq_n_u16(qsh(o, os), 1), vsubq_u16(k, one_s)));
-    Pair mask = pack(a, qsn(a), qsh(z, zs), vaddq_u16(zs, bs));
+    Pair mask = pack(a, qsn(a), vsubq_u16(qsh(z, zs), vdupq_n_u16(128)),
+                     vaddq_u16(zs, bs));
     Pair val = pack(qsh(o, os), one_s, qsh(two, u),
                     vaddq_u16(vaddq_u16(big_s, cs), u));
     Pair val2 = pack(qsh(band, w), vaddq_u16(vaddq_u16(big_s, cs), w),
@@ -99,18 +100,31 @@ static void create_list(Transition* dst, const uint8_t* p, int after_zero) {
            mask.b, val.b, val2.b);
   }
 }
-static void build_table(const VP8Decoder* d, Lookup* t) {
-  for (int type = 0; type < 4; ++type) {
-    for (int k = 0; k < 16; ++k)
-      t->pos[type][k] =
-          &t->t[type][d->proba.bands_ptr[type][k] - d->proba.bands[type]];
+// Shared immutable transitions cover all unchanged bands. The decoder
+// builds private entries only for the probabilities updated in this frame.
+static Group common[4][8];
+static __attribute__((constructor)) void init_common(void) {
+  for (int type = 0; type < 4; ++type)
     for (int b = (type == 0); b < 8; ++b)
       for (int c = 0; c < 3; ++c) {
-        const uint8_t* p = d->proba.bands[type][b].probas[c];
-        int after_zero = !c && b != (type == 0);
-        Transition* dst = t->t[type][b].go[c];
-
-        create_list(dst, p, after_zero);
+        create_list(common[type][b].go + 128 * c, CoeffsProba0[type][b][c],
+                    !c && b != (type == 0));
       }
+}
+static void build_table(const VP8Decoder* d, Lookup* t) {
+  for (int type = 0; type < 4; ++type) {
+    Group* group[8];
+    for (int b = (type == 0); b < 8; ++b) {
+      const VP8BandProbas* data = &d->proba.bands[type][b];
+      if (!memcmp(data, CoeffsProba0[type][b], sizeof(*data)))
+        group[b] = &common[type][b];
+      else {
+        group[b] = &t->t[type][b];
+        for (int c = 0; c < 3; ++c)
+          create_list(group[b]->go + 128 * c, data->probas[c],
+                      !c && b != (type == 0));
+      }
+    }
+    for (int j = (type == 0); j < 16; j++) t->pos[type][j] = group[kBands[j]];
   }
 }
