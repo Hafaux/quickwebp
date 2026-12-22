@@ -21,6 +21,7 @@ check_stage() {
   ".work/check-$stage"
 }
 check_stage boolean
+check_stage coefficients
 check_stage rgba_vp8
 check_stage import_vp8 third_party/libwebp/src/dsp/cpu.c \
   third_party/libwebp/src/enc/picture_tools_enc.c

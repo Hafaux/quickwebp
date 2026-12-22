@@ -64,35 +64,38 @@ QI int q_read(Reader* restrict state, int type,
     q->r = (index & 127) + 128;
     if (__builtin_expect(q->n < 24, 0)) {
       if (__builtin_expect(q->end - q->src < 24, 0)) {
-        *state = tmp;
-        return tail_read(state, prob, ctx, dq, n, out, first);
+        Reader tail = tmp;
+        int ret = tail_read(&tail, prob, ctx, dq, n, out, first);
+        *state = tail;
+        return ret;
       }
       ahead(q);
     }
     const Transition* tr = pos[n]->go + index;
     unsigned v = q->v >> 32;
-    if (v < tr->cut_zero) {
-      if (v >> 24 < tr->end) {
-        q->r = (unsigned)tr->end << tr->s_end;
-        q->v <<= tr->s_end;
-        q->n -= tr->s_end;
-        *state = tmp;
-        return n;
-      }
+    if (v >> 24 < tr->end) {
+      q->r = (unsigned)tr->end << tr->s_end;
+      q->v <<= tr->s_end;
+      q->n -= tr->s_end;
+      *state = tmp;
+      return n;
+    } else if (v < tr->cut_zero) {
       index = tr->r_zero;
       q->v = (q->v - ((uint64_t)tr->end << 56)) << tr->s_zero;
       q->n -= tr->s_zero;
     } else if (v < tr->cut_one) {
       int sign = v >= tr->sign_one;
       unsigned off = sign ? tr->sign_one : tr->cut_zero;
-      q->v = (q->v - ((uint64_t)off << 32)) << (tr->s_one + 1);
-      q->n -= tr->s_one + 1;
+      q->v = (q->v - ((uint64_t)off << 32)) << tr->s_one;
+      q->n -= tr->s_one;
       index = (tr->r_one + 1 - sign) & ~1U;
       out[kZigzag[n]] = sign ? -dq[n != 0] : dq[n != 0];
     } else {
       if (__builtin_expect(tr->s_five == 255 || q->end - q->src < 24, 0)) {
-        *state = tmp;
-        return tail_read(state, prob, ctx, dq, n, out, first);
+        Reader tail = tmp;
+        int ret = tail_read(&tail, prob, ctx, dq, n, out, first);
+        *state = tail;
+        return ret;
       }
       int val;
       if (v < tr->cut_two) {
@@ -124,8 +127,29 @@ QI int q_read(Reader* restrict state, int type,
   return n;
 }
 
+// When the other incoming contexts are clear, four consecutive end
+// markers all use context zero after the first one. Their combined
+// arithmetic interval starts at zero, so a single threshold suffices.
+QI int four_empty(Reader* q, int type, int ctx) {
+  const Lookup* t = q->tab;
+  unsigned v = t->empty[type][ctx][q->r - 128];
+  int s = v >> 8;
+  unsigned r = v & 255;
+  if (q->n < s && q->end - q->src >= 24) ahead(q);
+  if (q->n >= s && (q->v >> (56 - s)) < r) {
+    q->v <<= s;
+    q->r = r;
+    q->n -= s;
+    return 1;
+  }
+  return 0;
+}
 static int qresidual(VP8Decoder* const dec, VP8MB* const mb,
-                     Reader* restrict token_br) {
+                     Reader* restrict original) {
+  // Keep the live arithmetic state local across all blocks. Only the
+  // checked tail reader needs its state materialized in memory.
+  Reader local = *original;
+  Reader* token_br = &local;
   const VP8BandProbas*(*const bands)[16 + 1] = dec->proba.bands_ptr;
   const VP8BandProbas* const* ac_proba;
   VP8MBData* const block = dec->mb_data + dec->mb_x;
@@ -164,6 +188,16 @@ static int qresidual(VP8Decoder* const dec, VP8MB* const mb,
 #pragma clang loop unroll(disable)
   for (y = 0; y < 4; ++y) {
     int l = lnz & 1;
+    if (!(tnz & 14) && four_empty(token_br, first ? 0 : 3, l + (tnz & 1))) {
+      // An intra16 block may still have DC from the Walsh transform.
+      unsigned z = (dst[0] != 0) * 64 + (dst[16] != 0) * 16 +
+                   (dst[32] != 0) * 4 + (dst[48] != 0);
+      non_zero_y = (non_zero_y << 8) + z;
+      dst += 64;
+      lnz >>= 1;
+      tnz = 0;
+      continue;
+    }
     uint32_t nz_coeffs = 0;
 #pragma clang loop unroll(disable)
     for (x = 0; x < 4; ++x) {
@@ -187,6 +221,10 @@ static int qresidual(VP8Decoder* const dec, VP8MB* const mb,
     uint32_t nz_coeffs = 0;
     tnz = mb->nz >> (4 + ch);
     lnz = left_mb->nz >> (4 + ch);
+    if (!((lnz | tnz) & 2) && four_empty(token_br, 2, (lnz & 1) + (tnz & 1))) {
+      dst += 64;
+      continue;
+    }
 #pragma clang loop unroll(disable)
     for (y = 0; y < 2; ++y) {
       int l = lnz & 1;
@@ -218,6 +256,7 @@ static int qresidual(VP8Decoder* const dec, VP8MB* const mb,
   // empty blocks.
   block->dither = (non_zero_uv & 0xaaaa) ? 0 : q->dither;
 
+  *original = local;
   return !(non_zero_y | non_zero_uv);  // will be used for further optimization
 }
 

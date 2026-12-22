@@ -76,8 +76,20 @@ static wll_status render(wll_decoder* dec, wll_mem* mem, int threads,
   const int unpack = alpha && (alpha[0] & 15);
   uint8_t* mask = unpack ? wll_mem_alloc(mem, pixels) : NULL;
   if (unpack && !mask) return WLL_ERR_OUT_OF_MEMORY;
+  // On tiny frames the table can cost more to construct than it saves.
+  // Estimate the crossover in compressed bytes per updated context.
+  size_t need = 336;
+  if (hdr->compressed_size >= need && hdr->compressed_size < 2304) {
+    for (int t = 0; t < 4; t++)
+      for (int b = (t == 0); b < 8; b++)
+        for (int c = 0; c < 3; c++)
+          need +=
+              memcmp(d->proba.bands[t][b].probas[c], CoeffsProba0[t][b][c], 5)
+                  ? 24
+                  : 0;
+  }
   Lookup* table =
-      hdr->compressed_size >= 2304 ? wll_mem_alloc(mem, sizeof(Lookup)) : NULL;
+      hdr->compressed_size >= need ? wll_mem_alloc(mem, sizeof(Lookup)) : NULL;
   const int concurrent = threads > 1 && d->mb_h >= 3 && d->mb_w * d->mb_h >= 24;
   uint8_t* ring = concurrent ? wll_mem_alloc(mem, ring_size(d)) : NULL;
 

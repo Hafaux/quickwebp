@@ -14,6 +14,7 @@ typedef struct {
 typedef struct {
   Group* pos[4][16];
   Group t[4][8];
+  uint16_t empty[4][3][128];
 } Lookup;
 
 _Static_assert(sizeof(Transition) == 32, "packed lookup layout");
@@ -90,7 +91,8 @@ static void create_list(Transition* dst, const uint8_t* p, int after_zero) {
         plus(zero, qwiden(vrshrq_n_u16(qsh(o, os), 1), vsubq_u16(k, one_s)));
     Pair mask = pack(a, qsn(a), vsubq_u16(qsh(z, zs), vdupq_n_u16(128)),
                      vaddq_u16(zs, bs));
-    Pair val = pack(qsh(o, os), one_s, qsh(two, u),
+    // Include the sign bit in the shift for a magnitude of one.
+    Pair val = pack(qsh(o, os), vaddq_u16(one_s, vdupq_n_u16(1)), qsh(two, u),
                     vaddq_u16(vaddq_u16(big_s, cs), u));
     Pair val2 = pack(qsh(band, w), vaddq_u16(vaddq_u16(big_s, cs), w),
                      qsh(above, as), vorrq_u16(vaddq_u16(big_s, as), marker));
@@ -111,18 +113,43 @@ static __attribute__((constructor)) void init_common(void) {
                     !c && b != (type == 0));
       }
 }
+// Store final width and total shift for each sequence of four empty blocks.
+static void empty_run(uint16_t t[3][128], const VP8BandProbas* data) {
+  for (int c = 0; c < 3; c++) {
+    const unsigned p = data->probas[c][0], z = data->probas[0][0];
+    static const uint16_t start[8] = {128, 129, 130, 131, 132, 133, 134, 135};
+    R8 r = vld1q_u16(start);
+    for (int i = 0; i < 128; i += 8, r = vaddq_u16(r, vdupq_n_u16(8))) {
+      R8 w = r, s = vdupq_n_u16(0);
+#pragma clang loop unroll(full)
+      for (int k = 0; k < 4; k++) {
+        w = qsr(w, k ? z : p);
+        R8 l = qsn(w);
+        w = qsh(w, l);
+        s = vaddq_u16(s, l);
+      }
+      vst1q_u16(&t[c][i], vorrq_u16(w, vshlq_n_u16(s, 8)));
+    }
+  }
+}
 static void build_table(const VP8Decoder* d, Lookup* t) {
   for (int type = 0; type < 4; ++type) {
     Group* group[8];
+    if (type != 1) empty_run(t->empty[type], &d->proba.bands[type][type == 0]);
     for (int b = (type == 0); b < 8; ++b) {
       const VP8BandProbas* data = &d->proba.bands[type][b];
       if (!memcmp(data, CoeffsProba0[type][b], sizeof(*data)))
         group[b] = &common[type][b];
       else {
         group[b] = &t->t[type][b];
-        for (int c = 0; c < 3; ++c)
-          create_list(group[b]->go + 128 * c, data->probas[c],
-                      !c && b != (type == 0));
+        for (int c = 0; c < 3; c++) {
+          Transition* dst = group[b]->go + 128 * c;
+          // Only the first five probabilities affect the transition.
+          if (!memcmp(data->probas[c], CoeffsProba0[type][b][c], 5))
+            memcpy(dst, common[type][b].go + 128 * c, 128 * sizeof(*dst));
+          else
+            create_list(dst, data->probas[c], !c && b != (type == 0));
+        }
       }
     }
     for (int j = (type == 0); j < 16; j++) t->pos[type][j] = group[kBands[j]];
