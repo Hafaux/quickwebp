@@ -209,7 +209,58 @@ static void compare(WebPMemoryWriter* wanted, int match, int dense) {
     wll_free(out);
   }
 }
+// Compare the entire coefficient stream, including large signed levels
+// and fixed suffixes, with libwebp's writer one decision at a time.
+static void check_levels(void) {
+  enum { BLOCKS = 2 * MAX_LEVEL + 1 };
+  static uint16_t symbols[BLOCKS * 16 * 3];
+  static VP8Encoder enc;
+  const void* tab[QEND];
+  for (int type = 0; type < NUM_TYPES; ++type) {
+    SymPart part = {0};
+    VP8BitWriter ref, got = {0};
+    assert(VP8BitWriterInit(&ref, 0));
+    const int first = type == TYPE_I16_AC;
+    uint16_t* end = symbols;
+    memcpy(enc.proba.coeffs, VP8CoeffsProba0, sizeof(enc.proba.coeffs));
+    for (int n = -MAX_LEVEL; n <= MAX_LEVEL; ++n) {
+      int16_t block[16] = {0};
+      const int ctx = (n + MAX_LEVEL) % NUM_CTX;
+      const int last = !n ? -1 : (abs(n) % 3 == 0 ? first : 15);
+      if (n) {
+        block[first] = n;
+        if (last == 15) {
+          block[last] = -n;
+          if (n & 1)
+            for (int i = first + 1; i < last; ++i) block[i] = n;
+        }
+      }
+      VP8Residual res = {.first = first,
+                         .last = last,
+                         .coeffs = block,
+                         .prob = enc.proba.coeffs[type]};
+      PutCoeffs(&ref, ctx, &res);
+      end = emit_block(end, part.cnt, type, ctx, block, first, n != 0);
+    }
+    Row row = {.sym = symbols, .used = (size_t)(end - symbols)};
+    QBits state = {.r = 255};
+    void* tables = qmerge(&enc, &part, 1, tab, NULL, 1, 0);
+    assert(tables && qout(&got, &state, &row, 0, 1, 1, tab, 0));
+    finish(&state, &got);
+    VP8BitWriterFinish(&got);
+    VP8BitWriterFinish(&ref);
+    assert(!got.error && !ref.error && got.pos == ref.pos);
+    assert(!memcmp(got.buf, ref.buf, got.pos));
+    VP8BitWriterWipeOut(&got);
+    VP8BitWriterWipeOut(&ref);
+    wll_mem_free(NULL, tables);
+  }
+  printf("Verified all %d signed levels across %d coefficient types.\n", BLOCKS,
+         NUM_TYPES);
+}
+
 int main(void) {
+  check_levels();
   uint32_t seed = 1913;
   for (int y = 0; y < H; y++)
     for (int x = 0; x < W; x++) {

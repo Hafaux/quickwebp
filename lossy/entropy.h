@@ -13,7 +13,7 @@ QINLINE int lastpos(const int16_t* a) {
 // magnitudes need one or two extra symbols for their fixed suffix.
 typedef struct {
   size_t used;
-  int simple, skips;
+  int skips;
   uint32_t cnt[NUM_TYPES * NUM_BANDS * NUM_CTX][16];
 } SymPart;
 enum {
@@ -25,42 +25,60 @@ enum {
 };
 static inline int qidx(int t, int b, int c) { return t * 24 + b * 3 + c; }
 
-static uint16_t* emit_block(uint16_t* restrict d, uint32_t (*restrict cnt)[16], int type, int ctx,
-                            const int16_t* restrict a, int i, int nz) {
-  int id = qidx(type, i, ctx);
-  if (!nz) {
-    cnt[id][0]++;
-    *d++ = 16 * id;
-    return d;
-  }
-  const int last = lastpos(a);
-  for (;;) {
-    unsigned v = abs((int)a[i]);
-    int sign = a[i] < 0;
-    uint32_t* c = cnt[id];
+// A signed level determines the leaf within its context, the following
+// one or two suffix symbols (if any), and the context for the next level.
+// Keep the common part independent of the preset and the frame probabilities.
+typedef struct {
+  uint16_t leaf, suffix, tail;
+  uint8_t words, next;
+} LevelCode;
+
+static LevelCode levels[2 * MAX_LEVEL + 1];
+
+static __attribute__((constructor)) void init_levels(void) {
+  for (int n = -MAX_LEVEL; n <= MAX_LEVEL; ++n) {
+    const int v = abs(n), sign = n < 0;
+    LevelCode z = {.words = 1, .next = (v > 0) + (v > 1)};
     if (v <= 4) {
-      ++c[v + 2];
-      *d++ = 16 * id + (v ? 2 * v + sign : 1);
+      z.leaf = v ? 2 * v + sign : 1;
     } else {
-      unsigned cat = (v >= 7) + (v >= 11) + (v >= 19) + (v >= 35) + (v >= 67);
-      ++c[cat + 7];
-      *d++ = 16 * id + 10 + cat;
-      if (v < 67)
-        *d++ = QFIXED + 2 * (v - 5) + sign;
-      else {
-        unsigned tail = v - 67;
-        *d++ = QMORE + (tail >> 6);
-        *d++ = QLAST + ((tail & 63) * 2) + sign;
+      z.leaf = 10 + (v >= 7) + (v >= 11) + (v >= 19) + (v >= 35) + (v >= 67);
+      if (v < 67) {
+        z.suffix = QFIXED + 2 * (v - 5) + sign;
+        z.words = 2;
+      } else {
+        z.suffix = QMORE + ((v - 67) >> 6);
+        z.tail = QLAST + ((v - 67) & 63) * 2 + sign;
+        z.words = 3;
       }
     }
-    if (++i == 16) return d;
-    id = qidx(type, VP8EncBands[i], (v > 0) + (v > 1));
-    if (i > last) {
-      ++cnt[id][0];
-      *d++ = 16 * id;
-      return d;
-    }
+    levels[MAX_LEVEL + n] = z;
   }
+}
+
+static uint16_t* emit_block(uint16_t* restrict d, uint32_t (*restrict cnt)[16], int type, int ctx,
+                            const int16_t* restrict a, int i, int nz) {
+  if (nz) {
+    const int last = lastpos(a);
+    do {
+      const LevelCode z = levels[MAX_LEVEL + a[i]];
+      const int id = qidx(type, VP8EncBands[i], ctx);
+      ++cnt[id][z.leaf];
+      // Each position has three reserved words, including the last
+      // coefficient of the last block. The following write overwrites
+      // unused suffixes. Only committed words count towards the row.
+      d[0] = 16 * id + z.leaf;
+      d[1] = z.suffix;
+      d[2] = z.tail;
+      d += z.words;
+      ctx = z.next;
+    } while (++i <= last);
+    if (i == 16) return d;
+  }
+  const int id = qidx(type, VP8EncBands[i], ctx);
+  ++cnt[id][0];
+  *d++ = 16 * id;
+  return d;
 }
 // Nonzero flags in raster order. Shift the interior bits and splice in
 // the right/bottom edges of the left/top neighbors to form each context.
@@ -81,7 +99,9 @@ static uint16_t* emit_macro(SymPart* restrict s, uint16_t* restrict d, const Mac
   }
   return d;
 }
-static QWord fixed[QEND - QFIXED];
+static QWord32 fixed[QEND - QFIXED];
+static PathBits wide_suffix[QEND - QFIXED];
+static const void* suffixes[QEND - QFIXED];
 static __attribute__((constructor)) void suffix_table(void) {
   for (int i = QFIXED; i < QEND; i++) {
     PathBits p = {{0}, 0};
@@ -106,7 +126,21 @@ static __attribute__((constructor)) void suffix_table(void) {
       for (int k = 0; k < 6; k++) qadd(&p, VP8Cat6[k + 5], ((i - QLAST) >> (6 - k)) & 1);
       qadd(&p, 128, i & 1);
     }
-    qmake(fixed + (i - QFIXED), p.code, p.pos);
+    // Use the same representation as an adaptive leaf, so a suffix
+    // needs no special case in the output loop.
+    QWord wide;
+    qmake(&wide, p.code, p.pos);
+    int id = i - QFIXED;
+    suffixes[id] = fixed[id].step;
+    for (int r = 0; r < 128; r++) {
+      uint64_t t = wide.step[r];
+      if (((t >> 7) & 63) > 12) {
+        wide_suffix[id] = p;
+        suffixes[id] = (const void*)((uintptr_t)(wide_suffix + id) | 1u);
+        break;
+      }
+      fixed[id].step[r] = (uint32_t)((t & 4095) + ((t >> 13) << 12));
+    }
   }
 }
 static uint32_t qfreq(unsigned a, unsigned b) {
@@ -132,7 +166,10 @@ static void* qmerge(VP8Encoder* enc, SymPart* parts, int kparts, const void** ta
       for (int k = 0; k < 16; k++) v[k] += parts[j].cnt[i][k];
     }
     unsigned* f = enc->proba.stats[i / 24][(i / 3) % 8][i % 3];
-    unsigned* x = v + 2;
+    // The sign is bypass-coded. Combine the two signed leaves before
+    // fitting the probabilities for magnitudes one through four.
+    const unsigned x[11] = {v[1],  v[2] + v[3], v[4] + v[5], v[6] + v[7], v[8] + v[9], v[10],
+                            v[11], v[12],       v[13],       v[14],       v[15]};
     unsigned flag = (v[0] != 0) + 2 * (x[0] != 0);
     unsigned hflag = (v[0] >= HOT_MIN) + 2 * (x[0] >= HOT_MIN);
     for (int k = 1; k <= 4; k++) {
@@ -178,7 +215,6 @@ static void* qmerge(VP8Encoder* enc, SymPart* parts, int kparts, const void** ta
   if (!slab) return NULL;
   QWord32* qtables = (QWord32*)slab;
   PathBits* paths = (PathBits*)(slab + qbytes);
-  parts[0].simple = (hcount == 0);
   int tjobs = hcount >= 32 ? jobs : 1;
   qw_apply(tjobs, ^(size_t l) {
     for (int i = l; i < QCTX; i += tjobs) {
@@ -205,18 +241,14 @@ static void* qmerge(VP8Encoder* enc, SymPart* parts, int kparts, const void** ta
       }
     }
   });
-  for (int i = QFIXED; i < QEND; i++)
-    tab[i] = (const void*)((uintptr_t)fixed[i - QFIXED].step | 2u);
+  memcpy(tab + QFIXED, suffixes, sizeof(suffixes));
   return slab;
 }
-// Table pointers use the two low bits as tags. Common paths use a
-// 32-bit transition, rare or wide paths use tag 1 and fixed suffixes
-// use tag 2. Every element in each table is at least 4-byte aligned.
-_Static_assert(_Alignof(PathBits) >= 4 && _Alignof(QWord32) >= 4 &&
-               _Alignof(QWord) >= 4, "VP8 token table alignment");
+// The low bit distinguishes a path of single decisions from a compact table.
+_Static_assert(_Alignof(PathBits) >= 2 && _Alignof(QWord32) >= 2, "VP8 token table alignment");
 
 QINLINE void emit_path(QBits* q, uintptr_t raw) {
-  const PathBits* p = (const PathBits*)(raw & ~(uintptr_t)3u);
+  const PathBits* p = (const PathBits*)(raw & ~(uintptr_t)1u);
   for (int k = 0; k < p->pos; k++) {
     unsigned t = single[p->code[k]][q->r];
     unsigned s = (t >> 7) & 7;
@@ -229,8 +261,8 @@ QINLINE void emit_path(QBits* q, uintptr_t raw) {
 // Each partition interleaves whole rows. A 1024-symbol batch fits in
 // 8192 output bytes even if every symbol shifts by the maximum 49 bits.
 // That leaves room for 32 pending bits and the final eight-byte store.
-static int qout(VP8BitWriter* bw, QBits* state, int simple, const Row* rows, int first, int endrow,
-                int step, const void* const* tab, int last) {
+static int qout(VP8BitWriter* bw, QBits* state, const Row* rows, int first, int endrow, int step,
+                const void* const* tab, int last) {
   QBits q = *state;
   size_t used = 0;
   for (int y = first; y < endrow; y += step) used += rows[y].used;
@@ -245,31 +277,17 @@ static int qout(VP8BitWriter* bw, QBits* state, int simple, const Row* rows, int
         return 0;
       }
       size_t end = j + 1024 < a->used ? j + 1024 : a->used;
-      if (simple) {
-        for (; j < end; j++) {
-          unsigned id = a->sym[j];
-          const uintptr_t raw = (uintptr_t)tab[id];
-          if (raw & 1u) {
-            emit_path(&q, raw);
-          } else {
-            apply_token(&q, (const uint64_t*)(raw & ~(uintptr_t)3u));
-          }
-        }
-      } else {
-        for (; j < end; j++) {
-          const uintptr_t raw = (uintptr_t)tab[a->sym[j]];
-          if (__builtin_expect(!(raw & 3u), 1)) {
-            const uint32_t t = ((const uint32_t*)raw)[q.r];
-            const unsigned s = (t >> 7) & 31;
-            q.v = (q.v << s) + (t >> 12);
-            q.r = t & 127;
-            q.n += s;
-            if (q.n > 32) flush32(&q);
-          } else if (raw & 1u) {
-            emit_path(&q, raw);
-          } else {
-            apply_token(&q, (const uint64_t*)(raw & ~(uintptr_t)3u));
-          }
+      for (; j < end; j++) {
+        const uintptr_t raw = (uintptr_t)tab[a->sym[j]];
+        if (__builtin_expect(!(raw & 1u), 1)) {
+          const uint32_t t = ((const uint32_t*)raw)[q.r];
+          const unsigned s = (t >> 7) & 31;
+          q.v = (q.v << s) + (t >> 12);
+          q.r = t & 127;
+          q.n += s;
+          if (q.n > 32) flush32(&q);
+        } else {
+          emit_path(&q, raw);
         }
       }
     }

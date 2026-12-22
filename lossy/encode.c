@@ -273,8 +273,8 @@ static int core(VP8Encoder* enc, int threads, wll_mem* mem, Plan plan,
           return;
         }
         for (int i = slot; i < p; i += jobs)
-          status[i] = qout(enc->parts + i, bits + i, parts[0].simple, rows,
-                           first + i, end, p, tab, end == h);
+          status[i] = qout(enc->parts + i, bits + i, rows, first + i, end, p,
+                           tab, end == h);
       });
       for (int i = 0; i < p; i++) ok &= status[i];
       ok &= header_ok;
