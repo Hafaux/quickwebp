@@ -129,10 +129,17 @@ static int rebuild_uv(VP8EncIterator* it, VP8ModeScore* rd, uint8_t* out,
   }
   return nz << 16;
 }
+
+#include "lossy/intra4.h"
+
 static void fast_mb(VP8EncIterator* it, VP8ModeScore* rd, int dc_only) {
   qchroma(it, !it->mb->uv_mode, it->mb->uv_mode);
   if (!it->mb->type) {
+#ifdef QW_FAST_I4
+    fast_i4(it, rd);
+#else
     RefineUsingDistortion(it, 0, 0, rd);
+#endif
   } else {
     VP8MakeLuma16Preds(it);
     int best = 0;

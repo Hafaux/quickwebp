@@ -29,5 +29,6 @@ dispatch_queue_t dispatch_queue_create(const char* label, int attr);
 void dispatch_async(dispatch_queue_t queue, quick_job job);
 void dispatch_sync(dispatch_queue_t queue, quick_job job);
 void dispatch_release(dispatch_queue_t queue);
+void quick_yield(void);
 
 #endif

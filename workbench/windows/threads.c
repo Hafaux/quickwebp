@@ -7,6 +7,8 @@
 
 #include "dispatch/dispatch.h"
 
+void quick_yield(void) { SwitchToThread(); }
+
 typedef struct {
   quick_index_job job;
   LONG count;

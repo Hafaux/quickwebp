@@ -41,7 +41,8 @@ typedef struct {
   _Atomic int done;
   uint16_t* sym;
   size_t used;
-  uint8_t pad[104];  // isolate the per-row progress counter
+  unsigned dc;
+  uint8_t pad[100];  // isolate the per-row progress counter
 } Row;
 #include "lossy/entropy.h"
 #include "lossy/modes.h"
@@ -59,25 +60,62 @@ static int transform(VP8Encoder* enc, uint16_t* a, SymPart* parts, int jobs,
   // Retain only actual symbols once the row is complete.
   __block _Atomic size_t offset = (size_t)jobs * w * MAX_TOKENS;
   for (int y = first; y < end; y++) atomic_init(&rows[y].done, 0);
-  __block _Atomic int next = first;
+  // [base, base + jobs) has distinct iterator and scratch slots. A worker
+  // holds a row only while it can make progress. When the preceding row
+  // falls behind, publish the cursor and let any worker resume. This also
+  // keeps work moving when the scheduler preempts one of the callers.
+  __block _Atomic int base = first;
+  // Low bits count ready macroblocks, even while the row is held.
+  enum { HELD = 65536 };
   qw_apply(jobs, ^(size_t i) {
-    VP8EncIterator* it = iters + i;
     SymPart* s = parts + i;
     Macro mb;
     Macro* m = &mb;
+    unsigned idle = 0;
     for (;;) {
-      int y = atomic_fetch_add_explicit(&next, 1, memory_order_relaxed);
-      if (y >= end) break;
-      VP8IteratorSetRow(it, y);
+      int start = atomic_load_explicit(&base, memory_order_acquire);
+      if (start >= end) break;
+      int stop = qw_min(start + jobs, end);
+      int y = start, x = 0;
+      for (; y < stop; y++) {
+        Row* r = rows + y;
+        x = atomic_load_explicit(&r->done, memory_order_relaxed);
+        if (x >= w) continue;
+        if (y > start) {
+          int limit = atomic_load_explicit(&r[-1].done, memory_order_acquire) &
+                      (HELD - 1);
+          if (!limit) {
+            y = stop;
+            break;
+          }
+          if (limit < qw_min(w, x + 2)) continue;
+        }
+        if (atomic_compare_exchange_strong_explicit(&r->done, &x, x + HELD,
+                                                    memory_order_acquire,
+                                                    memory_order_relaxed))
+          break;
+      }
+      if (y == stop) {
+        if (++idle >= 16) {
+          qw_yield();
+          idle = 0;
+        } else
+          qw_relax();
+        continue;
+      }
+      idle = 0;
       Row* r = rows + y;
-      uint16_t* d = r->sym =
-          a + (capacity ? (int)i : y - first) * w * MAX_TOKENS;
-      unsigned dc = 0;
-      for (int x = 0; x < w; x++) {
-        if (y > first)
-          while (atomic_load_explicit(&r[-1].done, memory_order_acquire) <
-                 qw_min(w, x + 2))
-            qw_relax();
+      int j = (y - first) % jobs;
+      VP8EncIterator* it = iters + j;
+      if (x == 0) {
+        VP8IteratorSetRow(it, y);
+        r->sym = a + (capacity ? j : y - first) * w * MAX_TOKENS;
+        r->used = 0;
+        r->dc = 0;
+      }
+      uint16_t* d = r->sym + r->used;
+      unsigned dc = r->dc;
+      do {
         VP8IteratorImport(it, NULL);
         fast_mb(it, &m->rd, plan == DC_ONLY);
         m->nz[0] = it->nz[-1];
@@ -86,15 +124,26 @@ static int transform(VP8Encoder* enc, uint16_t* a, SymPart* parts, int jobs,
         if (it->mb->type) dc = m->rd.nz >> 24;
         it->nz[0] = m->rd.nz | (!it->mb->type ? (m->nz[1] & (1 << 24)) : 0);
         VP8IteratorSaveBoundary(it);
-        atomic_store_explicit(&r->done, x + 1, memory_order_release);
+        atomic_store_explicit(&r->done, HELD + x + 1, memory_order_release);
         if (m->rd.nz || plan == NO_UPDATES || plan == DC_ONLY)
           d = emit_macro(s, d, m, it->mb->type);
         else
           s->skips++;
-        if (x + 1 < w) VP8IteratorNext(it);
-      }
+        ++x;
+        if (x == w) break;
+        VP8IteratorNext(it);
+        if (y > first &&
+            (atomic_load_explicit(&r[-1].done, memory_order_acquire) &
+             (HELD - 1)) < qw_min(w, x + 2))
+          break;
+      } while (1);
+      s->used += (size_t)(d - (r->sym + r->used));
       r->used = (size_t)(d - r->sym);
-      s->used += r->used;
+      if (x < w) {
+        r->dc = dc;
+        atomic_store_explicit(&r->done, x, memory_order_release);
+        continue;
+      }
       if (capacity) {
         size_t pos =
             atomic_fetch_add_explicit(&offset, r->used, memory_order_relaxed);
@@ -102,6 +151,12 @@ static int transform(VP8Encoder* enc, uint16_t* a, SymPart* parts, int jobs,
           memcpy(a + pos, r->sym, r->used * sizeof(*a));
           r->sym = a + pos;
         }
+      }
+      atomic_store(&r->done, w);
+      // Reuse a slot only after the row's token copy has finished.
+      int done = atomic_load(&base);
+      while (done < end && atomic_load(&rows[done].done) == w) {
+        if (atomic_compare_exchange_strong(&base, &done, done + 1)) ++done;
       }
     }
   });
@@ -145,8 +200,10 @@ static int core(VP8Encoder* enc, int threads, wll_mem* mem, Plan plan,
   SetSegmentProbas(enc);
   const int stripe = qw_min(h, BLOCK_BUDGET / (p * w) * p);
   const size_t capacity = (size_t)qw_min(n, BLOCK_BUDGET) * MAX_TOKENS;
-  const int k =
-      qw_min(stripe, qw_min(qw_max(1, w / 2), qw_workers(threads, n, 30)));
+  // Top-right dependencies give a critical path of w + 2 * (h - 1).
+  // Allow two additional rows to absorb uneven work across columns.
+  const int parallel = qw_min((w + 1) / 2, n / (w + 2 * h - 2) + 2);
+  const int k = qw_min(stripe, qw_min(parallel, qw_workers(threads, n, 30)));
   const int jobs = qw_min(threads, p);
   uint16_t* a = wll_mem_alloc(mem, capacity * sizeof(*a));
   Row* rows = wll_mem_alloc(mem, h * sizeof(*rows));
@@ -274,7 +331,7 @@ static int frame(const WebPConfig* config, WebPPicture* pic, int threads,
       });
   }
   const int available = threads - (q ? p : 0);
-  const int color_threads = qw_min(available, 8);
+  const int color_threads = qw_min(available, 12);
   int ok = analysis(enc, color_threads) &&
            core(enc, color_threads, mem, plan, single, mode_bytes, available);
   if (q) {
@@ -329,7 +386,7 @@ wll_status qw_vp8_encode(wll_mem* mem, int workers, const uint8_t* rgba,
   pic.writer = qwrite;
   pic.custom_ptr = &wr;
   WebPMemoryWriterInit(&wr);
-  const int threads = qw_min(workers, 8);
+  const int threads = qw_min(workers, 12);
   int ok = qw_to_yuva(&pic, rgba, stride, threads);
   Plan plan = NORMAL;
   int single = 0;

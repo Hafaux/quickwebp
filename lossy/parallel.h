@@ -3,6 +3,9 @@
 #define QUICKWEBP_LOSSY_PARALLEL_H
 #include <dispatch/dispatch.h>
 #include <stddef.h>
+#if !defined(_WIN32)
+#include <sched.h>
+#endif
 
 static inline int qw_min(int a, int b) { return a < b ? a : b; }
 static inline int qw_max(int a, int b) { return a > b ? a : b; }
@@ -12,6 +15,14 @@ static inline void qw_relax(void) {
   __builtin_arm_yield();
 #elif defined(__x86_64__)
   __builtin_ia32_pause();
+#endif
+}
+
+static inline void qw_yield(void) {
+#if defined(_WIN32)
+  quick_yield();
+#else
+  sched_yield();
 #endif
 }
 

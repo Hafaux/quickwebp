@@ -21,6 +21,46 @@ static size_t header_limit = HEADER_MAX, token_limit = TOKEN_MAX;
 enum { W = 1027, H = 1001 };
 static uint8_t input[W * H * 4], decoded[W * H * 4], expected[W * H * 4];
 
+#ifdef QW_FAST_I4
+// Compare all ten candidates before quantization, including ties. The
+// first 8192 rounds exhaust the binary patterns of the 13 input samples.
+static void check_intra4(void) {
+  uint32_t seed = 1337;
+  _Alignas(32) uint8_t ref[PRED_SIZE_ENC];
+  for (int i = 0; i < 131072; ++i) {
+    uint8_t boundary[16], src[16], dst[16];
+    uint16_t costs[NUM_BMODES];
+    uint8x16_t pred[NUM_BMODES];
+    for (int j = 0; j < 16; ++j) {
+      seed = 1664525u * seed + 1013904223u;
+      boundary[j] = i < 8192 ? (i >> j & 1) * 255 : seed >> 24;
+      src[j] = i % 8 ? seed >> 16 : 0;
+      if (j < NUM_BMODES) costs[j] = i % 4 ? seed & 8191 : 0;
+    }
+    VP8EncPredLuma4(ref, boundary + 5);
+    predict4(boundary + 5, pred);
+    int best = 0;
+    unsigned least = ~0u;
+    for (int m = 0; m < NUM_BMODES; ++m) {
+      unsigned score = 11 * costs[m];
+      vst1q_u8(dst, pred[m]);
+      for (int j = 0; j < 16; ++j) {
+        int v = ref[VP8I4ModeOffsets[m] + (j / 4) * BPS + j % 4];
+        assert(v == dst[j]);
+        int d = v - src[j];
+        score += d * d * RD_DISTO_MULT;
+      }
+      if (score < least) {
+        best = m;
+        least = score;
+      }
+    }
+    assert(best == choose4(vld1q_u8(src), pred, costs));
+  }
+  puts("Verified 1,310,720 intra4 candidates and 131,072 mode decisions.");
+}
+#endif
+
 static WebPMemoryWriter target(Plan plan, int single, size_t* bytes) {
   WebPConfig c;
   WebPPicture pic;
@@ -70,6 +110,9 @@ int main(void) {
                    large = target(INTRA16, 0, &large_size),
                    dc = target(DC_ONLY, 0, &dc_size),
                    one = target(NORMAL, 1, &one_size);
+#ifdef QW_FAST_I4
+  check_intra4();
+#endif
   assert(one_size < HEADER_MAX);
   assert(normal_size > none_size && none_size > large_size &&
          large_size > dc_size);
