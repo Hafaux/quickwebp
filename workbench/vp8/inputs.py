@@ -1,8 +1,11 @@
-"""Materialize the QOI suite's source pixels without running a codec under test."""
+"""Prepare original pixels independently of the VP8 implementations."""
 
+import argparse
 import json
 import random
 from hashlib import sha256
+from io import BytesIO
+from itertools import chain
 from pathlib import Path
 
 import bench
@@ -16,7 +19,9 @@ RAW = BASE / "rgba"
 INDEX = RAW / "index.json"
 WPD = BASE / "pins/data"
 SPLIT = Path("evidence/diagnostic-split.json")
-SETS = ("development", "diagnostic", "reserved", "all", "wpd", "photos")
+EXTRAS = RAW / "extras.json"
+EXTRA_GROUPS = ("twemoji", "testdata", "scenes")
+SETS = ("development", "diagnostic", "reserved", "all", "wpd", "photos", *EXTRA_GROUPS)
 
 
 def development():
@@ -47,6 +52,16 @@ def split(records):
     return first, items[len(first) :]
 
 
+def cache(ident, name, img):
+    w, h, digest = key(img)
+    path = RAW / f"{ident}.rgba"
+    if not path.exists() or path.read_bytes() != img[2]:
+        tmp = path.with_suffix(".part")
+        tmp.write_bytes(img[2])
+        tmp.replace(path)
+    return dict(id=ident, name=name, w=w, h=h, sha=digest)
+
+
 def prepare():
     known = {key(img) for _, img in development()}
     qoi.check_archive()
@@ -60,19 +75,39 @@ def prepare():
         if k in known or k in seen or entry["pool"] == "photo_kodak":
             continue
         seen.add(k)
-        path = RAW / f"{entry['id']}.rgba"
-        if not path.exists() or path.read_bytes() != img[2]:
-            tmp = path.with_suffix(".part")
-            tmp.write_bytes(img[2])
-            tmp.replace(path)
-        records.append(
-            dict(id=entry["id"], name=entry["name"], w=img[0], h=img[1], sha=k[2])
-        )
+        records.append(cache(entry["id"], entry["name"], img))
         if len(records) % 500 == 0:
             print(len(records), "images", flush=True)
     diagnostic, reserved = split(records)
     INDEX.write_text(json.dumps(records, indent=2) + "\n")
     print(len(diagnostic), "diagnostic and", len(reserved), "reserved images")
+
+
+def extras():
+    import additional
+    import scenes
+
+    records = json.loads(INDEX.read_text())
+    split(records)
+    seen = {(r["w"], r["h"], r["sha"]) for r in records}
+    seen.update(key(img) for _, img in development())
+    extra = {g: [] for g in EXTRA_GROUPS}
+    for i, (pool, name, data) in enumerate(
+        chain(additional.png_files(), scenes.png_files())
+    ):
+        if data[24] > 8:
+            continue
+        with Image.open(BytesIO(data), formats=["PNG"]) as im:
+            if max(im.size) > 16383 or im.n_frames != 1:
+                continue
+            img = (*im.size, im.convert("RGBA").tobytes())
+        k = key(img)
+        if k not in seen:
+            seen.add(k)
+            group = "scenes" if pool in scenes.SOURCES else pool
+            extra[group].append(cache(f"extra-{i}", name, img))
+    EXTRAS.write_text(json.dumps(extra, indent=2) + "\n")
+    print({k: len(v) for k, v in extra.items()})
 
 
 def cases(group, seed):
@@ -93,14 +128,17 @@ def cases(group, seed):
         for name, img in rows:
             yield name, img, None
     else:
-        entries = json.loads(INDEX.read_text())
-        diagnostic, reserved = split(entries)
-        rows = {
-            "diagnostic": diagnostic,
-            "reserved": reserved,
-            "all": entries,
-            "photos": [e for e in reserved if e["name"].startswith("photo_")],
-        }[group]
+        if group in EXTRA_GROUPS:
+            rows = json.loads(EXTRAS.read_text())[group]
+        else:
+            entries = json.loads(INDEX.read_text())
+            diagnostic, reserved = split(entries)
+            rows = {
+                "diagnostic": diagnostic,
+                "reserved": reserved,
+                "all": entries,
+                "photos": [e for e in reserved if e["name"].startswith("photo_")],
+            }[group]
         random.Random(seed).shuffle(rows)
         for e in rows:
             img = (e["w"], e["h"], (RAW / f"{e['id']}.rgba").read_bytes())
@@ -110,4 +148,13 @@ def cases(group, seed):
 
 
 if __name__ == "__main__":
-    prepare()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--extras",
+        action="store_true",
+        help="prepare supplemental PNGs after the main set",
+    )
+    if parser.parse_args().extras:
+        extras()
+    else:
+        prepare()

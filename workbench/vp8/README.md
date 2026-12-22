@@ -1,0 +1,80 @@
+# Reproduce the lossy WebP comparisons
+
+Run from the root of the repository on Apple Silicon. The runtime and [local tests](../../tests/README.md) build offline. The comparisons below download external libraries and images. Use a fresh checkout for a new build, and reserve space for the source archives and about 5 GB of decoded images if you run the full collection.
+
+## Build the controls
+
+Use Apple command line tools, CMake, Ninja, Make, Rust with Cargo, Go, Git and Python 3.12. The scripts use curl, tar, patch, shasum and the usual macOS shell utilities. Set `WORKBENCH_JOBS` to set the concurrency of the extra C builds.
+
+```sh
+python3.12 -m venv .work/venv
+export PYTHON="$PWD/.work/venv/bin/python"
+export PYTHONPATH="workbench:."
+"$PYTHON" -m pip install Pillow==13.0.0
+./workbench/build.sh
+./workbench/prepare-misc.sh
+./workbench/vp8/controls.sh
+"$PYTHON" workbench/vp8/vendor.py
+"$PYTHON" workbench/vp8/check.py
+```
+
+[The control build](controls.sh) verifies [the pinned archives](../pins/vp8.txt) and puts its additional libraries under `.work/vp8/build`. The base build uses [these checksums](../pins/) and the Rust comparison crates have a Cargo lockfile. [vendor.py](vendor.py) checks every file in the pinned libwebp source subset. [check.py](check.py) compares independent implementations of the quality metrics and decodes 11 externally produced WebP images with multiple worker counts.
+
+## Run comparisons
+
+The first command measures the 64 development images and writes a new compressed JSON Lines file. Reusing an existing output filename is an error. The second command reads a complete run using only the Python standard library.
+
+```sh
+"$PYTHON" workbench/vp8/race.py field .work/vp8/example.jsonl.gz
+"$PYTHON" workbench/vp8/summarize.py .work/vp8/example.jsonl.gz
+```
+
+| Suite | Coverage |
+| --- | --- |
+| `core` | QuickWebP auto and single worker, libwebp 1.6.0 and a pinned newer revision, two additional method 0 configurations, WPD at 1, 2, 3, 4, 6, 8 and automatic threads |
+| `field` | Also tests single-segment and method 4 libwebp, ZenWebP, Go, image-webp, rusty-webp and Apple ImageIO where applicable |
+| `video` | Opaque images only. Tests libvpx VP8 keyframes at quantizer 20, real-time deadline, speed settings −16 and 16, one and eight partitions, and 1, 2, 4 and 8 threads. Includes libvpx, FFmpeg and Go decoders |
+| `curve` | Opaque images only. Compares size, PSNR, SSIM and encode time for 17 libvpx quantizers plus the libwebp methods |
+| `wpd` | Decodes the original 11 pinned lossy WebP files with multiple worker counts. Use `--subset official` when summarizing the three files timed by [WPD's benchmark script](https://github.com/halidecx/wpd/blob/32db2ea1759d2ebf05b6c38bc0d99d84b5876c17/scripts/bench.sh) |
+| `decode` | Compares worker counts on a chosen set of encodings, without timing the encoders |
+
+The base comparisons open files made by libwebp method 0, libwebp method 4 and QuickWebP separately. Use `--sources google0 google4 google6 quick zen` to choose other input streams, or `vpx` with the video suite. The default quality is 75. A libvpx quantizer and a WebP quality setting have different scales. The video adapters in [other.c](other.c) reuse codec contexts, run a forced keyframe per image and include conversion to or from RGBA. The libvpx encoder uses the same fast color import as QuickWebP. The video decoders use the same fancy upsampling and color conversion.
+
+## Larger collections
+
+[inputs.py](inputs.py) verifies the public [QOI benchmark archive](https://qoiformat.org/benchmark/) and prepares straight RGBA from the original PNGs. It checks dimensions, excludes duplicates and overlaps with the development images, and verifies the [fixed split](../../evidence/diagnostic-split.json) before writing an index. Raw RGBA hashes are checked again on every pass. The `diagnostic` group has 256 images, `reserved` has 2,565, `photos` selects the reserved photo collections, and `all` has 2,821. This split was already used for the lossless study. The lossy development work uses the development and diagnostic groups.
+
+```sh
+"$PYTHON" workbench/vp8/inputs.py
+for seed in 132491 315067 677560; do
+  "$PYTHON" workbench/vp8/race.py core ".work/vp8/core-$seed.jsonl.gz" \
+    --group reserved --rounds 5 --ms 0.4 --quality 75 --seed "$seed"
+done
+"$PYTHON" workbench/vp8/summarize.py .work/vp8/core-*.jsonl.gz
+"$PYTHON" workbench/vp8/summarize.py .work/vp8/core-*.jsonl.gz --subset alpha --json
+```
+
+Optional supplementary collections cover small transparent icons, image codec test files and game and editor screenshots. After preparing the main collection, run `"$PYTHON" workbench/vp8/inputs.py --extras`. This checks the archives or Git object IDs from [additional.py](../additional.py) and [scenes.py](../scenes.py). The runner then accepts `--group twemoji`, `--group testdata` and `--group scenes`. These are separate workloads. Some icons were used to evaluate changes to small-image decoding.
+
+## What the timer includes
+
+- Each pass independently shuffles inputs and interleaves the codecs on each input. A warm call sets a repetition count to approach the `--ms` target. Each sample reports time per image. The runner records all samples, including warm-up times, build hashes, input hashes, pixel hashes and tool versions.
+- Encoding starts with an RGBA buffer. It includes import, encoding, transparency, the complete WebP container and output release. Decoding starts with an in-memory WebP and ends with straight RGBA pixels in a caller-provided buffer. Each codec can reuse its own context. The Go helper times its calls inside its own process. Disk access, interprocess transport, Python, validation and quality metrics stay outside the measured interval.
+- The runner checks that each file contains a single VP8 image, preserves alpha exactly and can be decoded independently. QuickWebP must match libwebp 1.6.0 method 0 in all four decoded channels and produce identical bytes with one and automatic workers. The decoder must match libwebp on every byte, including colors behind transparency. Other implementations with different pixels are listed separately in the results.
+- The supplemental metrics in [quality.c](quality.c) measure visible RGB composited onto black. PSNR pools squared error over all channels and pixels. SSIM uses full-range BT.601 luma, non-overlapping 8×8 windows, population moments and pixel weighting. Partial edge windows are included. These metrics help compare different reconstructions. The exact RGBA checks also cover hidden colors.
+- [summarize.py](summarize.py) checks matching runs and takes the median within each image and pass, then the median across passes for that image. Total time is the sum of those per-image values. Speed ratios divide each control's time by QuickWebP auto time. The fastest fixed control must match every image in the selected subset. The per-image comparison additionally gives those controls free selection of the fastest implementation and worker count for each input. `--subset` can select opaque images, alpha, photos, images up to 65,536 pixels or images above 1,048,576 pixels.
+
+A result applies to the measured machine, compiler, inputs, build options and implementations. Automatic worker limits can use more CPU than one worker. Smaller image latency, throughput on a busy machine, file size and reconstruction quality can rank the encoders differently.
+
+## CPU time and memory
+
+The [resource runner](resources.py) measures these separately from the latency runs. Both commands default to the same three seeds at quality 75. Each writes a new gzip file with the raw observations, build hashes, image hashes and summary.
+
+```sh
+"$PYTHON" workbench/vp8/resources.py cpu .work/vp8/cpu.json.gz
+"$PYTHON" workbench/vp8/resources.py memory .work/vp8/memory.json.gz
+```
+
+The CPU test defaults to the development collection. Use `--group diagnostic` for the 256-image subset. [The timer](../cpu.c) reads the process CPU clock around the native loop to include work on every thread. For each image the runner takes the median of five interleaved samples and then the median of the three passes. It sums those values across images. A CPU-to-wall ratio of 2 means the process used two cores on average. A worker spinning while it waits contributes to this number.
+
+The memory test tiles the first Kodak photo to 3840 × 2160. It also tests the same pixels with transparency tiled from Google's second alpha sample. [Each worker](footprint.c) runs a single configuration in a fresh native process. The baseline includes the input file or RGBA pixels and, for decode, a touched output buffer. Peak resident memory is sampled after constructing the codec, after its first call and after five more calls. The increase includes loading the dynamic library. The runner validates the complete output against a separately prepared reference after the last sample. Values are bytes on macOS. The summary uses a median across three processes for each configuration.

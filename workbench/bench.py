@@ -34,6 +34,7 @@ challengers.payload.restype = ptr
 class Codec:
     def __init__(self, lib, mode, threads=1):
         self.lib, self.mode = lib, mode
+        self.threads = threads
         self.ctx = lib.create(threads)
         if not self.ctx:
             raise RuntimeError("initialization failed")

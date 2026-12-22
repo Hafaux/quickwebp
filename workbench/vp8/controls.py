@@ -118,15 +118,16 @@ def encoders(suite, q):
     for label, lib in (("Google", GOOGLE), ("Head", HEAD)):
         for t in (0, 1):
             cs[label + ("1" if t else "")] = google(q, threads=t, lib=lib)
+    if suite in ("core", "field"):
+        cs["HeadRawAlpha"] = google(q, threads=0, lib=HEAD, flags=1 << 12)
+        cs["Head8Parts"] = google(q, threads=0, lib=HEAD, flags=3 << 10)
     if suite == "core":
         return cs
     if suite == "field":
         cs.update(
             {
-                "HeadRawAlpha": google(q, threads=0, lib=HEAD, flags=1 << 12),
                 "Head1Segment": google(q, threads=0, lib=HEAD, flags=1 << 15),
                 "HeadFast": google(q, threads=0, lib=HEAD, flags=(1 << 15) | (1 << 12)),
-                "Head8Parts": google(q, threads=0, lib=HEAD, flags=3 << 10),
                 "Head4": google(q, 4, 0, HEAD),
                 "Zen": Codec(challengers, 1024 + q),
             }
@@ -172,8 +173,7 @@ def decoders(suite):
     if suite == "curve":
         return {}
     cs = {"Quick": Codec(tuned, 0, 0), "Quick1": Codec(tuned, 0, 1)}
-    workers = (1, 2, 3, 4, 6, 8, 0) if suite in ("wpd", "decode") else (1, 2, 3, 8, 0)
-    for t in workers:
+    for t in (1, 2, 3, 4, 6, 8, 0):
         cs["WPD" + (str(t) if t else "")] = Codec(stock, 2, t)
     if suite in ("wpd", "decode"):
         for t in (2, 3, 4, 6, 8):
