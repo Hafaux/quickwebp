@@ -288,9 +288,9 @@ static void check_paired(const Row* row, const void* const* tab) {
                  {.sym = p + 1023, .used = n - 1023}};
   VP8BitWriter one = {0}, both[2] = {{0}};
   QBits serial = {.r = 255}, pair[2] = {{.r = 255}, {.r = 255}};
-  assert(qout(&one, &serial, row, 0, 1, 1, tab, 1));
-  assert(qout(both, pair, rows, 0, 2, 2, tab, 0));
-  assert(qout(both, pair, rows, 2, 5, 2, tab, 1));
+  assert(qout(&one, &serial, row, 0, 1, 1, tab, 0, 1));
+  assert(qout(both, pair, rows, 0, 2, 2, tab, 1, 0));
+  assert(qout(both, pair, rows, 2, 5, 2, tab, 1, 1));
   for (int k = 0; k < 2; k++) {
     assert(one.pos == both[k].pos && !memcmp(one.buf, both[k].buf, one.pos));
     VP8BitWriterWipeOut(both + k);
@@ -334,7 +334,7 @@ static void check_levels(void) {
     Row row = {.sym = symbols, .used = (size_t)(end - symbols)};
     QBits state = {.r = 255};
     void* tables = qmerge(&enc, &part, 1, tab, NULL, 1, 0);
-    assert(tables && qout(&got, &state, &row, 0, 1, 1, tab, 0));
+    assert(tables && qout(&got, &state, &row, 0, 1, 1, tab, 0, 0));
     finish(&state, &got);
     VP8BitWriterFinish(&got);
     VP8BitWriterFinish(&ref);

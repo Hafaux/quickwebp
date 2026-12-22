@@ -275,14 +275,13 @@ QINLINE void emit_pair(QBits* a, uintptr_t x, QBits* b, uintptr_t y) {
   }
 }
 
-// VP8 allows 1, 2, 4 or 8 partitions. For two or more, this call owns
-// adjacent partitions and advances both by one row at a time. A stripe
+// This call owns one partition or a pair of adjacent partitions.
+// In the paired case it advances both by one row at a time. A stripe
 // can have an odd last row or no rows at all for one of the partitions.
 // A batch of 1024 symbols needs at most 49 bits per symbol plus pending
 // bits and the final eight-byte store. Reserve 8192 bytes per stream.
 static int qout(VP8BitWriter* bw, QBits* state, const Row* rows, int first, int endrow, int step,
-                const void* const* tab, int last) {
-  const int pair = step > 1;
+                const void* const* tab, int pair, int last) {
   size_t used_a = 0, used_b = 0;
   for (int y = first; y < endrow; y += step) {
     used_a += rows[y].used;

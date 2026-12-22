@@ -257,7 +257,11 @@ static int core(VP8Encoder* enc, int threads, wll_mem* mem, Plan plan,
         !transform(enc, a, parts, k, rows, iters, 0, h,
                    n > block_budget ? capacity : 0, plan, dense, hidden);
     enc->proba.nb_skip = 0;
-    for (int i = 0; i < k; i++) enc->proba.nb_skip += parts[i].skips;
+    size_t symbols = 0;
+    for (int i = 0; i < k; i++) {
+      enc->proba.nb_skip += parts[i].skips;
+      symbols += parts[i].used;
+    }
     // Skipped blocks have no coefficient tokens. Omit the skip map
     // entirely when every block contains at least one coefficient.
     if (enc->proba.nb_skip) {
@@ -266,12 +270,17 @@ static int core(VP8Encoder* enc, int threads, wll_mem* mem, Plan plan,
     }
     steps = qmerge(enc, parts, k, tab, mem, jobs, plan != NO_UPDATES);
     ok = steps != NULL;
+    // Let long partitions occupy separate cores when possible. For shorter
+    // streams, sharing a writer saves dispatches and overlaps lookup latency.
+    // Count symbols instead of pixels so uniform areas cost very little.
+    enum { SYMBOLS_PER_WRITER = 96 * 1024 };
+    const int pair =
+        p > 1 && (jobs < p || symbols < (size_t)p * SYMBOLS_PER_WRITER);
+    const int groups = pair ? p / 2 : p;
+    const int writers = qw_min(jobs, groups);
     // A replay rewrites the prediction modes, so finish the header
     // before rewinding the iterators. Otherwise it can run alongside
     // token output when an additional worker is available.
-    const int width = p == 1 ? 1 : 2;
-    const int groups = p / width;
-    const int writers = qw_min(jobs, groups);
     const int concurrent = !replay && n >= 512 && available > writers;
     __block int header_ok = 1;
     if (ok) {
@@ -292,9 +301,9 @@ static int core(VP8Encoder* enc, int threads, wll_mem* mem, Plan plan,
           return;
         }
         for (int group = slot; group < groups; group += writers) {
-          const int i = group * width;
+          const int i = pair ? 2 * group : group;
           status[group] = qout(enc->parts + i, bits + i, rows, first + i, end, p,
-                               tab, end == h);
+                               tab, pair, end == h);
         }
       });
       for (int i = 0; i < groups; i++) ok &= status[i];
