@@ -269,7 +269,10 @@ static int core(VP8Encoder* enc, int threads, wll_mem* mem, Plan plan,
     // A replay rewrites the prediction modes, so finish the header
     // before rewinding the iterators. Otherwise it can run alongside
     // token output when an additional worker is available.
-    const int concurrent = !replay && n >= 512 && available > jobs;
+    const int width = p == 1 ? 1 : 2;
+    const int groups = p / width;
+    const int writers = qw_min(jobs, groups);
+    const int concurrent = !replay && n >= 512 && available > writers;
     __block int header_ok = 1;
     if (ok) {
       VP8AdjustFilterStrength(iters);
@@ -283,16 +286,18 @@ static int core(VP8Encoder* enc, int threads, wll_mem* mem, Plan plan,
       if (replay)
         transform(enc, a, parts, k, rows, iters, first, end, 0, plan, dense,
                   hidden);
-      qw_apply(jobs + concurrent, ^(size_t slot) {
-        if (slot == (size_t)jobs) {
+      qw_apply(writers + concurrent, ^(size_t slot) {
+        if (slot == (size_t)writers) {
           header_ok = mode_partition(enc, mode_bytes);
           return;
         }
-        for (int i = slot; i < p; i += jobs)
-          status[i] = qout(enc->parts + i, bits + i, rows, first + i, end, p,
-                           tab, end == h);
+        for (int group = slot; group < groups; group += writers) {
+          const int i = group * width;
+          status[group] = qout(enc->parts + i, bits + i, rows, first + i, end, p,
+                               tab, end == h);
+        }
       });
-      for (int i = 0; i < p; i++) ok &= status[i];
+      for (int i = 0; i < groups; i++) ok &= status[i];
       ok &= header_ok;
     }
   }

@@ -274,6 +274,30 @@ static void compare(WebPMemoryWriter* wanted, int match, int dense) {
     wll_free(out);
   }
 }
+// Feed the same symbols to both writers in different row lengths. Cover an
+// empty row, short and long tails around 1024 symbols, a stripe boundary and
+// an unpaired final row. Neither arithmetic coder may affect its neighbor.
+static void check_paired(const Row* row, const void* const* tab) {
+  const size_t n = row->used;
+  assert(n > 2048);
+  uint16_t* p = row->sym;
+  Row rows[5] = {{.sym = p, .used = 0},
+                 {.sym = p, .used = 1025},
+                 {.sym = p, .used = 1023},
+                 {.sym = p + 1025, .used = n - 1025},
+                 {.sym = p + 1023, .used = n - 1023}};
+  VP8BitWriter one = {0}, both[2] = {{0}};
+  QBits serial = {.r = 255}, pair[2] = {{.r = 255}, {.r = 255}};
+  assert(qout(&one, &serial, row, 0, 1, 1, tab, 1));
+  assert(qout(both, pair, rows, 0, 2, 2, tab, 0));
+  assert(qout(both, pair, rows, 2, 5, 2, tab, 1));
+  for (int k = 0; k < 2; k++) {
+    assert(one.pos == both[k].pos && !memcmp(one.buf, both[k].buf, one.pos));
+    VP8BitWriterWipeOut(both + k);
+  }
+  VP8BitWriterWipeOut(&one);
+}
+
 // Compare the entire coefficient stream, including large signed levels
 // and fixed suffixes, with libwebp's writer one decision at a time.
 static void check_levels(void) {
@@ -318,6 +342,7 @@ static void check_levels(void) {
     assert(!memcmp(got.buf, ref.buf, got.pos));
     VP8BitWriterWipeOut(&got);
     VP8BitWriterWipeOut(&ref);
+    check_paired(&row, tab);
     wll_mem_free(NULL, tables);
   }
   printf("Verified all %d signed levels across %d coefficient types.\n", BLOCKS,

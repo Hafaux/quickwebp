@@ -254,40 +254,85 @@ QINLINE void emit_path(QBits* q, uintptr_t raw) {
   const PathBits* p = (const PathBits*)(raw & ~(uintptr_t)1u);
   for (int k = 0; k < p->pos; k++) apply_compact(q, single[p->code[k]][q->r]);
 }
-// Each partition interleaves whole rows. A 1024-symbol batch fits in
-// 8192 output bytes even if every symbol shifts by the maximum 49 bits.
-// That leaves room for 32 pending bits and the final eight-byte store.
+QINLINE void emit_one(QBits* q, uintptr_t raw) {
+  if (__builtin_expect(!(raw & 1u), 1))
+    apply_compact(q, ((const uint32_t*)raw)[q->r]);
+  else
+    emit_path(q, raw);
+}
+
+// Each range selects the next table entry in its own stream. Read two
+// independent entries together so neither lookup has to wait on the other.
+QINLINE void emit_pair(QBits* a, uintptr_t x, QBits* b, uintptr_t y) {
+  if (__builtin_expect(!((x | y) & 1u), 1)) {
+    const uint32_t u = ((const uint32_t*)x)[a->r];
+    const uint32_t v = ((const uint32_t*)y)[b->r];
+    apply_compact(a, u);
+    apply_compact(b, v);
+  } else {
+    emit_one(a, x);
+    emit_one(b, y);
+  }
+}
+
+// VP8 allows 1, 2, 4 or 8 partitions. For two or more, this call owns
+// adjacent partitions and advances both by one row at a time. A stripe
+// can have an odd last row or no rows at all for one of the partitions.
+// A batch of 1024 symbols needs at most 49 bits per symbol plus pending
+// bits and the final eight-byte store. Reserve 8192 bytes per stream.
 static int qout(VP8BitWriter* bw, QBits* state, const Row* rows, int first, int endrow, int step,
                 const void* const* tab, int last) {
-  QBits q = *state;
-  size_t used = 0;
-  for (int y = first; y < endrow; y += step) used += rows[y].used;
-  if (!reserve(&q, used / 2 + 8192)) return 0;
-  q.r -= 128;
+  const int pair = step > 1;
+  size_t used_a = 0, used_b = 0;
   for (int y = first; y < endrow; y += step) {
-    const Row* a = rows + y;
+    used_a += rows[y].used;
+    if (pair && y + 1 < endrow) used_b += rows[y + 1].used;
+  }
+  if (!reserve(state, used_a / 2 + 8192) ||
+      (pair && !reserve(state + 1, used_b / 2 + 8192)))
+    return 0;
+  QBits a = state[0], b = pair ? state[1] : (QBits){.r = 255};
+  a.r -= 128;
+  b.r -= 128;
+  for (int y = first; y < endrow; y += step) {
+    const Row* r = rows + y;
+    const size_t na = r[0].used, nb = pair && y + 1 < endrow ? r[1].used : 0;
+    const size_t common = na < nb ? na : nb;
+    const size_t total = na > nb ? na : nb;
     size_t j = 0;
-    while (j < a->used) {
-      if ((size_t)(q.ptr - q.base) + 8192 > q.cap && !reserve(&q, 8192)) {
-        *state = q;
-        return 0;
-      }
-      size_t end = j + 1024 < a->used ? j + 1024 : a->used;
-      for (; j < end; j++) {
-        const uintptr_t raw = (uintptr_t)tab[a->sym[j]];
-        if (__builtin_expect(!(raw & 1u), 1)) {
-          apply_compact(&q, ((const uint32_t*)raw)[q.r]);
-        } else {
-          emit_path(&q, raw);
-        }
+    while (j < total) {
+      if ((size_t)(a.ptr - a.base) + 8192 > a.cap && !reserve(&a, 8192)) goto fail;
+      if (pair && (size_t)(b.ptr - b.base) + 8192 > b.cap && !reserve(&b, 8192)) goto fail;
+      const size_t stop = j + 1024;
+      const size_t both = stop < common ? stop : common;
+      for (; j < both; ++j)
+        emit_pair(&a, (uintptr_t)tab[r[0].sym[j]], &b, (uintptr_t)tab[r[1].sym[j]]);
+      // Only the longer row has symbols left once the common prefix ends.
+      const size_t end = stop < total ? stop : total;
+      if (na > nb) {
+        for (; j < end; ++j) emit_one(&a, (uintptr_t)tab[r[0].sym[j]]);
+      } else {
+        for (; j < end; ++j) emit_one(&b, (uintptr_t)tab[r[1].sym[j]]);
       }
     }
   }
-  q.r += 128;
+  a.r += 128;
+  b.r += 128;
   if (last) {
-    finish_tokens(&q, bw);
-    q.base = NULL;
+    finish_tokens(&a, bw);
+    a.base = NULL;
+    if (pair) {
+      finish_tokens(&b, bw + 1);
+      b.base = NULL;
+    }
   }
-  *state = q;
+  state[0] = a;
+  if (pair) state[1] = b;
   return 1;
+
+fail:
+  // A successful resize of one buffer can precede failure of the other.
+  state[0] = a;
+  if (pair) state[1] = b;
+  return 0;
 }
