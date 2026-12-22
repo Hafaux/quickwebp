@@ -17,7 +17,9 @@ python .\sprite_demo.py --out sprite-example
 
 The mask test checks every 16-pixel comparison pattern at eight word offsets, then checks the beginning and end of partially filled rows. The boundaries test links to the adjacent DLL. It covers edge dimensions, strides, transparency, unusual widths, memory reuse, both encoding modes and multiple worker limits. The Python check uses the automatically selected DLL and also exercises parallel callers, buffer sizes and thread ownership.
 
-The universal archive contains a baseline SSE2 DLL in the main folder. Python asks Windows about [available CPU instructions](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-isprocessorfeaturepresent) and selects the AVX2 or SSSE3 subfolder when supported. Keep those folders next to `quickwebp.py` for automatic selection. When Windows reports neither feature, Python uses the baseline.
+The universal archive contains a baseline SSE2 build in the main folder. Python uses `_qw_cpu.dll` to check [processor features](https://clang.llvm.org/doxygen/cpuid_8h.html) and [OS vector state](https://clang.llvm.org/doxygen/xsaveintrin_8h.html) before loading a specialized library. Keep the probe and the `avx2` and `ssse3` folders next to `quickwebp.py`. If the probe is absent, Python uses the baseline.
+
+On a test machine with a known CPU configuration, `python check.py --expect-isa sse2` verifies the loader's decision before running the pixel checks. The other accepted values are `ssse3` and `avx2`. Only use this option with the combined archive.
 
 ## Use from Python
 

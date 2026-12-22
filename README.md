@@ -18,7 +18,7 @@ Download and extract a [release](https://github.com/Hafaux/quickwebp/releases/la
 | --- | --- | --- |
 | Apple Silicon | [Mac arm64](https://github.com/Hafaux/quickwebp/releases/download/v0.1.0/QuickWebP-Mac-arm64.zip) | M1 target, macOS 11 or later. Keep the hidden `.cache` folder. |
 | Apple M6 | [Mac M6](https://github.com/Hafaux/quickwebp/releases/download/v0.1.0/QuickWebP-Mac-M6.zip) | Optimized for the test machine, macOS 27.2 or later. |
-| Windows x64 | [Windows x64](https://github.com/Hafaux/quickwebp/releases/download/v0.1.0/QuickWebP-Windows-x64.zip) | 64-bit x86 Python selects AVX2, SSSE3 or SSE2. Keep the subfolders. |
+| Windows x64 | [Windows x64](https://github.com/Hafaux/quickwebp/releases/download/v0.1.0/QuickWebP-Windows-x64.zip) | 64-bit x86 Python selects AVX2, SSSE3 or SSE2. Keep `_qw_cpu.dll` and the subfolders. |
 
 These experimental builds are for trusted inputs. The Mac builds were tested on an M6 and have no Apple notarization. The unsigned Windows builds were tested under x86 emulation. See [Windows setup](workbench/windows/README.md) for the DLLs, rebuild steps and optional benchmark package.
 

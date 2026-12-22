@@ -145,7 +145,6 @@ def main():
         f"-ffile-prefix-map={src}=native",
         f"-ffile-prefix-map={blocks}=blocks",
         f"-ffile-prefix-map={simde}=simde",
-        "-m" + args.isa,
         "-static",
         "-Wl,--no-insert-timestamp",
         "-s",
@@ -155,6 +154,9 @@ def main():
         "-I",
         src,
     ]
+    probe = dest / "_qw_cpu.dll"
+    run(cc, *flags, "-march=x86-64", "-shared", HERE / "cpu.c", "-o", probe)
+    flags.append("-m" + args.isa)
     run(
         cc,
         *flags,
@@ -265,14 +267,14 @@ def main():
         import baselines
 
         baselines.build(dest, args.isa, cc)
-    for p in (dll, sprite, exe, masks):
+    for p in (dll, sprite, exe, masks, probe):
         print(p.name, hashlib.sha256(p.read_bytes()).hexdigest())
     if os.name == "nt":
         import ctypes
 
-        feature = {"avx2": 40, "ssse3": 36}.get(args.isa)
-        if feature and not ctypes.WinDLL("kernel32").IsProcessorFeaturePresent(feature):
-            print(f"Skipping {args.isa} execution. CPU support was not reported.")
+        level = ctypes.CDLL(str(probe)).qw_cpu_level()
+        if level < {"sse2": 0, "ssse3": 1, "avx2": 2}[args.isa]:
+            print(f"Skipping {args.isa} execution. CPU or OS support is missing.")
             return
         run(masks, cwd=dest)
         run(exe, cwd=dest)

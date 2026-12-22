@@ -74,9 +74,14 @@ def interchange(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reference", type=Path)
+    parser.add_argument("--expect-isa", choices=("sse2", "ssse3", "avx2"))
     args = parser.parse_args()
     if not __debug__:
         parser.error("Run without -O so the checks are enabled")
+    if args.expect_isa:
+        folder = ROOT if args.expect_isa == "sse2" else ROOT / args.expect_isa
+        if quickwebp._library != folder / "quickwebp.dll":
+            raise RuntimeError(f"Expected {args.expect_isa}, got {quickwebp._library}")
     print(sys.version, flush=True)
     print(
         "Selected",

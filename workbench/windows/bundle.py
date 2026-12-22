@@ -38,6 +38,7 @@ def distribute(variants, dest, compare):
                 selected += [
                     "quickwebp.py",
                     "quicksprites.py",
+                    "_qw_cpu.dll",
                     "_qs_collect.pyd",
                     "quicksprites.h",
                     "check_sprites.py",

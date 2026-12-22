@@ -13,14 +13,18 @@ def _library_path():
         return root / ".cache/tuned.dylib"
     if C.sizeof(C.c_void_p) != 8:
         raise OSError("QuickWebP needs 64-bit x86 Python on Windows")
-    # Win32 PF_AVX2_INSTRUCTIONS_AVAILABLE and PF_SSSE3_INSTRUCTIONS_AVAILABLE.
-    # Older systems may report neither. The universal build includes SSE2.
-    present = C.WinDLL("kernel32").IsProcessorFeaturePresent
-    present.argtypes = [C.c_ulong]
-    present.restype = C.c_int
-    for folder, flag in (("avx2", 40), ("ssse3", 36)):
+    # Check the CPU that actually executes the code. A compatibility layer's
+    # reported Windows features can differ from the guest instruction set.
+    probe = root / "_qw_cpu.dll"
+    if not probe.is_file():
+        return root / "quickwebp.dll"
+    detect = C.CDLL(str(probe)).qw_cpu_level
+    detect.argtypes = []
+    detect.restype = C.c_int
+    level = detect()
+    for folder, required in (("avx2", 2), ("ssse3", 1)):
         dll = root / folder / "quickwebp.dll"
-        if present(flag) and dll.is_file():
+        if level >= required and dll.is_file():
             return dll
     return root / "quickwebp.dll"
 
