@@ -88,7 +88,7 @@ typedef struct {
   const uint8_t *rgba;
   size_t stride;
   uint32_t *p;
-  int *dict;
+  uint32_t *dict;
   int bits;
   const Layout *fmt;
   uint8_t *map;
@@ -143,7 +143,7 @@ static void fixed_strips(void *opaque, size_t task) {
     } else {
       if (ctx->map) index_regions(ctx, first, last);
       sparse(st, ctx->p, fmt->pitch, st->start, ctx->dict + (task << ctx->bits), ctx->bits,
-             ctx->pal != NULL, ctx->map ? fmt : NULL);
+             ctx->pal != NULL, ctx->map ? fmt : NULL, NULL);
       if (ctx->pal)
         for (int j = 0; j < fmt->groups; j++) st->hist[CACHE * j + ALPHA + 255] = 1;
     }
@@ -187,7 +187,7 @@ static int fixed_image(wll_mem *mem, int workers, const uint8_t *rgba, int width
   int bits = pixels < 8192 ? 10 : 14;
   Strip *strips = wll_mem_calloc(mem, count, sizeof(Strip));
   uint32_t *hist = wll_mem_calloc(mem, (size_t)count * CACHE * fmt.groups, sizeof(*hist));
-  int *dict = dense ? NULL : wll_mem_alloc(mem, ((size_t)jobs * sizeof(*dict)) << bits);
+  uint32_t *dict = dense ? NULL : wll_mem_alloc(mem, ((size_t)jobs * sizeof(*dict)) << bits);
   uint32_t *p = wll_mem_alloc(mem, (size_t)(pixels + !pal) * sizeof(*p));
   int tail = ((height - seed_rows) * pitch + 4095) / 4096;
   Command *events = wll_mem_alloc(mem, (size_t)(pixels / 3 + count + tail) * sizeof(*events));
@@ -278,35 +278,9 @@ WRITE_INLINE void regional_counts(const Layout *fmt, Strip *st, const uint32_t *
       for (int i = 0; i < CACHE; i++) st->hist[group * CACHE + i] += alternate[group][i];
 }
 
-/* Three symbol indices fit into the 32-bit residual buffer. Keep the
- * optional alpha symbol in a separate plane. On a cache hit every symbol
- * except the cache index points to a zero-length entry. This keeps the
- * emission loop branch-free irrespective of the cache hit rate. */
-static inline void packed_one(uint32_t *p, uint32_t *h, uint64_t *cache, int bits,
-                              uint16_t *alpha_symbols) {
-  uint32_t x = *p;
-  unsigned index = cache_slot(x, bits);
-  int hit = cache[index] == x;
-  cache[index] = x;
-  unsigned g = hit ? CACHE + index : GREEN + ((x >> 8) & 255);
-  unsigned r = hit ? 256 : x & 255;
-  unsigned b = hit ? 256 : (x >> 16) & 255;
-  if (alpha_symbols) {
-    unsigned code = hit ? RED + 256 : ALPHA + (x >> 24);
-    *alpha_symbols = (uint16_t)code;
-    h[code]++;
-  }
-  h[g]++;
-  h[RED + r]++;
-  h[BLUE + b]++;
-  *p = g | (r << 12) | (b << 21);
-}
-
 WRITE_INLINE void packed_counts(const Layout *fmt, Strip *st, uint32_t *p, int alpha) {
-  uint64_t cache[2048];
-  /* The high word marks entries absent from the current strip. All
-   * 32-bit pixel values, including 0xffffffff, are valid residuals. */
-  memset(cache, 255, sizeof(cache));
+  uint32_t cache[2048];
+  clear_cache(cache, fmt->cache_bits);
   int w = fmt->pitch, block = 1 << fmt->tile_bits;
   int pos = st->start;
   int size_one = CACHE + slots(fmt);
@@ -319,21 +293,21 @@ WRITE_INLINE void packed_counts(const Layout *fmt, Strip *st, uint32_t *p, int a
       if (end - pos == 8 && p[pos] != p[pos + 1]) {
         WRITE_UNROLL
         for (int j = 0; j < 8; j++)
-          packed_one(p + pos + j, h, cache, fmt->cache_bits,
+          packed_one(p + pos + j, p[pos + j], h, cache, fmt->cache_bits,
                      alpha ? fmt->alpha_symbols + pos + j : NULL);
         pos = end;
         continue;
       }
       while (pos < end) {
         if (pos + 3 < st->end && same_four(p + pos) && pos + 1 < end) {
-          int n = repeat_length(p + pos + 1, p + pos, qw_min(st->end - pos - 1, 4096));
-          packed_one(p + pos, h, cache, fmt->cache_bits,
+          int n = long_run(p + pos + 1, qw_min(st->end - pos - 1, 4096));
+          packed_one(p + pos, p[pos], h, cache, fmt->cache_bits,
                      alpha ? fmt->alpha_symbols + pos : NULL);
           pos++;
           copy_pixels(st, h, pos, n, 2);
           pos += n;
         } else {
-          packed_one(p + pos, h, cache, fmt->cache_bits,
+          packed_one(p + pos, p[pos], h, cache, fmt->cache_bits,
                      alpha ? fmt->alpha_symbols + pos : NULL);
           pos++;
         }
@@ -423,8 +397,9 @@ typedef struct {
   int search;
   uint32_t *p;
   int w;
-  int *dict;
+  uint32_t *dict;
   int hash_bits;
+  uint32_t *symbols_out;
   const Layout *layout;
   uint32_t seen;
   const Feature *features;
@@ -447,7 +422,7 @@ static void count_strips(void *opaque, size_t task) {
     st->begin = st->cursor = ctx->events + st->start / ctx->divisor;
     if (ctx->search)
       sparse(st, ctx->p, ctx->w, 0, ctx->dict + (task << ctx->hash_bits), ctx->hash_bits, 0,
-             ctx->layout);
+             ctx->layout, ctx->symbols_out);
     else if (ctx->layout->packed) {
       if (ctx->seen >> 24)
         packed_counts(ctx->layout, st, ctx->p, 1);
@@ -505,7 +480,7 @@ static int adaptive(wll_mem *mem, int workers, Survey options, const uint8_t *rg
   Strip *strips = wll_mem_calloc(mem, count, sizeof(Strip));
   uint32_t *p = wll_mem_alloc(mem, (size_t)pixels * sizeof(*p));
   Command *events = NULL;
-  int *dict = NULL;
+  uint32_t *dict = NULL;
   Feature *features = raw ? NULL : wll_mem_alloc(mem, (size_t)n * sizeof(Feature));
   uint8_t *modes = raw ? NULL : wll_mem_alloc(mem, (size_t)n * 2);
   uint32_t *coeff = local ? wll_mem_calloc(mem, n, sizeof(*coeff)) : NULL;
@@ -562,21 +537,27 @@ static int adaptive(wll_mem *mem, int workers, Survey options, const uint8_t *rg
   int search = raw || (options.sparse && !(seen >> 24) && (seen & 0x00ff00ffu));
   if (options.cache && (seen & 0xffff00ffu)) {
     fmt.cache_bits = options.cache;
-    fmt.packed = !search;
+    fmt.packed = !raw;
     if (fmt.packed && (seen >> 24)) {
       fmt.alpha_symbols = alpha_symbols =
           wll_mem_alloc(mem, (size_t)pixels * sizeof(*alpha_symbols));
       if (!alpha_symbols) goto done;
     }
   }
-  int divisor = search && fmt.cache_bits ? 1 : 3;
+  int divisor = raw && fmt.cache_bits ? 1 : 3;
   int hash_bits = 14;
-  events = wll_mem_alloc(mem, (size_t)(pixels / divisor + count) * sizeof(*events));
+  /* A search can read residuals in another strip, so its packed symbols
+   * get their own space after the copy commands. Each copy covers at
+   * least three pixels. A cache hit now fits in a literal symbol. */
+  size_t records = (size_t)(pixels / divisor + count);
+  size_t additional = fmt.packed && search ? (size_t)pixels * sizeof(*p) : 0;
+  events = wll_mem_alloc(mem, records * sizeof(*events) + additional);
   if (search) dict = wll_mem_alloc(mem, ((size_t)jobs * sizeof(*dict)) << hash_bits);
   if (!events || (search && !dict)) goto done;
   int symbols = (CACHE + slots(&fmt)) * fmt.groups;
   hist = wll_mem_calloc(mem, (size_t)count * symbols, sizeof(*hist));
   if (!hist) goto done;
+  uint32_t *symbols_out = additional ? (uint32_t *)(events + records) : NULL;
   CounterWork counts = {.count = count,
                         .jobs = jobs,
                         .strips = strips,
@@ -589,6 +570,7 @@ static int adaptive(wll_mem *mem, int workers, Survey options, const uint8_t *rg
                         .w = w,
                         .dict = dict,
                         .hash_bits = hash_bits,
+                        .symbols_out = symbols_out,
                         .layout = &fmt,
                         .seen = seen,
                         .features = features,
@@ -597,7 +579,7 @@ static int adaptive(wll_mem *mem, int workers, Survey options, const uint8_t *rg
                         .rows = rows};
   qw_parallel(jobs, &counts, count_strips);
   trim_groups(&fmt);
-  ok = emit(mem, &fmt, p, strips, count, jobs, out, size);
+  ok = emit(mem, &fmt, symbols_out ? symbols_out : p, strips, count, jobs, out, size);
 done:
   wll_mem_free(mem, dict);
   wll_mem_free(mem, hist);

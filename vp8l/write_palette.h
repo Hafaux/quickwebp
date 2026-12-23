@@ -64,8 +64,12 @@ typedef struct {
   int size, bits, dense;
 } Palette;
 
+static inline unsigned colour_hash(uint32_t pixel) {
+  return (pixel * 0x9e3779b9u) >> (32 - PALETTE_BITS);
+}
+
 static inline unsigned colour_slot(const Palette *pal, uint32_t pixel) {
-  unsigned slot = (pixel * 0x9e3779b9u) >> (32 - PALETTE_BITS);
+  unsigned slot = colour_hash(pixel);
   while (pal->keys[slot] != pixel && pal->index[slot])
     slot = (slot + 1) & (PALETTE_SLOTS - 1);
   return slot;
@@ -103,9 +107,8 @@ static int enumerate(Palette *pal, const uint8_t *rgba, int w, int h, size_t str
     const uint8_t *p = rgba + y * stride;
     for (int x = 0; x < w; x++) {
       uint32_t value = read_pixel(p + 4 * x);
-      if (value == previous) continue;
+      changes += value != previous;
       previous = value;
-      changes++;
       int i = colour_slot(pal, value);
       if (!pal->index[i]) {
         if (pal->size == 256) return 0;
@@ -129,11 +132,16 @@ static int enumerate(Palette *pal, const uint8_t *rgba, int w, int h, size_t str
 static void pack(const Palette *pal, const uint8_t *rgba, int w, size_t stride, int first,
                  int last, uint32_t *p) {
   int bits = pal->bits;
-  if (pal->dense) {
+  /* Every colour is known to be present. With one index per pixel
+   * we can look it up directly without accumulating indices across pixels. */
+  if (bits == 8) {
     for (int y = first; y < last; y++) {
       const uint8_t *line = rgba + y * stride;
       for (int x = 0; x < w; x++) {
-        unsigned code = pal->index[colour_slot(pal, read_pixel(line + 4 * x))] - 1u;
+        uint32_t v = read_pixel(line + 4 * x);
+        unsigned slot = colour_hash(v);
+        while (pal->keys[slot] != v) slot = (slot + 1) & (PALETTE_SLOTS - 1);
+        unsigned code = pal->index[slot] - 1u;
         *p++ = code << 8;
       }
     }
