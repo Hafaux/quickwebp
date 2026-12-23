@@ -19,6 +19,13 @@ Run commands from the repository root. Start with [the local tests](../tests/REA
 
 ## Where to look
 
+The [codec comparison](replay-codec.sh) writes two offline charts, `lossy.html` and `lossless.html`. The lossless chart separates the paired 0.4.0 measurements from the run against WLL and WPD. Select an individual input encoder to see where decode time changed. To regenerate both charts from saved records, set `out` to the measurements directory and run
+
+```sh
+python3 workbench/codec_report.py "$out" --out "$out/results.json" --html "$out/lossless.html"
+python3 workbench/vp8/preset_report.py "$out/vp8" "$out/lossy.html"
+```
+
 [corpus.py](corpus.py) and [qoi.py](qoi.py) prepare the input bytes. [measure.py](measure.py) records hashes before timing and uses [implementations.py](implementations.py) to select adapters. [timer.c](timer.c) times the native calls. [analyze.py](analyze.py), [reserved.py](reserved.py) and [stability.py](stability.py) read the saved samples. [cpu.py](cpu.py) and [memory.py](memory.py) record resource use separately.
 
 [atlas_workflow.py](atlas_workflow.py) covers the full atlas pipeline. [sprite_bench.py](sprite_bench.py), [transform_bench.py](transform_bench.py) and [pack_bench.py](pack_bench.py) time individual steps. [analyze_sprites.py](analyze_sprites.py) verifies the measurements and separates comparisons with identical pixels from those with visible or hidden pixel changes.

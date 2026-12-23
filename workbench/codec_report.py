@@ -34,18 +34,20 @@ def vp8(folder):
     # Reuse the report's checks for the image split, reference pixels and totals.
     build = read(folder)["build"]
     summaries, originals = {}, set()
-    for tag, count, quality, workers in (
-        ("reserved", 2565, 75, 0),
-        ("dev", 64, 75, 0),
-        ("dev_single", 64, 75, 1),
-        ("diag80", 256, 80, 1),
-        ("diag90", 256, 90, 1),
+    development = None
+    for tag, count, quality, workers, rounds in (
+        ("reserved", 2565, 75, 0, 3),
+        ("dev", 64, 75, 0, 5),
+        ("dev_single", 64, 75, 1, 5),
+        ("diag80", 256, 80, 1, 3),
+        ("diag90", 256, 90, 1, 3),
     ):
         with gzip.open(folder / f"{tag}.json.gz") as f:
             run = json.load(f)
         rows, meta = run["raw"], run["meta"]
         check(
             (len(rows), meta["quality"], meta["threads"]) == (count, quality, workers)
+            and meta["rounds"] == rounds
             and meta["hashes"] == build["hashes"]
             and meta["commit"] == build["commit"],
             f"Unexpected configuration in {tag}",
@@ -64,8 +66,20 @@ def vp8(folder):
         # Keep the identities of the two QOI sets separate from the development set.
         if tag in ("reserved", "diag80"):
             originals.update(r["input"] for r in rows)
-        elif tag == "diag90":
-            check(all(r["input"] in originals for r in rows), "Different Q90 inputs")
+        elif tag in ("dev", "dev_single"):
+            streams = {
+                r["name"]: (
+                    r["streams"]["Quick"]["sha"],
+                    r["streams"]["Compact"]["sha"],
+                )
+                for r in rows
+            }
+            if tag == "dev":
+                development = streams
+            else:
+                check(
+                    streams == development, "Different QuickWebP files across workers"
+                )
         summaries[tag] = results
     check(len(originals) == 2821, "Incomplete QOI set")
     return build, originals, summaries
@@ -94,6 +108,10 @@ def lossless(folder, hashes, originals):
     for w in ("auto", "1"):
         labels[f"Decode {w}"] = [f"Decode {w} {src}" for src in EXTERNAL]
     labels.update({src: [f"Decode auto {src}"] for src in EXTERNAL})
+    # paired.py records individual single-worker streams only in the raw rows.
+    # Check their sum against its independently reported total for each pass.
+    single = {f"{src} 1": [f"Decode 1 {src}"] for src in EXTERNAL}
+    labels.update(single)
     for i, seed in enumerate(seeds):
         rows = list(lines(folder / f"paired-{seed}.jsonl.gz"))
         check(
@@ -114,16 +132,27 @@ def lossless(folder, hashes, originals):
         for name, group in labels.items():
             for side in ("before", "after"):
                 ms = sum(median(r["ms"][g][side]) for r in rows for g in group)
-                check(
-                    math.isclose(ms, pairs[name]["ms"][side][i], rel_tol=1e-10),
-                    f"Different totals for {name}",
-                )
+                if name not in single:
+                    check(
+                        math.isclose(ms, pairs[name]["ms"][side][i], rel_tol=1e-10),
+                        f"Different totals for {name}",
+                    )
                 results.setdefault(name, {}).setdefault(side, []).append(ms)
+        for side in ("before", "after"):
+            check(
+                math.isclose(
+                    sum(results[k][side][i] for k in single),
+                    results["Decode 1"][side][i],
+                    rel_tol=1e-10,
+                ),
+                "Different single-worker decoder totals",
+            )
     out = {}
     for name, p in results.items():
         totals = {k + "_ms": median(v) for k, v in p.items()}
         totals["speedup"] = totals["before_ms"] / totals["after_ms"]
-        verify({"speedup": totals["speedup"]}, pairs[name], name)
+        if name not in single:
+            verify({"speedup": totals["speedup"]}, pairs[name], name)
         out[name] = totals
     for name, field in (("Fast", "fast_bytes"), ("Compact", "bytes")):
         sizes = {k: sum(r["sizes"][name][k] for r in rows) for k in ("before", "after")}
@@ -190,13 +219,23 @@ def rivals(folder, hashes, identity, seeds, rounds):
     return result
 
 
+def lossless_page(report):
+    template = Path(__file__).with_name("lossless.html").read_text()
+    data = {key: report[key] for key in ("build", "lossless", "controls")}
+    packed = json.dumps(data, separators=(",", ":"), allow_nan=False)
+    return template.replace("/*DATA*/null", packed.replace("<", r"\u003c"))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "folder", type=Path, help="Directory containing vp8/ and vp8l/ records"
     )
     parser.add_argument("--out", type=Path)
+    parser.add_argument("--html", type=Path, help="Write the offline lossless report")
     args = parser.parse_args()
+    if args.html and args.out and args.html.resolve() == args.out.resolve():
+        parser.error("Choose different paths for the JSON and HTML reports")
     build, originals, lossy = vp8(args.folder / "vp8")
     folder = args.folder / "vp8l"
     paired, identity, seeds, rounds = lossless(folder, build["hashes"], originals)
@@ -209,8 +248,10 @@ def main():
     text = json.dumps(report, indent=2, allow_nan=False) + "\n"
     if args.out:
         args.out.write_text(text)
-    else:
+    elif not args.html:
         print(text, end="")
+    if args.html:
+        args.html.write_text(lossless_page(report))
 
 
 if __name__ == "__main__":

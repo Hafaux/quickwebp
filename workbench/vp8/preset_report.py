@@ -40,11 +40,18 @@ def aggregate(rows):
 def read(folder):
     build = None
     samples = {}
-    for stem, label, group, threads in (
-        ("reserved", "All images", "reserved", 0),
-        ("dev", "Development · auto", "development", 0),
-        ("dev_single", "Development · one worker", "development", 1),
-    ):
+    collections = {}
+    jobs = [
+        ("reserved", "All images", "reserved", 0, None),
+        ("dev", "Development · auto", "development", 0, None),
+        ("dev_single", "Development · one worker", "development", 1, None),
+    ]
+    for q in (80, 90):
+        if (folder / f"diag{q}.json.gz").is_file():
+            jobs.append(
+                (f"diag{q}", f"Q{q} · Diagnostic · one worker", "diagnostic", 1, q)
+            )
+    for stem, label, group, threads, quality in jobs:
         with gzip.open(folder / f"{stem}.json.gz") as data:
             run = json.load(data)
         meta, rows = run["meta"], run["raw"]
@@ -55,7 +62,7 @@ def read(folder):
         if build is None:
             build = signature
         if (
-            signature != build
+            signature != (build if quality is None else dict(build, quality=quality))
             or meta["suite"] != "presets"
             or meta["limit"] is not None
             or (meta["group"], meta["threads"]) != (group, threads)
@@ -65,7 +72,7 @@ def read(folder):
         for row in rows:
             # The development set includes gray and RGB files of one
             # chessboard. Its historical scores count both files.
-            identity = row["input"] if group == "reserved" else row["name"]
+            identity = row["name"] if group == "development" else row["input"]
             if identity in seen:
                 raise ValueError(f"Duplicate image in {stem}")
             seen.add(identity)
@@ -81,7 +88,12 @@ def read(folder):
                 for info in readers.values():
                     if len(info["ms"]) != meta["rounds"]:
                         raise ValueError(f"Incomplete timing for {row['name']}")
+        originals = {(r["name"], r["input"], r["w"], r["h"]) for r in rows}
+        if collections.setdefault(group, originals) != originals:
+            raise ValueError(f"Different source images in {stem}")
         full = samples[label] = aggregate(rows)
+        if quality is not None:
+            full["quality"] = quality
         # Cross-check the independently accumulated totals against the runner.
         for key in ("images", "pixels"):
             if run["summary"][key] != full[key]:

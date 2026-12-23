@@ -38,4 +38,5 @@ measure_presets diag90 diagnostic 90 1 3
 "$python" workbench/vp8/preset_report.py "$out/vp8" "$out/lossy.html"
 "$python" workbench/paired.py --dest "$out/vp8l" --dataset qoi --before "$base"
 "$python" workbench/cpu.py --full
-"$python" workbench/codec_report.py "$out" --out "$out/results.json"
+"$python" workbench/codec_report.py "$out" --out "$out/results.json" \
+  --html "$out/lossless.html"

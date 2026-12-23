@@ -122,6 +122,8 @@ base="$out/v040/.cache/tuned.dylib"
 
 [The offline report](preset_report.py) checks that the runs used one build, recomputes the totals and displays separate charts for elapsed time, CPU time, file size and decoding. The rows marked “Previous” use the library supplied with `--baseline`. The [0.3.0 benchmark archive](https://github.com/Hafaux/quickwebp/releases/tag/v0.3.0) contains the original template and measurements for that release.
 
+The [full comparison](../replay-codec.sh) also writes `diag80.json.gz` and `diag90.json.gz`. When present, these add two one-worker selections on the same 256 images. Each selection shows its own quality setting. The report checks that repeated measurements of a collection used the same source names, pixels and dimensions.
+
 The defaults are quality 75 and automatic worker selection. Each round measures one call per implementation in shuffled order. The summary adds per-image median elapsed and process CPU times. The independent stock decoder checks transparency, verifies the fast preset against libwebp method 0 and supplies the reference pixels for every timed decode. Both QuickWebP encoders must produce identical files in serial and automatic operation. The [quality metrics](quality.c) use RGB composited onto black. The JSON includes every input hash, encoded and decoded hashes, sizes, quality measurements, individual times and aggregate results.
 
 ## CPU time and memory

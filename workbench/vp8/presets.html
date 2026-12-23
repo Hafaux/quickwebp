@@ -111,7 +111,7 @@ function draw(){
   const names=order.filter(k=>rows[k]);
   const largest=Math.max(...names.map(k=>rows[k][field]),1e-10);
   el("headline").textContent=fmt(s.images)+" images · "+fmt(Math.round(s.pixels/1e5)/10)+" MP";
-  el("meta").textContent=data.build.machine+" · Quality "+data.build.quality+(single?" · 1 worker":" · Auto");
+  el("meta").textContent=data.build.machine+" · Quality "+(s.quality??data.build.quality)+(single?" · 1 worker":" · Auto");
   el("bars").innerHTML='<div class="line col"><div>'+(saving?"Encoder":"Decoder")+'</div><div></div><div>'+metric+'</div></div>'+
     names.map(k=>{
       const value=rows[k][field], sub=saving?notes[k]:(k==="Baseline"?"Previous":k==="Quick"?"Current":single?"1 worker":"Auto");
