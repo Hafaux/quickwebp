@@ -146,7 +146,7 @@ static void prepare(Stream *s, wll_mem *m, int workers, size_t remaining) {
    * image switches groups frequently. Bound the total to 4 MiB so
    * parallel prediction can still run on images with many groups. */
   if (s->count > 64) depth = qw_min(11, depth);
-  /* A 512-entry table pays for itself even on small sprite tiles. */
+  /* A 512-entry table pays for itself even on small tiles. */
   if (samples < 4096) depth = 9;
   const size_t entry = s->mono ? sizeof(Entry) : sizeof(uint32_t);
   size_t slots = (size_t)s->count << depth;

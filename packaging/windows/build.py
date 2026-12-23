@@ -1,4 +1,4 @@
-"""Build the Windows x64 libraries, command-line tool and linked checks."""
+"""Build the Windows x64 library, command-line tool and linked checks."""
 
 import argparse
 import hashlib
@@ -6,9 +6,6 @@ import os
 import shutil
 import subprocess
 import sys
-import tempfile
-import urllib.request
-import zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -18,7 +15,6 @@ INCLUDE = PROJECT / "include/quickwebp"
 PYTHON = PROJECT / "bindings/python"
 
 SIMDE = "2a00b791016f71a2f49e2a51553e53987ad28a58"
-PYWIN = "0eb85c2dfccccf1b17352de4c397f69194035b7d37149eacc16f1147d93de3b8"
 
 
 def run(*args, **kwargs):
@@ -27,45 +23,6 @@ def run(*args, **kwargs):
 
 def output(*args, **kwargs):
     return subprocess.check_output(args, text=True, **kwargs).strip()
-
-
-def build_collector(cc, dest, flags):
-    """Build the optional batch accelerator against Python's stable ABI."""
-    cache = PROJECT / ".work/windows/dev"
-    cache.mkdir(parents=True, exist_ok=True)
-    package = cache / "python.3.12.10.nupkg"
-    if not package.exists():
-        url = f"https://api.nuget.org/v3-flatcontainer/python/3.12.10/{package.name}"
-        with urllib.request.urlopen(url, timeout=120) as response:
-            data = response.read()
-        if hashlib.sha256(data).hexdigest() != PYWIN:
-            raise ValueError("Unexpected Python developer package")
-        package.write_bytes(data)
-    if hashlib.sha256(package.read_bytes()).hexdigest() != PYWIN:
-        raise ValueError(f"Expected original {package}")
-    with tempfile.TemporaryDirectory(dir=cache) as tmp, zipfile.ZipFile(package) as z:
-        for name in z.namelist():
-            if name.startswith("tools/include/") or name in (
-                "tools/libs/python3.lib",
-                "tools/LICENSE.txt",
-            ):
-                z.extract(name, tmp)
-        dev = Path(tmp) / "tools"
-        run(
-            cc,
-            *flags,
-            "-shared",
-            "-I",
-            PROJECT / "src/sprites",
-            "-isystem",
-            dev / "include",
-            PYTHON / "collect.c",
-            dev / "libs/python3.lib",
-            dest / "libquicksprites.dll.a",
-            "-o",
-            dest / "_qs_collect.pyd",
-        )
-        shutil.copyfile(dev / "LICENSE.txt", dest / "Python-LICENSE.txt")
 
 
 def headers(directory):
@@ -213,30 +170,12 @@ def main():
         dest / "codec-api.exe",
     )
     run(cc, *flags, PROJECT / "tests/native/boundaries.c", implib, "-o", exe)
-    sprite = dest / "quicksprites.dll"
-    run(
-        cc,
-        *flags,
-        "-DQS_BUILD",
-        "-D_WIN32_WINNT=0x0601",
-        "-ffp-contract=off",
-        "-shared",
-        *sorted((PROJECT / "src/sprites").glob("*.c")),
-        "-Xlinker",
-        "--out-implib",
-        "-Xlinker",
-        dest / "libquicksprites.dll.a",
-        "-o",
-        sprite,
-    )
-    build_collector(cc, dest, flags)
     link_check = dest / "check-link.exe"
     run(
         cc,
         *flags,
         PROJECT / "tests/check_link.c",
         implib,
-        dest / "libquicksprites.dll.a",
         "-o",
         link_check,
     )
@@ -247,11 +186,6 @@ def main():
         (simde / "COPYING", "SIMDe-LICENSE.txt"),
         (INCLUDE / "wll.h", "wll.h"),
         (PYTHON / "quickwebp.py", "quickwebp.py"),
-        (PYTHON / "quicksprites.py", "quicksprites.py"),
-        (INCLUDE / "quicksprites.h", "quicksprites.h"),
-        (PROJECT / "tests/check_sprites.py", "check_sprites.py"),
-        (PROJECT / "examples/sprites/demo.py", "sprite_demo.py"),
-        (PROJECT / "examples/sprites/index.html", "example.html"),
         (PROJECT / "tests/check_codec.py", "check.py"),
         (PROJECT / "tests/check_buffers.py", "check_buffers.py"),
         (PROJECT / "cli/tests/check_cli.py", "check_cli.py"),
@@ -275,7 +209,7 @@ def main():
         import baselines
 
         baselines.build(dest, args.isa, cc)
-    for p in (dll, sprite, exe, embedding, probe, command):
+    for p in (dll, exe, embedding, probe, command):
         print(p.name, hashlib.sha256(p.read_bytes()).hexdigest())
     if os.name == "nt":
         import ctypes
@@ -291,7 +225,6 @@ def main():
         run(sys.executable, dest / "check_buffers.py", cwd=dest)
         run(sys.executable, dest / "check_cli.py", command, cwd=dest)
         run(sys.executable, dest / "check.py", cwd=dest)
-        run(sys.executable, dest / "check_sprites.py", cwd=dest)
         if args.compare:
             run(sys.executable, dest / "speed.py", "--z6", "--check-only", cwd=dest)
             run(sys.executable, dest / "speed.py", "--lossy", "--check-only", cwd=dest)

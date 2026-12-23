@@ -48,27 +48,29 @@ fn decode_appends_and_respects_the_last_unpadded_row() {
 
     let stride = ROW + 5;
     let end = 7 + (H as usize - 1) * stride + ROW;
-    let mut atlas = vec![0x39; end + 4];
+    let mut output = vec![0x39; end + 4];
     dec.set_threads(1).unwrap();
-    dec.decode_strided(&webp, W, H, stride, &mut atlas[7..end])
+    dec.decode_strided(&webp, W, H, stride, &mut output[7..end])
         .unwrap();
     let mut reference = vec![0x39; end + 4];
     for (y, line) in expected.chunks_exact(ROW).enumerate() {
         let start = 7 + y * stride;
         reference[start..start + ROW].copy_from_slice(line);
     }
-    assert_eq!(atlas, reference);
+    assert_eq!(output, reference);
     for pitch in [0, ROW - 1, stride, usize::MAX] {
         assert_eq!(
-            dec.decode_strided(&webp, W, H, pitch, &mut atlas[7..end - 1]),
+            dec.decode_strided(&webp, W, H, pitch, &mut output[7..end - 1]),
             Err(WebpError(WLL_ERR_INVALID_ARG))
         );
     }
-    assert!(dec.decode_strided(&webp, W, 0, stride, &mut atlas).is_err());
     assert!(dec
-        .decode_strided(&webp, W, H - 1, stride, &mut atlas)
+        .decode_strided(&webp, W, 0, stride, &mut output)
         .is_err());
-    assert_eq!(atlas, reference);
+    assert!(dec
+        .decode_strided(&webp, W, H - 1, stride, &mut output)
+        .is_err());
+    assert_eq!(output, reference);
 }
 
 #[test]

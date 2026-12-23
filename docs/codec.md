@@ -49,7 +49,7 @@ In either lossy mode, pass `alpha_levels=64` to round alpha to 64 evenly spaced 
 
 ## C API
 
-Include [wll.h](../include/quickwebp/wll.h) and link `QuickWebP::quickwebp`. Strides are in bytes. Check `wll_status_str(status)` on failure. Free library-allocated output with `wll_free`. The [C example](../tests/check_link.c) covers encoding, decoding and composition.
+Include [wll.h](../include/quickwebp/wll.h) and link `QuickWebP::quickwebp`. Strides are in bytes. Check `wll_status_str(status)` on failure. Free library-allocated output with `wll_free`. The [C example](../tests/check_link.c) checks lossless RGBA and exact alpha in both lossy modes.
 
 - For repeated calls, use `wll_encoder_new` and `wll_decoder_new` and release both contexts when finished.
 - `wll_encoder_encode_to` calls your reserve callback once the final size is known. Return writable storage or `NULL` to decline. Keep it valid through the call and avoid reentering the encoder. See [embedding.c](../tests/native/embedding.c).

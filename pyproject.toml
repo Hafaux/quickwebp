@@ -5,7 +5,7 @@ build-backend = "scikit_build_core.build"
 [project]
 name = "quickwebp"
 version = "0.5.0"
-description = "Still WebP encoding, decoding and RGBA sprite compositing"
+description = "Lossless and lossy WebP encoding and decoding for RGBA buffers"
 requires-python = ">=3.10"
 readme = "bindings/python/README.md"
 license = "Apache-2.0"
@@ -19,13 +19,12 @@ minimum-version = "build-system.requires"
 cmake.source-dir = "bindings/python"
 cmake.version = ">=3.21"
 wheel.packages = []
-wheel.py-api = "cp310"
+wheel.py-api = "py3"
 sdist.inclusion-mode = "explicit"
 sdist.include = [
   "pyproject.toml", "CMakeLists.txt", "LICENSE", "NOTICE", "SECURITY.md",
   "bindings/python/CMakeLists.txt", "bindings/python/README.md",
-  "bindings/python/quickwebp.py", "bindings/python/quicksprites.py",
-  "bindings/python/bridge.c", "bindings/python/collect.c",
+  "bindings/python/quickwebp.py", "bindings/python/bridge.c",
   "cmake/*.cmake", "cmake/*.cmake.in", "include/quickwebp/*.h",
   "platform/**/*.c", "platform/**/*.h", "platform/windows/quickwebp.def",
   "src/sources.txt", "src/**/*.c", "src/**/*.h",

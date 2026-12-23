@@ -34,15 +34,6 @@ fail:
   return NULL;
 }
 
-/* Match QS_WEBP_API for sprite plans with validated source sizes. */
-wll_decoder* qw_sprite_decoder(void) {
-  wll_decoder* dec = wll_decoder_new();
-  if (dec)
-    wll_decoder_set_limits(dec, SIZE_MAX, WLL_DEFAULT_MAX_INPUT_BYTES,
-                           WLL_DEFAULT_MAX_WORKSPACE_BYTES);
-  return dec;
-}
-
 /* Python checks its per-call pixel limit before allocating output. Keep
  * input and workspace limits in the native decoder as well. */
 int qw_set_limits(Session* s, size_t max_input, size_t max_workspace,
@@ -64,7 +55,7 @@ wll_encoder* qw_session_encoder(Session* s) {
   return s->enc;
 }
 
-/* The Python and sprite APIs take a per-call alpha policy. */
+/* The Python API takes a per-call alpha policy. */
 static wll_status configure(wll_encoder* enc, int mode, const uint8_t* lut,
                             int levels, wll_mode* format) {
   if (mode >= 0 && mode <= 2) {

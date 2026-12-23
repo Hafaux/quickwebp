@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /* A fully clear macroblock can still tint visible pixels during 4:2:0
- * upsampling. Check the sides and all four corners of an opaque sprite. */
+ * upsampling. Check the sides and all four corners of an opaque region. */
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -162,6 +162,6 @@ int main(void) {
   alpha_workspace(e, 81, 79, 32 << 10);     /* Shared color and mask workers. */
   alpha_workspace(e, 259, 261, 128 << 10); /* Independent mask queue. */
   wll_encoder_free(e);
-  puts("VP8 sprite edges, hidden RGB and bounded alpha decoding passed.");
+  puts("VP8 cutout edges, hidden RGB and bounded alpha decoding passed.");
   return 0;
 }

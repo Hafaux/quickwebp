@@ -1,19 +1,16 @@
 include(CMakePackageConfigHelpers)
 
-install(TARGETS ${_libraries} EXPORT QuickWebPTargets
+install(TARGETS quickwebp EXPORT QuickWebPTargets
   RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT runtime
   LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}" COMPONENT runtime
     NAMELINK_COMPONENT development
   ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}" COMPONENT development)
-install(FILES ${_headers}
+install(FILES include/quickwebp/wll.h
   DESTINATION "${_include_dir}" COMPONENT development)
-# Next to the library because quicksprites.py looks for it there.
-foreach(_target quickwebp_collect quickwebp_cpu)
-  if(TARGET ${_target})
-    install(TARGETS ${_target}
-      LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}" COMPONENT python)
-  endif()
-endforeach()
+if(TARGET quickwebp_cpu)
+  install(TARGETS quickwebp_cpu
+    LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}" COMPONENT python)
+endif()
 
 set(_package_dir "${CMAKE_INSTALL_LIBDIR}/cmake/QuickWebP")
 configure_package_config_file(cmake/QuickWebPConfig.cmake.in

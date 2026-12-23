@@ -45,11 +45,9 @@ fn main() {
     for (name, on) in [
         ("BUILD_SHARED_LIBS", false),
         ("QUICKWEBP_BUILD_CLI", false),
-        ("QUICKWEBP_BUILD_SPRITES", false),
         ("QUICKWEBP_BUILD_TESTS", false),
         ("QUICKWEBP_INSTALL", true),
         ("QUICKWEBP_LTO", false),
-        ("QUICKWEBP_PYTHON_ACCELERATOR", false),
         ("QUICKWEBP_NO_DECODE", !feature("DECODE")),
         ("QUICKWEBP_NO_LOSSLESS", !lossless),
         ("QUICKWEBP_NO_LOSSY", !lossy),

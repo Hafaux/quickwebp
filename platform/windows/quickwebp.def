@@ -35,4 +35,3 @@ EXPORTS
     qw_release_image
     qw_session_encoder
     qw_set_limits
-    qw_sprite_decoder

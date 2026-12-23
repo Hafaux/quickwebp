@@ -23,10 +23,7 @@ def package(prefix: Path, png: Path, platform: str, dest: Path) -> Path:
     expected = [
         "bin/quickwebp",
         f"lib/libquickwebp.{suffix}",
-        f"lib/libquicksprites.{suffix}",
-        "lib/_qs_collect.abi3.so",
         "include/quickwebp/wll.h",
-        "include/quickwebp/quicksprites.h",
         "lib/cmake/QuickWebP/QuickWebPConfig.cmake",
         "lib/cmake/QuickWebP/QuickWebPConfigVersion.cmake",
         "lib/cmake/QuickWebP/QuickWebPTargets.cmake",
@@ -39,8 +36,7 @@ def package(prefix: Path, png: Path, platform: str, dest: Path) -> Path:
         if (prefix / "lib/_qw_cpu.so").is_file():
             expected.append("lib/_qw_cpu.so")
             for level in ("v2", "v3"):
-                for lib in ("quickwebp", "quicksprites"):
-                    expected.append(f"lib/glibc-hwcaps/x86-64-{level}/lib{lib}.so")
+                expected.append(f"lib/glibc-hwcaps/x86-64-{level}/libquickwebp.so")
 
     dest.mkdir(parents=True, exist_ok=True)
     name = f"QuickWebP-{platform}"
@@ -68,17 +64,13 @@ def package(prefix: Path, png: Path, platform: str, dest: Path) -> Path:
             shutil.copyfile(
                 png / "licenses" / notice, root / "share/doc/QuickWebP" / notice
             )
-        for module in ("quickwebp.py", "quicksprites.py"):
-            shutil.copyfile(ROOT / "bindings/python" / module, root / module)
+        shutil.copyfile(ROOT / "bindings/python/quickwebp.py", root / "quickwebp.py")
         for file in (
             "SECURITY.md",
             "tests/check_buffers.py",
             "tests/check_codec.py",
             "tests/check_link.c",
             "tests/native/embedding.c",
-            "tests/check_sprites.py",
-            "examples/sprites/demo.py",
-            "examples/sprites/index.html",
             "cli/tests/check_cli.py",
         ):
             (root / file).parent.mkdir(exist_ok=True, parents=True)
@@ -104,9 +96,8 @@ See [command options](CLI.md) for all formats, presets and limits.
 ## C and CMake
 
 Point `CMAKE_PREFIX_PATH` at this directory and use
-`find_package(QuickWebP CONFIG REQUIRED)`. Link `QuickWebP::quickwebp` for
-the codec and `QuickWebP::quicksprites` for compositing. See
-[the example](tests/check_link.c) and the [headers](include/quickwebp).
+`find_package(QuickWebP CONFIG REQUIRED)`. Link `QuickWebP::quickwebp`. See
+[the example](tests/check_link.c) and the [header](include/quickwebp/wll.h).
 
 ## Python
 
@@ -117,12 +108,10 @@ no extra Python packages.
 ```sh
 python3 tests/check_codec.py
 python3 tests/check_buffers.py
-python3 tests/check_sprites.py --short
 python3 cli/tests/check_cli.py bin/quickwebp
 ```
 
-See the [codec guide](CODEC.md), [sprite guide](SPRITES.md) and
-[offline example](examples/sprites/index.html).
+See the [codec guide](CODEC.md) for the full API.
 
 The [licenses and notices](share/doc/QuickWebP) accompany the binaries.
 """

@@ -8,9 +8,9 @@ Extract the complete ZIP. Use [trusted still images](../../SECURITY.md). Run the
 .\quickwebp.exe decode image.webp result.png
 ```
 
-The [CLI](../../cli/README.md) lists all formats. For the [sprite demo](../../examples/sprites/index.html), run `python sprite_demo.py --out sprite-example` with 64-bit CPython 3.10+.
+The [CLI](../../cli/README.md) lists all formats.
 
-Python uses `_qw_cpu.dll` to select a compatible DLL from the root, `ssse3` or `avx2`. Keep the three folders together. The root executables use the baseline build. For C, include `wll.h` and link `libquickwebp.dll.a` with MinGW. For MSVC applications, build with ClangCL.
+Python 3.10+ uses `_qw_cpu.dll` to select a compatible DLL from the root, `ssse3` or `avx2`. Keep the three folders together. The root executables use the baseline build. For C, include `wll.h` and link `libquickwebp.dll.a` with MinGW. For MSVC applications, build with ClangCL.
 
 ## Check the archive
 
@@ -20,7 +20,6 @@ Python uses `_qw_cpu.dll` to select a compatible DLL from the root, `ssse3` or `
 python check.py
 python check_buffers.py
 python check_cli.py .\quickwebp.exe
-python check_sprites.py --short
 ```
 
 ## Rebuild from source
@@ -32,4 +31,4 @@ python3 packaging/png_deps.py --windows --prefix .work/png-win
 python3 packaging/windows/bundle.py --png-root .work/png-win
 ```
 
-The packager downloads pinned CPython headers and writes the ZIP under `.work/windows/release`. Use `--compare` to also build the optional benchmark archive. For a single Windows archive with runtime SIMD dispatch, use [CMake](../../docs/build.md#windows-and-cross-builds).
+The packager writes the ZIP under `.work/windows/release`. Use `--compare` to also build the optional benchmark archive. For a single Windows archive with runtime SIMD dispatch, use [CMake](../../docs/build.md#windows-and-cross-builds).

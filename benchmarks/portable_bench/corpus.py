@@ -266,7 +266,7 @@ def _synth_ui_screenshot(width: int, height: int, seed: int) -> bytes:
 
 
 def _synth_alpha_cutout(width: int, height: int, seed: int) -> bytes:
-    """Sprite/cutout with hidden RGB under A=0, smooth anti-aliased edge, textured interior."""
+    """Cutout with hidden RGB under A=0, smooth anti-aliased edge, textured interior."""
     rng = random.Random(seed)
     buf = bytearray(width * height * 4)
     cx = width // 2

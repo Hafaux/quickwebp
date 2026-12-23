@@ -24,7 +24,6 @@ compile_commands.json
 build.ninja
 Testing/
 *.whl
-/sprite-example/
 target
 *.so
 *.o

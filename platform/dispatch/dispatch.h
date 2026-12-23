@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: Apache-2.0
- * Linux and Windows implement the subset of dispatch used by QuickWebP
- * and QuickSprites in their respective threads.c files. The codec uses bounded
- * loops and one serial queue per decoder. Each queue has a single producer,
- * which is also the only thread to synchronize with it or release it. */
+ * Linux and Windows implement the dispatch calls in their respective
+ * threads.c files. The codec uses bounded loops and one serial queue per
+ * decoder. Each queue has a single producer, which is also the only thread
+ * to synchronize with it or release it. */
 #ifndef QUICKWEBP_PLATFORM_DISPATCH_H
 #define QUICKWEBP_PLATFORM_DISPATCH_H
 

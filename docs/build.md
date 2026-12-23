@@ -21,14 +21,14 @@ On x86-64, set `SIMDE_ROOT` to the directory containing `simde/arm/neon.h` or in
 
 ## Use from another project
 
-Set `CMAKE_PREFIX_PATH` to the install prefix. The same targets are available through `add_subdirectory(path/to/quickwebp)`.
+Set `CMAKE_PREFIX_PATH` to the install prefix. The same target is available through `add_subdirectory(path/to/quickwebp)`.
 
 ```cmake
 find_package(QuickWebP 0.5 CONFIG REQUIRED)
-target_link_libraries(app PRIVATE QuickWebP::quickwebp QuickWebP::quicksprites)
+target_link_libraries(app PRIVATE QuickWebP::quickwebp)
 ```
 
-Include `<quickwebp/wll.h>` and, for sprites, `<quickwebp/quicksprites.h>`. The shorter `<wll.h>` and `<quicksprites.h>` also work through the CMake targets. Link only the libraries you use.
+Include `<quickwebp/wll.h>`. The CMake target also supports `<wll.h>`.
 
 ## Static embedding
 
@@ -51,15 +51,13 @@ This retains compressed alpha and header inspection. For a self-contained Linux 
 | --- | --- | --- |
 | `BUILD_SHARED_LIBS` | ON | OFF builds static archives |
 | `QUICKWEBP_NO_THREADS` | OFF | Compile out the worker pool |
-| `QUICKWEBP_NO_DECODE` | OFF | Omit decoding, sprites and CLI |
+| `QUICKWEBP_NO_DECODE` | OFF | Omit decoding and the CLI |
 | `QUICKWEBP_NO_LOSSLESS`, `QUICKWEBP_NO_LOSSY` | OFF | Remove one image format |
-| `QUICKWEBP_BUILD_SPRITES` | ON | Build the compositor |
 | `QUICKWEBP_CPU` | Portable | `native` optimizes for the build machine |
 | `QUICKWEBP_X86_DISPATCH` | Automatic | Select SSE2, SSE4.1 or AVX2 kernels at runtime |
 | `QUICKWEBP_X86_HWCAPS` | OFF | Separate x86-64 Linux shared libraries for glibc |
 | `QUICKWEBP_LTO` | ON | Try link-time optimization for shared libraries |
 | `QUICKWEBP_CLI_PNG` | AUTO | ON requires libpng 1.6+, OFF omits PNG |
-| `QUICKWEBP_PYTHON_ACCELERATOR` | AUTO | CPython batch extension for shared QuickSprites |
 | `QUICKWEBP_BUILD_CLI`, `QUICKWEBP_BUILD_TESTS`, `QUICKWEBP_INSTALL` | Top level | Program, CTest checks and install rules |
 
 Use separate build directories for fixed CPU, runtime dispatch and glibc variants. A fixed CPU build can require instructions missing on other machines.

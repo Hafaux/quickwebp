@@ -1,25 +1,19 @@
 # QuickWebP
 
-**Fast WebP for batch tools and game assets.** A standalone C11 codec with Rust and Python bindings and a CLI. Encode and decode directly into your own buffers. No libwebp dependency.
-
-[QuickSprites](docs/sprites.md) packs, rotates and composites sprites. The [demo](examples/sprites/demo.py) stores nine of these twelve frames sideways and restores every pixel.
-
-| Packed sheet | Restored frames |
-| :---: | :---: |
-| ![Twelve packed sprites](examples/sprites/assets/pickups.webp) | ![The same twelve sprites upright](examples/sprites/assets/upright.webp) |
+**Fast, standalone WebP encoding and decoding.** A C11 codec with a CLI and bindings for Rust and Python. Read and write RGBA directly in your own buffers. No libwebp dependency.
 
 ## Try it
 
-Build with CMake 3.21+ and Clang or GCC, then convert the sample sheet.
+Build with CMake 3.21+ and Clang or GCC. Install libpng for the PNG example below.
 
 ```sh
 cmake -S . -B build -DQUICKWEBP_FETCH_SIMDE=ON
 cmake --build build --parallel
-build/bin/quickwebp decode examples/sprites/assets/pickups.webp build/sheet.pam
-build/bin/quickwebp encode -m lossy-compact -q 85 build/sheet.pam build/sheet.webp
+build/bin/quickwebp encode -m lossy-compact -q 85 input.png photo.webp
+build/bin/quickwebp decode photo.webp output.png
 ```
 
-On x86-64 the build can fetch SIMDe. PNG support needs libpng. See [build options](docs/build.md) for Windows, offline builds and static linking.
+The flag lets x86-64 builds fetch SIMDe. See [build options](docs/build.md) for Windows, offline builds and static linking.
 
 ## Pick a mode
 

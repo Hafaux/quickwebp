@@ -5,10 +5,9 @@ cd "$(dirname "$0")/.."
 . ./scripts/macos/toolchain.sh
 export PYTHON="${PYTHON:-python3}"
 ./scripts/macos/build-native.sh
-./scripts/macos/build-sprites.sh
 mkdir -p .work
-clang -std=c11 -Wall -Wextra -Werror -Isrc -Iinclude/quickwebp -Isrc/sprites tests/check_link.c \
-  .cache/tuned.dylib .cache/quicksprites.dylib -Wl,-rpath,"$PWD/.cache" \
+clang -std=c11 -Wall -Wextra -Werror -Isrc -Iinclude/quickwebp tests/check_link.c \
+  .cache/tuned.dylib -Wl,-rpath,"$PWD/.cache" \
   -o .work/check-link
 .work/check-link
 clang -std=c11 -Wall -Wextra -Werror -Isrc -Iinclude/quickwebp tests/native/codec_api.c \
@@ -29,5 +28,3 @@ check_vp8_stages
 check_vp8l_stages
 "$PYTHON" -B tests/check_codec.py
 "$PYTHON" -B tests/check_buffers.py
-"$PYTHON" -B tests/check_sprites.py "$@"
-"$PYTHON" -B examples/sprites/demo.py --out .work/example

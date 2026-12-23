@@ -4,7 +4,7 @@ QuickWebP is experimental. Use trusted still images. For untrusted uploads, isol
 
 ## Input and memory model
 
-Default limits per decoder are 32 million pixels, 256 MiB compressed input and 512 MiB workspace. Workspace includes active and cached decoder scratch storage. Budget separately for input, output, encoder memory, thread stacks and sprite surfaces. An RGBA output uses four bytes per pixel.
+Default limits per decoder are 32 million pixels, 256 MiB compressed input and 512 MiB workspace. Workspace includes active and cached decoder scratch storage. Budget separately for input, output, encoder memory and thread stacks. An RGBA output uses four bytes per pixel.
 
 - Set `wll_decoder_set_limits` before allocating output or use `wll_decoder_decode_alloc`. Header inspection alone cannot validate a file.
 - Python exposes `max_pixels` per decode and `max_input_bytes`, `max_workspace_bytes` and `cache_limit` on `Codec`.

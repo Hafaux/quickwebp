@@ -40,7 +40,7 @@ static inline int qw_choose_alpha(const uint8_t *src, int w, size_t n,
       steep += i >= (size_t)w && abs((int)src[i] - src[i - (size_t)w]) > 2;
     }
     /* Look for a recurring edge, ignoring constant runs and isolated steps.
-     * Sampling a few changed bytes catches repeated shapes on sprite sheets
+     * Sampling a few changed bytes catches repeated shapes
      * without allocating the larger match table for every sparse mask. */
     if (dense && i + 8 <= n && src[i] != src[i + 1] && src[i + 1] != src[i + 2]) {
       uint32_t key;

@@ -7,21 +7,15 @@ if(BUILD_SHARED_LIBS)
     list(APPEND _codec_sources "${QuickWebP_SOURCE_DIR}/bindings/python/bridge.c")
   endif()
 endif()
-set(_sprite_sources "")
-if(QUICKWEBP_BUILD_SPRITES)
-  foreach(name pack raster render)
-    list(APPEND _sprite_sources "${QuickWebP_SOURCE_DIR}/src/sprites/${name}.c")
-  endforeach()
-endif()
 
-function(_quickwebp_library target name)
+function(_quickwebp_library target)
   target_include_directories(${target} PUBLIC
     "$<BUILD_INTERFACE:${QuickWebP_SOURCE_DIR}/include>"
     "$<BUILD_INTERFACE:${QuickWebP_SOURCE_DIR}/include/quickwebp>"
     "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>"
     "$<INSTALL_INTERFACE:${_include_dir}>")
   set_target_properties(${target} PROPERTIES
-    OUTPUT_NAME ${name}
+    OUTPUT_NAME quickwebp
     VERSION ${PROJECT_VERSION}
     SOVERSION ${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}
     C_EXTENSIONS OFF
@@ -115,7 +109,7 @@ function(_quickwebp_add_codec target)
   if(QUICKWEBP_X86_DISPATCH)
     _quickwebp_kernels(${target})
   endif()
-  _quickwebp_library(${target} quickwebp)
+  _quickwebp_library(${target})
   if(BUILD_SHARED_LIBS)
     if(WIN32)
       target_sources(${target} PRIVATE "${_exports}")
@@ -129,14 +123,4 @@ function(_quickwebp_add_codec target)
       endif()
     endif()
   endif()
-endfunction()
-
-function(_quickwebp_add_sprites target)
-  add_library(${target} ${_sprite_sources} ${_sprite_platform})
-  target_compile_definitions(${target} PRIVATE QS_BUILD)
-  if(NOT BUILD_SHARED_LIBS)
-    target_compile_definitions(${target} PUBLIC QS_STATIC=1)
-  endif()
-  target_link_libraries(${target} PRIVATE $<BUILD_INTERFACE:quickwebp_flags>)
-  _quickwebp_library(${target} quicksprites)
 endfunction()

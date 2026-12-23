@@ -31,7 +31,6 @@ export PYTHONPATH=benchmarks/native:bindings/python
 | Summarize that run | `"$PYTHON" benchmarks/native/vp8/summarize.py .work/vp8/core.jsonl.gz` |
 | Lossless development set | `./benchmarks/native/run.sh` |
 | Full QOI set | `./benchmarks/native/holdout.sh` |
-| Sprite pipeline | Build [sprites](../scripts/macos/build-sprites.sh), [draw controls](native/sprites/build-sprite-controls.sh) and [packing controls](native/sprites/build-pack-controls.sh), then run `./benchmarks/native/sprites/measure-sprites.sh .work/sprites/results` |
 
 The native reports default to one worker per codec. Automatic threading lets each codec choose its own worker count.
 

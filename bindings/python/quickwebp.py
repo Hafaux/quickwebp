@@ -24,7 +24,7 @@ if (
 
 def _library_path():
     root = _ROOT
-    # Wheels install private native libraries next to both Python modules.
+    # Wheels install private native libraries next to the Python module.
     # A source checkout and the older standalone ZIPs use .cache on Unix.
     bundled = root / "_quickwebp"
     if platform == "darwin":

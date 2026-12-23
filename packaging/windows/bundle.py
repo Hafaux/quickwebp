@@ -27,26 +27,17 @@ def distribute(variants, dest, compare):
                 "quickwebp.dll",
                 "quickwebp.exe",
                 "codec-api.exe",
-                "quicksprites.dll",
                 "boundaries.exe",
                 "check-link.exe",
                 "embedding.exe",
                 "libquickwebp.dll.a",
-                "libquicksprites.dll.a",
             ]
             if compare:
                 selected.append("compare.dll")
             if isa == "sse2":
                 selected += [
                     "quickwebp.py",
-                    "quicksprites.py",
                     "_qw_cpu.dll",
-                    "_qs_collect.pyd",
-                    "quicksprites.h",
-                    "check_sprites.py",
-                    "sprite_demo.py",
-                    "example.html",
-                    "SPRITES.md",
                     "README.md",
                     "wll.h",
                     "check.py",

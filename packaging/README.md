@@ -25,7 +25,7 @@ prefix="$PWD/.work/install-$platform"
 build="$PWD/.work/build-$platform"
 python3 packaging/png_deps.py --prefix "$png"
 cmake -S . -B "$build" -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_BUILD_TYPE=Release \
-  -DQUICKWEBP_CPU="$cpu" -DQUICKWEBP_CLI_PNG=ON -DQUICKWEBP_PYTHON_ACCELERATOR=ON \
+  -DQUICKWEBP_CPU="$cpu" -DQUICKWEBP_CLI_PNG=ON \
   -DPNG_PNG_INCLUDE_DIR="$png/include" -DPNG_LIBRARY="$png/lib/libpng16.a" \
   -DZLIB_INCLUDE_DIR="$png/include" -DZLIB_LIBRARY="$png/lib/libz.a" \
   -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_INSTALL_PREFIX="$prefix"
@@ -58,7 +58,7 @@ python3 -m auditwheel repair --plat manylinux_2_34_x86_64 dist/*linux_x86_64.whl
 To package Windows from another host, extract the complete ZIP for this revision first. Supply that directory to the packaging build.
 
 ```sh
-SKBUILD_WHEEL_TAGS=cp310-abi3-win_amd64 python3 -m build --wheel \
+SKBUILD_WHEEL_TAGS=py3-none-win_amd64 python3 -m build --wheel \
   -Ccmake.define.QUICKWEBP_WINDOWS_BUNDLE="$PWD/QuickWebP-Windows-x64"
 ```
 

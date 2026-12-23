@@ -13,23 +13,17 @@ foreach(_variant "x86-64-v2 ssse3" "x86-64-v3 avx2")
   separate_arguments(_variant)
   list(GET _variant 0 _level)
   list(GET _variant 1 _isa)
-  _quickwebp_add_codec(quickwebp_${_isa})
-  set(_targets quickwebp_${_isa})
-  if(QUICKWEBP_BUILD_SPRITES)
-    _quickwebp_add_sprites(quicksprites_${_isa})
-    list(APPEND _targets quicksprites_${_isa})
+  set(_target quickwebp_${_isa})
+  _quickwebp_add_codec(${_target})
+  # Only the instructions checked by _qw_cpu, not the whole level.
+  target_compile_options(${_target} PRIVATE -m${_isa})
+  set_target_properties(${_target} PROPERTIES
+    LIBRARY_OUTPUT_DIRECTORY "${_base_dir}/glibc-hwcaps/${_level}")
+  if(QUICKWEBP_INSTALL)
+    install(TARGETS ${_target} LIBRARY
+      DESTINATION "${CMAKE_INSTALL_LIBDIR}/glibc-hwcaps/${_level}"
+      COMPONENT runtime NAMELINK_COMPONENT development)
   endif()
-  foreach(_target IN LISTS _targets)
-    # Only the instructions checked by _qw_cpu, not the whole level.
-    target_compile_options(${_target} PRIVATE -m${_isa})
-    set_target_properties(${_target} PROPERTIES
-      LIBRARY_OUTPUT_DIRECTORY "${_base_dir}/glibc-hwcaps/${_level}")
-    if(QUICKWEBP_INSTALL)
-      install(TARGETS ${_target} LIBRARY
-        DESTINATION "${CMAKE_INSTALL_LIBDIR}/glibc-hwcaps/${_level}"
-        COMPONENT runtime NAMELINK_COMPONENT development)
-    endif()
-  endforeach()
 endforeach()
 # The same probe as the Windows package, for loaders that use full paths.
 add_library(quickwebp_cpu MODULE "${QuickWebP_SOURCE_DIR}/platform/x86/probe.c")
