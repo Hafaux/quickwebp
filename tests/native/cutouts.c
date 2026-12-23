@@ -59,6 +59,89 @@ static void square(wll_encoder *e, int left, int top, const uint8_t rgb[3],
   wll_free(data);
 }
 
+static void set_size(uint8_t *p, size_t n) {
+  for (int i = 0; i < 4; ++i) p[i] = (uint8_t)(n >> (8 * i));
+}
+
+/* Force color bands and alpha reconstruction to share a tight budget.
+ * A raw, unfiltered plane also has to work with less than a full mask
+ * worth of workspace. The output has guard bytes before and after each row. */
+static void alpha_workspace(wll_encoder *e) {
+  enum { w = 259, h = 261, n = w * h, row = 4 * w, stride = row + 11 };
+  static uint8_t input[4 * n], baseline[4 * n], dst[h * stride + 2];
+  for (int i = 0; i < n; ++i) {
+    input[i * 4] = (uint8_t)(i % w * 31);
+    input[i * 4 + 1] = (uint8_t)((i / w) ^ (i % w));
+    input[i * 4 + 2] = (uint8_t)(i / w);
+    input[i * 4 + 3] = (uint8_t)((i / w + i % w) * 7);
+  }
+  uint8_t *file;
+  size_t size;
+  assert(!wll_encoder_encode_lossy(e, input, w, h, row, 80, &file, &size));
+  assert(size > 40 && !memcmp(file + 30, "ALPH", 4) && (file[38] & 3) == 1);
+  size_t bytes = 0;
+  for (int i = 0; i < 4; ++i) bytes |= (size_t)file[34 + i] << (8 * i);
+  const size_t start = 38 + bytes + (bytes & 1);
+  assert(start + 8 < size && !memcmp(file + start, "VP8 ", 4));
+  const size_t raw_size = 39 + n + size - start;
+  uint8_t *raw = malloc(raw_size);
+  assert(raw);
+  memcpy(raw, file, 38);
+  set_size(raw + 4, raw_size - 8);
+  set_size(raw + 34, n + 1);
+  raw[38] = 0xd0; /* Ignore reserved bits and permit level reduction. */
+  for (int i = 0; i < n; ++i) raw[39 + i] = input[i * 4 + 3];
+  memcpy(raw + 39 + n, file + start, size - start);
+
+  wll_decoder *d = wll_decoder_new();
+  assert(d && !wll_decoder_set_threads(d, 1));
+  assert(!wll_decoder_decode(d, file, size, baseline, w, h, row));
+  for (int i = 3; i < 4 * n; i += 4) assert(baseline[i] == input[i]);
+  const int workers[] = {1, 2, 4, 0, 3, 0};
+  for (size_t k = 0; k < sizeof(workers) / sizeof(*workers); ++k) {
+    assert(!wll_decoder_set_threads(d, workers[k]));
+    for (int j = 0; j < 3; ++j) {
+      const uint8_t *p = j ? file : raw;
+      const size_t len = j ? size : raw_size;
+      size_t budget = j == 0 ? 32 << 10 : j == 1 ? 128 << 10
+                                                   : WLL_DEFAULT_MAX_WORKSPACE_BYTES;
+      assert(!wll_decoder_set_limits(d, n, len, budget));
+      memset(dst, 0x7b, sizeof(dst));
+      assert(!wll_decoder_decode(d, p, len, dst + 1, w, h, stride));
+      assert(dst[0] == 0x7b && dst[sizeof(dst) - 1] == 0x7b);
+      for (int y = 0; y < h; ++y) {
+        const uint8_t *r = dst + 1 + y * stride;
+        assert(!memcmp(r, baseline + y * row, row));
+        for (int x = row; x < stride; ++x) assert(r[x] == 0x7b);
+      }
+    }
+    /* Reject the alpha header while the color job is allowed to run.
+     * The next call reuses the same decoder, buffers and worker pool. */
+    uint8_t old = file[38];
+    file[38] |= 0x20;
+    assert(wll_decoder_decode(d, file, size, dst + 1, w, h, stride)
+           == WLL_ERR_INVALID_DATA);
+    file[38] = old;
+    assert(!wll_decoder_set_limits(d, n, raw_size, WLL_DEFAULT_MAX_WORKSPACE_BYTES));
+    set_size(raw + 34, n); /* One byte short, same padded chunk length. */
+    assert(wll_decoder_decode(d, raw, raw_size, dst + 1, w, h, stride)
+           == WLL_ERR_INVALID_DATA);
+    set_size(raw + 34, n + 1);
+  }
+  /* A compressed ALPH header with no bitstream must fail independently
+   * of whether its color job has already emitted the last row. */
+  raw[38] = 1;
+  set_size(raw + 34, 1);
+  memcpy(raw + 40, file + start, size - start);
+  set_size(raw + 4, size - start + 32);
+  assert(wll_decoder_decode(d, raw, size - start + 40, dst + 1, w, h, stride)
+         == WLL_ERR_INVALID_DATA);
+  assert(!wll_decoder_decode(d, file, size, baseline, w, h, row));
+  wll_decoder_free(d);
+  wll_free(file);
+  free(raw);
+}
+
 int main(void) {
   wll_encoder *e = wll_encoder_new();
   assert(e);
@@ -71,7 +154,8 @@ int main(void) {
   }
   square(e, 0, 0, colors[0], 90);
   square(e, W - 32, H - 32, colors[1], 90);
+  alpha_workspace(e);
   wll_encoder_free(e);
-  puts("Compact VP8 sprite edges and hidden RGB passed.");
+  puts("VP8 sprite edges, hidden RGB and bounded alpha decoding passed.");
   return 0;
 }

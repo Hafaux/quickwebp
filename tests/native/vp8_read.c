@@ -102,7 +102,7 @@ static void verify(const qw_frame *frame, int jobs, size_t budget, int skip_opti
   mem.budget = budget;
   mem.skip_optional = skip_optional;
   for (int pass = 0; pass < 2; ++pass) {
-    assert(qw_vp8_read(&mem, jobs, frame, pixels + 1, stride) == WLL_OK);
+    assert(qw_vp8_read(&mem, jobs, frame, pixels + 1, stride, NULL) == WLL_OK);
     assert(mem.allocated <= budget);
     assert(pixels[0] == 0x37 && pixels[size - 1] == 0x37);
     uint32_t hash = UINT32_C(2166136261);
@@ -144,7 +144,7 @@ static void check(const uint8_t *src, size_t size, int w, int h, uint32_t expect
   wll_mem mem;
   wll_mem_init(&mem, 0);
   mem.budget = 1;
-  assert(qw_vp8_read(&mem, 12, &frame, out, w * 4) == WLL_ERR_LIMIT);
+  assert(qw_vp8_read(&mem, 12, &frame, out, w * 4, NULL) == WLL_ERR_LIMIT);
   assert(!mem.allocated);
   mem.budget = WLL_DEFAULT_MAX_WORKSPACE_BYTES;
   mem.exceeded = 0;
@@ -152,11 +152,11 @@ static void check(const uint8_t *src, size_t size, int w, int h, uint32_t expect
   const size_t cuts[] = {0, 9, 10, size / 2, size - 12};
   for (size_t i = 0; i < sizeof(cuts) / sizeof(*cuts); ++i) {
     frame.size = cuts[i];
-    assert(qw_vp8_read(&mem, 12, &frame, out, w * 4) == WLL_ERR_INVALID_DATA);
+    assert(qw_vp8_read(&mem, 12, &frame, out, w * 4, NULL) == WLL_ERR_INVALID_DATA);
     assert(!mem.allocated);
   }
   frame.size = size;
-  assert(qw_vp8_read(&mem, 12, &frame, out, w * 4) == WLL_OK);
+  assert(qw_vp8_read(&mem, 12, &frame, out, w * 4, NULL) == WLL_OK);
   assert(!mem.allocated);
   free(out);
 }

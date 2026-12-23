@@ -250,6 +250,22 @@ static wll_status prepare(wll_decoder *d, const uint8_t *data, size_t size,
   return WLL_OK;
 }
 
+#ifndef QUICKWEBP_NO_LOSSY
+typedef struct {
+  wll_mem *m;
+  const qw_frame *f;
+  uint8_t *mask;
+  int jobs;
+} ReadMask;
+
+static wll_status read_mask(void *context) {
+  ReadMask *r = context;
+  const qw_frame *f = r->f;
+  return qw_opacity_read(r->m, r->jobs, f->alpha, f->alpha_size, r->mask,
+                         f->width, f->height);
+}
+#endif
+
 static wll_status render(wll_decoder *d, const qw_frame *f, uint8_t *dst,
                          size_t stride) {
   wll_mem *m = &d->mem;
@@ -266,12 +282,37 @@ static wll_status render(wll_decoder *d, const qw_frame *f, uint8_t *dst,
   (void)h;
   return WLL_ERR_UNSUPPORTED;
 #else
-  if (!f->alpha) return qw_vp8_read(m, jobs, f, dst, stride);
-  uint8_t *mask = wll_mem_alloc(m, (size_t)w * h);
+  if (!f->alpha) return qw_vp8_read(m, jobs, f, dst, stride, NULL);
+  const size_t n = (size_t)w * h;
+  /* A raw plane needs neither a copy nor scratch storage. Ignore the
+   * reserved high bits and allow preprocessing values 0 and 1. */
+  if (f->alpha_size > n && !(f->alpha[0] & 0x2f)) {
+    qw_alpha alpha = {.plane = f->alpha + 1};
+    return qw_vp8_read(m, jobs, f, dst, stride, &alpha);
+  }
+  uint8_t *mask = wll_mem_alloc(m, n);
   if (!mask) return WLL_ERR_OUT_OF_MEMORY;
-  wll_status st = qw_opacity_read(m, jobs, f->alpha, f->alpha_size, mask, w, h);
-  if (!st) st = qw_vp8_read(m, jobs, f, dst, stride);
-  if (!st) qw_opacity_merge(jobs, mask, w, h, dst, stride);
+  ReadMask task = {m, f, mask, jobs};
+  qw_alpha alpha = {.plane = mask};
+  int color_jobs = jobs;
+  wll_status st = WLL_OK;
+#ifndef QUICKWEBP_NO_THREADS
+  if (jobs > 1 && n >= 16384 && !m->skip_optional) {
+    /* The common ALPH decoder writes green directly into the mask.
+     * Reserve one worker for it and leave the rest for color. */
+    task.jobs = 1;
+    color_jobs -= task.jobs;
+    alpha.load = read_mask;
+    alpha.context = &task;
+  } else
+#endif
+  {
+    /* On the tight-budget retry only one set of scratch buffers is live. */
+    st = read_mask(&task);
+  }
+  if (!st) st = qw_vp8_read(m, color_jobs, f, dst, stride, &alpha);
+  if (!st && alpha.pending)
+    qw_opacity_merge(jobs, mask, w, alpha.pending, dst, stride);
   wll_mem_free(m, mask);
   return st;
 #endif

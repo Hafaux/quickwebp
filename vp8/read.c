@@ -39,6 +39,9 @@ typedef struct {
   ColorRows *convert;
 #endif
   Table *tables;
+  qw_alpha *alpha;
+  wll_status alpha_status;
+  atomic_int alpha_ready, pending;
   int width, height, pitch, cols, capacity;
   int start, rows, fused;
   uint8_t *out;
@@ -151,13 +154,26 @@ static inline void finish_block(Planes p, Planes next, int pitch, int x, int col
   if (x + 1 == cols) memset(next.y + cols * 16, next.y[cols * 16 - 1], 4);
 }
 
-static void emit(const Band *b, int y) {
+static void emit(Band *b, int y) {
   const int start = 16 * (b->start + y);
 #ifdef QUICKWEBP_X86_DISPATCH
   ColorRows *color_rows = b->convert;
 #endif
+  const uint8_t *alpha = NULL;
+  if (b->alpha) {
+    if (atomic_load_explicit(&b->alpha_ready, memory_order_acquire)) {
+      alpha = b->alpha->plane + start * b->width;
+    } else {
+      /* Keep moving while the mask is being decoded. Row 16k is
+       * exported by the preceding group of rows. */
+      int last = qw_min(start + 17, b->height);
+      int old = atomic_load_explicit(&b->pending, memory_order_relaxed);
+      while (old < last && !atomic_compare_exchange_weak_explicit(
+          &b->pending, &old, last, memory_order_relaxed, memory_order_relaxed)) {}
+    }
+  }
   color_rows(picture_at(b, y), b->pitch, b->out + start * b->stride, b->stride,
-             b->width, b->height, start);
+             b->width, b->height, start, alpha);
 }
 
 /* A macroblock without coefficients can omit the filter at internal
@@ -403,8 +419,19 @@ static int decode_band(Band *b, int workers) {
   return !atomic_load_explicit(&b->failed, memory_order_acquire);
 }
 
+#ifndef QUICKWEBP_NO_THREADS
+static void prepare_alpha(void *context) {
+  Band *b = context;
+  b->alpha_status = b->alpha->load(b->alpha->context);
+  if (!b->alpha_status)
+    atomic_store_explicit(&b->alpha_ready, 1, memory_order_release);
+}
+
+static void alpha_done(void *unused) { (void)unused; }
+#endif
+
 wll_status qw_vp8_read(wll_mem *mem, int workers, const qw_frame *frame,
-                       uint8_t *rgba, size_t stride) {
+                       uint8_t *rgba, size_t stride, qw_alpha *alpha) {
   Band band;
   Band *b = &band;
   b->width = frame->width;
@@ -449,6 +476,22 @@ wll_status qw_vp8_read(wll_mem *mem, int workers, const qw_frame *frame,
   if (!accelerator) memset(b->fmt.fast, 0, sizeof(b->fmt.fast));
   atomic_init(&b->prepare, 0);
   atomic_init(&b->ready, 0);
+  /* Color now owns all of its scratch. Until the join below only the
+   * alpha job may use mem, so the two planes share a single budget. */
+  b->alpha = alpha;
+  b->alpha_status = WLL_OK;
+  atomic_init(&b->alpha_ready, alpha && !alpha->load);
+  atomic_init(&b->pending, 0);
+#ifndef QUICKWEBP_NO_THREADS
+  dispatch_queue_t q = NULL;
+  if (alpha && alpha->load) {
+    q = dispatch_queue_create("quickwebp.alpha.read",
+        dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL,
+                                                QOS_CLASS_USER_INITIATED, 0));
+    if (q) dispatch_async_f(q, b, prepare_alpha);
+    else prepare_alpha(b);
+  }
+#endif
   wll_status status = WLL_OK;
   for (b->start = 0; b->start < rows; b->start += b->rows) {
     b->rows = qw_min(b->capacity, rows - b->start);
@@ -458,6 +501,15 @@ wll_status qw_vp8_read(wll_mem *mem, int workers, const qw_frame *frame,
     }
     if (b->start + b->rows < rows) carry(b);
   }
+#ifndef QUICKWEBP_NO_THREADS
+  if (q) {
+    dispatch_sync_f(q, NULL, alpha_done);
+    dispatch_release(q);
+  }
+  if (!status) status = b->alpha_status;
+#endif
+  if (alpha)
+    alpha->pending = atomic_load_explicit(&b->pending, memory_order_relaxed);
   wll_mem_free(mem, accelerator);
   wll_mem_free(mem, memory);
   return status;

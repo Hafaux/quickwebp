@@ -141,7 +141,7 @@ static void convert_rows(void* context, size_t k) {
     int row = qw_max(0, 2 * i - 1), both = i && row + 1 < r->h;
     int a = qw_max(0, i - 1), b = qw_min((r->h - 1) / 2, i);
     row_pair(r->y + row * r->ys, r->ys, r->u + a * r->us, r->v + a * r->us,
-             (b - a) * r->us, r->dst + 4 * r->w * row, 4 * r->w, r->w, both);
+             (b - a) * r->us, r->dst + 4 * r->w * row, 4 * r->w, r->w, both, NULL);
   }
 }
 

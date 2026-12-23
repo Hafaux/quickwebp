@@ -1,4 +1,4 @@
-/* Center-sited 4:2:0 to opaque RGBA. A pair of adjacent chroma rows
+/* Center-sited 4:2:0 to RGBA. A pair of adjacent chroma rows
  * supplies two full-resolution rows. Keep the vertical 3:1 sums intact
  * until the second 3:1 blend so the four-sample sum rounds just once. */
 #ifndef QUICKWEBP_READ_RGBA_H
@@ -12,7 +12,7 @@ typedef struct {
 } Planes;
 
 #ifdef QUICKWEBP_X86_DISPATCH
-typedef void ColorRows(Planes, int, uint8_t *, size_t, int, int, int);
+typedef void ColorRows(Planes, int, uint8_t *, size_t, int, int, int, const uint8_t *);
 ColorRows qw_color_rows_base;
 ColorRows qw_color_rows_sse41;
 ColorRows qw_color_rows_avx2;
@@ -56,7 +56,7 @@ static inline Chroma extend_chroma(Chroma v, int right) {
 
 #ifdef QW_X86_COLOR
 static inline void color16(uint8_t *out, const uint8_t *y, uint8x16_t u, uint8x16_t v,
-                           int n);
+                           int n, const uint8_t *alpha);
 #else
 /* Fixed-point limited-range BT.601. Each product is truncated before
  * summation. The blue slope uses u * (32768 + 282) to fit signed lanes. */
@@ -80,12 +80,16 @@ static inline uint8x8x3_t rgb8(uint8x8_t y, uint8x8_t u, uint8x8_t v) {
 }
 
 static inline void color16(uint8_t *out, const uint8_t *y, uint8x16_t u, uint8x16_t v,
-                           int n) {
+                           int n, const uint8_t *alpha) {
   uint8x8x3_t a = rgb8(vld1_u8(y), vget_low_u8(u), vget_low_u8(v));
   uint8x8x3_t b = rgb8(vld1_u8(y + 8), vget_high_u8(u), vget_high_u8(v));
   uint8x16x4_t rgba;
   for (int i = 0; i < 3; ++i) rgba.val[i] = vcombine_u8(a.val[i], b.val[i]);
   rgba.val[3] = vdupq_n_u8(255);
+  if (alpha) {
+    if (n >= 16) rgba.val[3] = vld1q_u8(alpha);
+    else memcpy(&rgba.val[3], alpha, (size_t)n);
+  }
   if (__builtin_expect(n >= 16, 1)) {
     vst4q_u8(out, rgba);
   } else {
@@ -98,7 +102,8 @@ static inline void color16(uint8_t *out, const uint8_t *y, uint8x16_t u, uint8x1
 #endif
 
 static void row_pair(const uint8_t *y, int pitch, const uint8_t *u, const uint8_t *v,
-                     int uv_step, uint8_t *out, size_t stride, int width, int both) {
+                     int uv_step, uint8_t *out, size_t stride, int width, int both,
+                     const uint8_t *alpha) {
   const int count = (width + 1) / 2;
   Chroma cu = vertical_mix(u, u + uv_step, count);
   Chroma cv = vertical_mix(v, v + uv_step, count);
@@ -110,10 +115,10 @@ static void row_pair(const uint8_t *y, int pitch, const uint8_t *u, const uint8_
     Chroma nv = t < count ? vertical_mix(v + t, v + uv_step + t, count - t)
                           : extend_chroma(cv, 1);
     color16(out + x * 4, y + x, horizontal_mix(pu.a, cu.a, nu.a),
-            horizontal_mix(pv.a, cv.a, nv.a), width - x);
+            horizontal_mix(pv.a, cv.a, nv.a), width - x, alpha ? alpha + x : NULL);
     if (both)
       color16(out + stride + x * 4, y + pitch + x, horizontal_mix(pu.b, cu.b, nu.b),
-              horizontal_mix(pv.b, cv.b, nv.b), width - x);
+              horizontal_mix(pv.b, cv.b, nv.b), width - x, alpha ? alpha + width + x : NULL);
     pu = cu;
     pv = cv;
     cu = nu;
@@ -123,14 +128,14 @@ static void row_pair(const uint8_t *y, int pitch, const uint8_t *u, const uint8_
 
 /* Row 16k is paired with row 16k-1, except at the top. */
 static inline void color_rows(Planes p, int pitch, uint8_t *out, size_t stride,
-                              int width, int height, int start) {
+                              int width, int height, int start, const uint8_t *alpha) {
   int rows = height - start, half = pitch / 2;
-  if (!start) row_pair(p.y, pitch, p.u, p.v, 0, out, stride, width, 0);
+  if (!start) row_pair(p.y, pitch, p.u, p.v, 0, out, stride, width, 0, alpha);
   for (int i = 1; i < 16 && i < rows; i += 2) {
     int uv = (i / 2) * half;
     int both = i + 1 < rows;
     row_pair(p.y + i * pitch, pitch, p.u + uv, p.v + uv, both ? half : 0,
-             out + i * stride, stride, width, both);
+             out + i * stride, stride, width, both, alpha ? alpha + i * width : NULL);
   }
 }
 #endif

@@ -18,8 +18,18 @@ typedef struct {
 } qw_frame;
 
 wll_status qw_parse(const uint8_t *data, size_t size, qw_frame *frame);
+
+/* A caller may supply a ready alpha plane, or a job to fill it during
+ * color decoding. Only the first pending rows need a separate merge. */
+typedef struct {
+  const uint8_t *plane;
+  wll_status (*load)(void *context);
+  void *context;
+  int pending;
+} qw_alpha;
+
 wll_status qw_vp8_read(wll_mem *mem, int workers, const qw_frame *frame,
-                       uint8_t *rgba, size_t stride);
+                       uint8_t *rgba, size_t stride, qw_alpha *alpha);
 wll_status qw_vp8l_read(wll_mem *mem, int workers, const qw_frame *frame,
                         uint8_t *rgba, size_t stride);
 wll_status qw_vp8l_mask(wll_mem *mem, int workers, const uint8_t *src, size_t bytes,

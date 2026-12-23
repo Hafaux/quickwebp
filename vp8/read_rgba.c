@@ -39,14 +39,14 @@ static inline ColorLane channel(ColorLane a, ColorLane b, ColorLane bias) {
   return QW_COLOR(srli_epi16)(positive, 6);
 }
 
-static inline void store_color(uint8_t *out, ColorLane y, ColorLane u, ColorLane v) {
+static inline void store_color(uint8_t *out, ColorLane y, ColorLane u, ColorLane v, ColorLane a) {
   ColorLane luma = product(y, 19077);
   ColorLane r = channel(luma, product(v, 26149), QW_COLOR(set1_epi16)(14234));
   ColorLane g = channel(luma, QW_COLOR(set1_epi16)(8708),
                         QW_COLOR(add_epi16)(product(u, 6419), product(v, 13320)));
   ColorLane b = channel(luma, product(u, 33050), QW_COLOR(set1_epi16)(17685));
   ColorLane rg = interleave(r, g);
-  ColorLane ba = interleave(b, QW_COLOR(set1_epi16)(255));
+  ColorLane ba = interleave(b, a);
   ColorLane first = QW_COLOR(unpacklo_epi16)(rg, ba);
   ColorLane second = QW_COLOR(unpackhi_epi16)(rg, ba);
 #if defined(__AVX2__)
@@ -62,23 +62,27 @@ static inline void store_color(uint8_t *out, ColorLane y, ColorLane u, ColorLane
 #undef QW_COLOR
 
 static inline void color16(uint8_t *dest, const uint8_t *y, uint8x16_t u,
-                           uint8x16_t v, int n) {
+                           uint8x16_t v, int n, const uint8_t *alpha) {
   uint8_t tail[64];
   uint8_t *out = n >= 16 ? dest : tail;
-  __m128i yy, uu, vv;
+  __m128i yy, uu, vv, aa = _mm_set1_epi8(-1);
+  if (alpha) {
+    if (n >= 16) memcpy(&aa, alpha, 16);
+    else memcpy(&aa, alpha, (size_t)n);
+  }
   memcpy(&yy, y, 16);
   memcpy(&uu, &u, 16);
   memcpy(&vv, &v, 16);
 #if defined(__AVX2__)
   store_color(out, _mm256_slli_epi16(_mm256_cvtepu8_epi16(yy), 8),
               _mm256_slli_epi16(_mm256_cvtepu8_epi16(uu), 8),
-              _mm256_slli_epi16(_mm256_cvtepu8_epi16(vv), 8));
+              _mm256_slli_epi16(_mm256_cvtepu8_epi16(vv), 8), _mm256_cvtepu8_epi16(aa));
 #else
   __m128i zero = _mm_setzero_si128();
   store_color(out, _mm_unpacklo_epi8(zero, yy), _mm_unpacklo_epi8(zero, uu),
-              _mm_unpacklo_epi8(zero, vv));
+              _mm_unpacklo_epi8(zero, vv), _mm_unpacklo_epi8(aa, zero));
   store_color(out + 32, _mm_unpackhi_epi8(zero, yy), _mm_unpackhi_epi8(zero, uu),
-              _mm_unpackhi_epi8(zero, vv));
+              _mm_unpackhi_epi8(zero, vv), _mm_unpackhi_epi8(aa, zero));
 #endif
   if (n < 16) memcpy(dest, tail, n * 4);
 }
@@ -86,7 +90,7 @@ static inline void color16(uint8_t *dest, const uint8_t *y, uint8x16_t u,
 
 #ifdef QW_COLOR_ROWS
 void QW_COLOR_ROWS(Planes p, int pitch, uint8_t *out, size_t stride, int width,
-                   int height, int start) {
-  color_rows(p, pitch, out, stride, width, height, start);
+                   int height, int start, const uint8_t *alpha) {
+  color_rows(p, pitch, out, stride, width, height, start, alpha);
 }
 #endif

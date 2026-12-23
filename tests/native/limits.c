@@ -50,7 +50,7 @@ static unsigned exercise(int dense, int jobs, int compare) {
   assert(!frame.lossless && !frame.alpha && frame.width == W && frame.height == H);
   unsigned p0 = header(frame.image);
   assert(p0 && p0 < header_limit);
-  assert(qw_vp8_read(&mem, jobs, &frame, decoded, 4 * W) == WLL_OK);
+  assert(qw_vp8_read(&mem, jobs, &frame, decoded, 4 * W, NULL) == WLL_OK);
   for (int i = 3; i < N; i += 4) assert(decoded[i] == 255);
   if (compare) assert(!memcmp(decoded, original, N));
   else memcpy(original, decoded, N);
