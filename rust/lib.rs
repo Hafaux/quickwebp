@@ -1,8 +1,8 @@
 //! Raw bindings to [QuickWebP](https://github.com/Hafaux/quickwebp).
 //!
 //! Names and behavior match `native/wll.h`. Pixels are straight RGBA with
-//! eight bits per channel. Enable `alloc` for the safe `Encoder` wrapper
-//! that writes directly into a `Vec<u8>` using [`wll_encoder_encode_to`].
+//! eight bits per channel. The `alloc` feature includes a safe `Encoder`
+//! and, with `decode`, a safe `Decoder`. Both can append to a `Vec<u8>`.
 //!
 //! Encoding with a codec whose Cargo feature is off returns
 //! [`WLL_ERR_UNSUPPORTED`]. Decoding functions need the `decode` feature.
@@ -271,4 +271,12 @@ extern crate alloc;
 #[cfg(feature = "alloc")]
 mod encoder;
 #[cfg(feature = "alloc")]
-pub use encoder::{Encoder, Format, WebpError};
+pub use encoder::{Encoder, Format};
+#[cfg(feature = "alloc")]
+mod error;
+#[cfg(feature = "alloc")]
+pub use error::WebpError;
+#[cfg(all(feature = "alloc", feature = "decode"))]
+mod decoder;
+#[cfg(all(feature = "alloc", feature = "decode"))]
+pub use decoder::Decoder;

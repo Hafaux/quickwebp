@@ -1,8 +1,10 @@
 //! Builds the static codec with the CMake project at the repository root.
 
+use std::collections::hash_map::DefaultHasher;
 use std::env;
 use std::ffi::OsString;
 use std::fs;
+use std::hash::{Hash, Hasher};
 use std::path::Path;
 
 const SOURCES: [&str; 7] = [
@@ -64,22 +66,44 @@ fn main() {
         // version that rustc links for.
         env::set_var("MACOSX_DEPLOYMENT_TARGET", "11.0");
     }
-    for name in ["CFLAGS", "CMAKE", "CMAKE_TOOLCHAIN_FILE"] {
-        target_var(name);
+    // Keep dependency files, incremental objects and the optional SIMDe
+    // checkout across source edits. A change of toolchain or flags must
+    // also invalidate CMake's compiler probes.
+    let mut flags = DefaultHasher::new();
+    for name in [
+        "SIMDE_ROOT",
+        "MACOSX_DEPLOYMENT_TARGET",
+        "CARGO_CFG_TARGET_FEATURE",
+    ] {
+        env::var_os(name).hash(&mut flags);
+    }
+    for name in ["CFLAGS", "CMAKE", "AR"] {
+        target_var(name).hash(&mut flags);
+    }
+    let toolchain = target_var("CMAKE_TOOLCHAIN_FILE");
+    toolchain.hash(&mut flags);
+    if let Some(path) = toolchain.filter(|p| Path::new(p).is_file()) {
+        println!("cargo:rerun-if-changed={}", Path::new(&path).display());
+        fs::read(path)
+            .expect("could not read CMake toolchain")
+            .hash(&mut flags);
     }
     let compiler = target_var("CC");
     let generator = target_var("CMAKE_GENERATOR");
+    (&compiler, &generator).hash(&mut flags);
     if msvc {
         use_clang_cl(&mut config, compiler, generator);
     }
 
-    // Compiler checks in an old cache may not fit new flags.
     let out = cargo_var("OUT_DIR");
     let cache = Path::new(&out).join("build");
-    if cache.exists() {
+    let stamp = Path::new(&out).join("quickwebp-toolchain");
+    let signature = flags.finish().to_string();
+    if cache.exists() && fs::read_to_string(&stamp).ok().as_ref() != Some(&signature) {
         fs::remove_dir_all(&cache).expect("could not clear the CMake build folder");
     }
     let prefix = config.build();
+    fs::write(stamp, signature).expect("could not record CMake toolchain");
 
     println!(
         "cargo:include={}",

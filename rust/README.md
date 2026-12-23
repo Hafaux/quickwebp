@@ -1,6 +1,6 @@
 # quickwebp-sys
 
-The crate builds the [QuickWebP](https://github.com/Hafaux/quickwebp) C11 codec in Release mode with CMake and links a static archive. It exposes the [C API](../native/wll.h) and, with the default `alloc` feature, a safe encoder for packed RGBA8.
+The crate builds the [QuickWebP](https://github.com/Hafaux/quickwebp) C11 codec in Release mode with CMake and links a static archive. It exposes the [C API](../native/wll.h) and, with the default `alloc` feature, safe Rust wrappers for encoding and decoding straight RGBA8.
 
 For a batch tool that schedules whole images with Rayon, use this configuration. It includes lossy encoding and compressed transparency. Each encoder uses one thread and the build omits the decoder and standalone lossless encoder.
 
@@ -38,6 +38,25 @@ magick input.png -depth 8 input.rgba
 cargo run --release --example encode -- input.rgba 640 480 output.webp 80
 ```
 
+## Decode into caller storage
+
+Enable both `alloc` and `decode` for the safe decoder. A build tool can enable this just for tests by adding the same dependency under `[dev-dependencies]` with the `decode` feature. Keep the same path or Git revision in both entries.
+
+```rust
+use quickwebp_sys::{Decoder, WebpError};
+
+fn load_sheet(data: &[u8]) -> Result<(u32, u32, Vec<u8>), WebpError> {
+    let mut decoder = Decoder::new()?;
+    let mut rgba = Vec::new();
+    let (width, height) = decoder.decode_into(data, &mut rgba)?;
+    Ok((width, height, rgba))
+}
+```
+
+Reuse the decoder for a batch. `decode_into` appends pixels directly to the vector and leaves existing contents intact on failure. `dimensions` checks the header and the input and pixel limits before reservation. Set positive per-image limits with `set_limits(max_pixels, max_input_bytes, max_workspace_bytes)`.
+
+For a subregion of an existing atlas, pass the slice starting at its top-left pixel to `decode_strided(data, width, height, atlas_stride, &mut pixels[offset..])`. The stride is in bytes. Check that the region fits inside the atlas before calling. The final row needs only the requested pixel bytes. If decoding fails, discard the region.
+
 ## Building
 
 Use Rust 1.81 or later and CMake 3.21 or later with Clang or GCC. The x86-64 build needs [SIMDe 0.8.4](https://github.com/simd-everywhere/simde/tree/v0.8.4). Set `SIMDE_ROOT` to the directory containing `simde/arm/neon.h`, or enable `fetch-simde` when a network download is acceptable.
@@ -51,7 +70,7 @@ Use Rust 1.81 or later and CMake 3.21 or later with Clang or GCC. The x86-64 bui
 | Feature | Default | Effect |
 | --- | --- | --- |
 | `alloc` | On | Safe `Encoder`, `Format` and `WebpError` on top of the raw bindings |
-| `decode` | On | Decode functions for enabled formats |
+| `decode` | On | Decode functions for enabled formats and a safe `Decoder` with `alloc` |
 | `lossless` | On | Standalone VP8L images |
 | `lossy` | On | VP8 images, including alpha |
 | `threads` | On | Parallel image processing |
