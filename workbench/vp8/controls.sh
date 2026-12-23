@@ -12,14 +12,20 @@ if [ ! -f .cache/ref/libwebp.a ] || [ ! -f .cache/stock.dylib ]; then
   echo 'Run workbench/build.sh first.' >&2
   exit 1
 fi
-if [ -f "$src/vp8.txt" ] && ! cmp -s workbench/pins/vp8.txt "$src/vp8.txt"; then
+# The libwebp source archive, extraction and CMake cache are keyed by
+# revision. Refreshing this control can reuse the large video builds.
+other_pins() { awk '$1 != "libwebp"' "$1"; }
+if [ -f "$src/vp8.txt" ] && [ "$(other_pins workbench/pins/vp8.txt)" != "$(other_pins "$src/vp8.txt")" ]; then
   echo 'Pins changed. Use a fresh .work/vp8 directory for this comparison.' >&2
   exit 1
 fi
-cp workbench/pins/vp8.txt "$src/vp8.txt"
 # Include the independently published WPD stills. Use an atomic rename
 # so interrupted downloads and source extractions are not reused.
 while read -r name repo rev sum; do
+  if [ "$name" = libwebp ]; then
+    name="libwebp-$rev"
+    webp=$name
+  fi
   file="$src/$name.tar.gz"
   if [ ! -f "$file" ]; then
     curl -fsSL --retry 3 "https://codeload.github.com/$repo/tar.gz/$rev" -o "$file.part"
@@ -33,12 +39,12 @@ while read -r name repo rev sum; do
   fi
 done < workbench/pins/vp8.txt
 
-cmake -G Ninja -S "$src/libwebp" -B "$out/libwebp-head" -DCMAKE_BUILD_TYPE=Release \
+cmake -G Ninja -S "$src/$webp" -B "$out/$webp" -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_C_FLAGS="-mcpu=native -flto" -DWEBP_BUILD_EXTRAS=OFF \
   -DWEBP_BUILD_ANIM_UTILS=OFF -DWEBP_BUILD_CWEBP=OFF -DWEBP_BUILD_DWEBP=OFF \
   -DWEBP_BUILD_GIF2WEBP=OFF -DWEBP_BUILD_IMG2WEBP=OFF -DWEBP_BUILD_VWEBP=OFF \
   -DWEBP_BUILD_WEBPINFO=OFF -DWEBP_BUILD_WEBPMUX=OFF
-cmake --build "$out/libwebp-head" -j "$jobs" --target webp sharpyuv
+cmake --build "$out/$webp" -j "$jobs" --target webp sharpyuv
 adapter() {
   clang -std=c11 -dynamiclib -Wall -Wextra -Werror -mcpu=native -O3 -flto \
     -I"$1/src" workbench/vp8/controls.c workbench/vp8/quality.c \
@@ -46,7 +52,7 @@ adapter() {
     -o "$out/$3.dylib"
 }
 adapter .cache/libwebp-1.6.0 .cache/ref google
-adapter "$src/libwebp" "$out/libwebp-head" head
+adapter "$src/$webp" "$out/$webp" head
 
 mkdir -p "$out/libvpx-head" "$out/ffmpeg-head"
 (
@@ -79,3 +85,4 @@ clang -O3 -mcpu=native -flto -std=c11 -D_DARWIN_C_SOURCE -DNDEBUG -dynamiclib \
   -o "$out/other.dylib"
 
 PYTHONPATH=workbench:. "${PYTHON:-python3}" -c 'from compare_go import build; print(build())'
+cp workbench/pins/vp8.txt "$src/vp8.txt"

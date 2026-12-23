@@ -1,4 +1,4 @@
-"""Time both latency and cumulative process CPU use on the fixed 96-image sample."""
+"""Time latency and cumulative process CPU use on 96 images or the full QOI set."""
 
 import argparse
 import ctypes as C
@@ -24,6 +24,10 @@ WRITE = (
     "image-webp",
 )
 READ = ("Quick 1", "Quick 2", "Quick auto", "WPD 1", "WPD 2", "WPD auto", "libwebp")
+# The full run revisits the fastest external writers and readers from the
+# original study. Keep the 96-image comparison unchanged for earlier reports.
+FULL_WRITE = ("Fast 1", "Fast auto", "Compact 1", "Compact auto", "WLL Fast")
+FULL_READ = ("Quick 1", "Quick auto", "WPD auto")
 vp, i, n, u64 = C.c_void_p, C.c_int, C.c_size_t, C.c_uint64
 
 
@@ -113,7 +117,7 @@ def trial(fn, image, files, enc, dec, reference, rng):
     return dict(loops=loops, ms=sample)
 
 
-def summarize(rows, seeds):
+def summarize(rows, seeds, writers=WRITE, readers=READ):
     report = {}
     groups = {
         "encode": ("encode",),
@@ -122,7 +126,7 @@ def summarize(rows, seeds):
     }
     for label, inputs in groups.items():
         stats = report[label] = {}
-        for name in WRITE if label == "encode" else READ:
+        for name in writers if label == "encode" else readers:
             totals = []
             for seed in seeds:
                 block = [r for r in rows if r["seed"] == seed]
@@ -146,23 +150,31 @@ def summarize(rows, seeds):
     return report
 
 
-def run(smoke):
+def run(smoke, full=False):
     fn = build()
-    records = m.records("qoi", api=True)
+    records = m.records("qoi", api=not full)
+    writers, readers = (FULL_WRITE, FULL_READ) if full else (WRITE, READ)
     seeds = m.SEEDS[:1] if smoke else m.SEEDS
-    if len(records) != 96:
-        raise ValueError("Incomplete fixed sample")
+    if len(records) != (2821 if full else 96):
+        raise ValueError("Incomplete QOI sample")
     if smoke:
         records = records[:2]
     rows = []
     for seed in seeds:
         rng = random.Random(seed)
-        enc = {k: Implementation(codec(k, True)) for k in WRITE}
-        dec = {k: Implementation(codec(k, False)) for k in READ}
+        enc = {k: Implementation(codec(k, True)) for k in writers}
+        dec = {k: Implementation(codec(k, False)) for k in readers}
         reference = codec("libwebp", False)
-        for rec in m.ordered(records, rng):
+        for i, rec in enumerate(m.ordered(records, rng), 1):
             image, files = m.read(rec)
             item = trial(fn, image, files, enc, dec, reference, rng)
+            if full:
+                kinds = (*EXTERNAL, *m.bench.QUICK_MODES)
+                item["rgba"] = rec["rgba"]
+                item["bytes"] = {k: len(files[k]) for k in kinds}
+                item["sha256"] = {k: m.digest(files[k]) for k in kinds}
+                if i % 256 == 0:
+                    print(seed, i, flush=True)
             rows.append(
                 dict(
                     name=rec["name"],
@@ -174,7 +186,13 @@ def run(smoke):
                 )
             )
         print("Finished seed", seed, flush=True)
-    report = summarize(rows, seeds)
+    report = summarize(rows, seeds, writers, readers)
+    if full:
+        first = {r["name"]: r["sha256"] for r in rows if r["seed"] == seeds[0]}
+        if len(first) != len(records) or any(
+            r["sha256"] != first[r["name"]] for r in rows
+        ):
+            raise ValueError("Lossless streams changed across passes")
     for label in ("encode", "external_decode"):
         for key, record in report[label].items():
             print(
@@ -190,8 +208,18 @@ def run(smoke):
             rounds=m.ROUNDS,
             stats=report,
         )
-        artifact("cpu.json").write_text(json.dumps(meta, indent=2) + "\n")
-        with gzip.open(artifact("cpu.jsonl.gz"), "wt") as f:
+        stem = "cpu-full" if full else "cpu"
+        if full:
+            meta["bytes"] = {
+                k: sum(r["bytes"][k] for r in rows if r["seed"] == seeds[0])
+                for k in rows[0]["bytes"]
+            }
+            meta["hashes"] = {
+                path.name: m.digest(path.read_bytes())
+                for path in (Path(m.bench.stock._name), Path(m.bench.tuned._name))
+            }
+        artifact(stem + ".json").write_text(json.dumps(meta, indent=2) + "\n")
+        with gzip.open(artifact(stem + ".jsonl.gz"), "wt") as f:
             for row in rows:
                 print(json.dumps(row, separators=(",", ":")), file=f)
 
@@ -199,4 +227,10 @@ def run(smoke):
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--smoke", action="store_true")
-    run(p.parse_args().smoke)
+    p.add_argument(
+        "--full",
+        action="store_true",
+        help="Compare with WLL Fast and WPD auto on all 2,821 originals",
+    )
+    args = p.parse_args()
+    run(args.smoke, args.full)
