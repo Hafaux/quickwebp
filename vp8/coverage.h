@@ -14,10 +14,20 @@
  * sample to its missing neighbor, then extend the inner end of each
  * filled pair into the other pair if it is empty. */
 static inline uint8x16_t extend_across(uint8x16_t row, uint8x16_t mask) {
-  const uint8x16_t from = {2, 2, 1, 1, 6, 6, 5, 5, 10, 10, 9, 9, 14, 14, 13, 13};
   uint8x16_t pair = vbslq_u8(mask, row, vrev16q_u8(row));
   uint16x8_t empty = vceqq_u16(vreinterpretq_u16_u8(mask), vdupq_n_u16(0));
-  return vbslq_u8(vreinterpretq_u8_u16(empty), vqtbl1q_u8(pair, from), pair);
+#if defined(__SSE2__) && !defined(__SSSE3__)
+  /* SSE2 lacks a byte shuffle. Spread the two inner samples of each
+   * 32-bit lane into opposite halves without a scalar table lookup. */
+  uint32x4_t p = vreinterpretq_u32_u8(pair);
+  uint32x4_t inner = vorrq_u32(vandq_u32(vshrq_n_u32(p, 16), vdupq_n_u32(255)),
+                               vandq_u32(vshlq_n_u32(p, 8), vdupq_n_u32(255 << 16)));
+  uint8x16_t fill = vreinterpretq_u8_u32(vorrq_u32(inner, vshlq_n_u32(inner, 8)));
+#else
+  const uint8x16_t from = {2, 2, 1, 1, 6, 6, 5, 5, 10, 10, 9, 9, 14, 14, 13, 13};
+  uint8x16_t fill = vqtbl1q_u8(pair, from);
+#endif
+  return vbslq_u8(vreinterpretq_u8_u16(empty), fill, pair);
 }
 
 static inline void extend_down(uint8x16_t p[4], const uint8x16_t mask[4]) {
@@ -50,12 +60,19 @@ static void extend_color(uint8x16_t p[4], const uint8x16_t mask[4]) {
 
   /* A single four-neighbor average softens the joins between extensions.
    * Clamp the taps at each 4x4 boundary, preserving every visible sample. */
-  const uint8x16_t left = {0, 0, 1, 2, 4, 4, 5, 6, 8, 8, 9, 10, 12, 12, 13, 14};
-  const uint8x16_t right = {1, 2, 3, 3, 5, 6, 7, 7, 9, 10, 11, 11, 13, 14, 15, 15};
   uint8x16_t above = p[0];
   for (int i = 0; i < 4; ++i) {
     uint8x16_t row = p[i];
+#if defined(__SSE2__) && !defined(__SSSE3__)
+    uint32x4_t r = vreinterpretq_u32_u8(row);
+    uint32x4_t l = vorrq_u32(vshlq_n_u32(r, 8), vandq_u32(r, vdupq_n_u32(255)));
+    uint32x4_t z = vorrq_u32(vshrq_n_u32(r, 8), vandq_u32(r, vdupq_n_u32(255u << 24)));
+    uint8x16_t h = vhaddq_u8(vreinterpretq_u8_u32(l), vreinterpretq_u8_u32(z));
+#else
+    const uint8x16_t left = {0, 0, 1, 2, 4, 4, 5, 6, 8, 8, 9, 10, 12, 12, 13, 14};
+    const uint8x16_t right = {1, 2, 3, 3, 5, 6, 7, 7, 9, 10, 11, 11, 13, 14, 15, 15};
     uint8x16_t h = vhaddq_u8(vqtbl1q_u8(row, left), vqtbl1q_u8(row, right));
+#endif
     uint8x16_t v = vhaddq_u8(above, p[qw_min(i + 1, 3)]);
     p[i] = vbslq_u8(mask[i], row, vrhaddq_u8(h, v));
     above = row;
