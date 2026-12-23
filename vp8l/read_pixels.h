@@ -94,7 +94,16 @@ static inline void prefix_row(uint32_t *p, int n, uint32_t previous) {
   for (; x < n; ++x) p[x] = previous = add_pixel(previous, p[x]);
 }
 
+static inline int all_zero(const uint32_t *p, int width);
+
 static inline void predict_run(uint32_t *row, int w, int x, int end, unsigned m) {
+  /* Both Select and the clamped gradient reduce to the top value
+   * when the left pixel matches the top-left neighbor. */
+  if ((m == 11 || m == 12) && end - x >= 16 && row[x - 1] == row[x - 1 - w] &&
+      all_zero(row + x, end - x)) {
+    memcpy(row + x, row + x - w, (size_t)(end - x) * 4);
+    return;
+  }
   if (m == 1) {
     prefix_row(row + x, end - x, row[x - 1]);
     return;
@@ -164,7 +173,32 @@ static inline uint32x4_t distance4(uint8x16_t a, uint8x16_t b) {
 /* Select depends only on earlier diagonals. Skewing the inputs gives
  * four independent pixels per vector. Several vectors progress together
  * so each bottom lane can pass its previous value to the next vector. */
-enum { DIAGS = 3 };
+enum { DIAGS = 3, SELECT_CHUNK = 64 };
+
+static inline int skip_diagonal(uint32_t *p, int w, int vectors,
+                                uint32x4_t *left, uint32x4_t *corner) {
+  uint32x4_t diff = vdupq_n_u32(0);
+  for (int i = 0; i < vectors; ++i)
+    diff = vorrq_u32(diff, veorq_u32(left[i], corner[i]));
+  if (vmaxvq_u32(diff)) return 0;
+  for (int r = 0; r < 4 * vectors; ++r)
+    if (!all_zero(p + r * (w - 1), SELECT_CHUNK)) return 0;
+  /* Each diagonal starts from an already reconstructed pixel and the
+   * preceding row. With a matching top-left and no deltas, Select
+   * resolves to the top without computing channel distances. */
+  for (int r = 0; r < 4 * vectors; ++r) {
+    uint32_t *q = p + r * (w - 1);
+    memcpy(q, q - w, SELECT_CHUNK * 4);
+  }
+  /* The skew at the new edge selects successive top-row pixels
+   * in descending column order. */
+  for (int i = 0; i < vectors; ++i) {
+    uint32x4_t last = vrev64q_u32(vld1q_u32(p - w + SELECT_CHUNK - 4 * (i + 1)));
+    left[i] = corner[i] = vextq_u32(last, last, 2);
+  }
+  return 1;
+}
+
 static inline __attribute__((always_inline)) void select_band(uint32_t *base, int w,
                                                               int length, int vectors,
                                                               int left_edge) {
@@ -184,6 +218,12 @@ static inline __attribute__((always_inline)) void select_band(uint32_t *base, in
   }
   int x = rows;
   for (; x + 4 <= length; x += 4) {
+    if ((x & (SELECT_CHUNK - 1)) == 0 && x + SELECT_CHUNK <= length &&
+        !(base[x] | base[x + SELECT_CHUNK - 1]) &&
+        skip_diagonal(base + x, w, vectors, left, corner)) {
+      x += SELECT_CHUNK - 4;
+      continue;
+    }
     uint32x4x4_t block[DIAGS];
     for (int i = 0; i < vectors; ++i) {
       uint32x4x4_t in;
@@ -306,6 +346,10 @@ static void cross_rows(uint32_t *p, const Transform *t, int first, int h) {
     for (int x = 0; x < width; ++x) {
       uint32_t *v = p + y * width + x;
       uint32_t coeff = map[x >> t->scale];
+      if (!(coeff & 0xffffffu)) {
+        x |= (1 << t->scale) - 1; /* Identity transform for the entire tile. */
+        continue;
+      }
       if (t->scale >= 3 && x + 8 <= width) {
         uint8x8x4_t color = vld4_u8((uint8_t *)v);
         int8x8_t g = vreinterpret_s8_u8(color.val[1]);

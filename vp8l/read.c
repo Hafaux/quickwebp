@@ -27,7 +27,10 @@ typedef struct {
 
 typedef struct {
   Code tree[CODES];
-  Entry *jump;
+  union {
+    Entry *jump;          /* Several green literals per lookup. */
+    uint32_t *blue_alpha; /* Optional suffix for color literals. */
+  };
   uint32_t *rgb;
   unsigned mask, fixed;
 } Group;

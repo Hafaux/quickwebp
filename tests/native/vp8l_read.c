@@ -645,6 +645,58 @@ static void predict(int mode, int w, int h, int gray, int cache) {
   if (cache && mode > 0) bounded_mask();
 }
 
+/* Two variable-depth groups alternate every 32 pixels. Varying blank
+ * margins test Select when the reconstructed edge stays constant and
+ * when a new nonzero residual disrupts that run. */
+static void cutout(void) {
+  begin(W, H);
+  put(1, 6);
+  put(0, 1);
+  fixed(0, 11, 0, 255);
+  put(4, 3);
+  put(3, 3);
+  put(0, 1);
+  simple(0, 1);
+  for (int c = 0; c < 4; ++c) simple(0, -1);
+  for (int y = 0; y < H; y += 32)
+    for (int x = 0; x < W; x += 32) put((x ^ y) >> 5, 1);
+  for (int group = 0; group < 2; ++group) {
+    uint8_t lens[256] = {0};
+    for (int i = 0; i < 14; ++i) lens[i] = i + 1;
+    lens[group ? 254 : 14] = lens[group ? 255 : 15] = 15;
+    for (int i = 0; i < 4; ++i) normal(lens, group ? 256 : 16);
+    simple(0, -1);
+  }
+  unsigned seed = 391;
+  const uint8_t start[] = {0, 0, 0, 255};
+  for (int y = 0; y < H; ++y) {
+    for (int x = 0; x < W; ++x) {
+      const uint8_t *base = y ? pixel(x, y - 1) : x ? pixel(x - 1, y) : start;
+      if (x && y) {
+        const uint8_t *left = pixel(x - 1, y), *corner = pixel(x - 1, y - 1);
+        int score = 0;
+        for (int c = 0; c < 4; ++c)
+          score += abs(left[c] - corner[c]) - abs(base[c] - corner[c]);
+        if (score > 0) base = left;
+      }
+      seed = 1103515245u * seed + 12345;
+      int edge = 2 * abs(y - 127);
+      int active = (x > 145 + edge && x < 640 - edge) || (x == 733 && y == 133);
+      for (int c = 0; c < 4; ++c) {
+        int symbol = active ? (seed >> (16 + 4 * c)) & (x & 1 ? 15 : 3) : 0;
+        put(0x7fff, symbol);
+        if (symbol < 15) put(0, 1);
+        if (((x ^ y) & 32) && symbol >= 14) symbol += 240;
+        int j = c < 2 ? 1 - c : c;
+        pixel(x, y)[j] = base[j] + symbol;
+      }
+    }
+  }
+  check();
+  --frame.size;
+  reject();
+}
+
 static void malformed(void) {
   begin(1, 1);
   put(5, 3);
@@ -668,6 +720,7 @@ static void malformed(void) {
 int main(void) {
   wll_mem_init(&mem, 4 << 20);
   mem.budget = WLL_DEFAULT_MAX_WORKSPACE_BYTES;
+  cutout();
   deep_trees();
   byte_codes();
   almost_bytes();

@@ -8,6 +8,21 @@
 enum { CACHE_HIT = 64, MATCH = 128, LONG_PIXEL = 192 };
 enum { WIDEST = 14, GREEN_WIDTH = 11, ONE_BYTE = (1 << 8) | 8 };
 
+/* A partially resolved literal can always resume before blue. Use
+ * the second half of a wide table to resolve blue and alpha together. */
+static void make_blue_alpha(Group *g, unsigned width) {
+  uint32_t *tail = g->rgb + (1u << width);
+  g->blue_alpha = tail;
+  g->mask = (1u << width) - 1;
+  for (unsigned index = 0; index <= g->mask; ++index) {
+    unsigned bl = lookup(g->tree + BLUE, index);
+    unsigned a = lookup(g->tree + ALPHA, index >> (bl & 255));
+    unsigned n = (bl & 255) + (a & 255);
+    /* The green byte records the consumed bits or a miss flag. */
+    tail[index] = n > width ? 0x8000 : ((a & 0xff00) << 16) | (bl >> 8) | (n << 8);
+  }
+}
+
 static void make_jump(Group *group, unsigned width) {
   const Code *c = group->tree;
   /* Store RGB in three bytes. The most likely alpha symbol is implicit
@@ -15,8 +30,9 @@ static void make_jump(Group *group, unsigned width) {
   unsigned usual = lookup(c + ALPHA, 0);
   group->fixed = (usual & 0xff00) << 16;
   for (unsigned index = 0; index < (1u << width); ++index) {
-    unsigned used = 0, value = 0, kind = 0;
+    unsigned used = 0, value = 0, kind = 0, before_blue = 0;
     for (unsigned j = GREEN; j < ALPHA; ++j) {
+      if (j == BLUE) before_blue = used;
       uint32_t part = lookup(c + j, index >> used);
       unsigned n = part & 255, sym = part >> 8;
       if (used + n > width) {
@@ -38,6 +54,13 @@ static void make_jump(Group *group, unsigned width) {
         used += n;
       else
         kind = LONG_PIXEL + 16 * ALPHA;
+    }
+    /* When only alpha is undecided, rewind blue as well so either
+     * missing channel can be handled by the same suffix lookup. */
+    if (kind == LONG_PIXEL + 16 * ALPHA && group->blue_alpha) {
+      kind = LONG_PIXEL + 16 * BLUE;
+      value &= 0xffff00;
+      used = before_blue;
     }
     group->rgb[index] = (value << 8) | kind | used;
   }
@@ -86,7 +109,10 @@ static void prepare_groups(void *opaque, size_t worker) {
     g->mask = slots - 1;
     if (s->mono)
       make_green(g, depth);
-    else
+    else if (depth >= 13 && g->tree[ALPHA].depth) {
+      make_blue_alpha(g, depth - 1);
+      make_jump(g, depth - 1);
+    } else
       make_jump(g, depth);
   }
 }
@@ -114,6 +140,9 @@ static void prepare(Stream *s, wll_mem *m, int workers, size_t remaining) {
     else if (samples < (1 << 19) && !s->groups->tree[ALPHA].depth)
       depth = qw_min(13, depth);
   }
+  /* A single serial reader can amortize the widest table over a
+   * large image even when long copies hide the cost of literals. */
+  if (!s->mono && workers == 1 && s->count == 1 && samples >= (1 << 19)) depth = WIDEST;
   const unsigned slots = 1u << depth;
   s->storage =
       accelerator(m, (size_t)s->count * slots * (s->mono ? sizeof(Entry) : sizeof(uint32_t)));
@@ -140,9 +169,9 @@ static void prepare(Stream *s, wll_mem *m, int workers, size_t remaining) {
   }
 }
 
-static inline __attribute__((always_inline)) Entry finish_pixel(const Code *c, Entry prefix,
-                                                                uint64_t word, const Bits *b,
-                                                                size_t at) {
+static inline __attribute__((always_inline)) Entry finish_pixel(
+    const Group *group, Entry prefix, uint64_t word, const Bits *b, size_t at) {
+  const Code *c = group->tree;
   unsigned n = prefix.op & 63;
   unsigned v = prefix.value;
   switch ((prefix.op - LONG_PIXEL) >> 6) {
@@ -161,6 +190,11 @@ static inline __attribute__((always_inline)) Entry finish_pixel(const Code *c, E
       __attribute__((fallthrough));
     }
     case BLUE: {
+      if (group->blue_alpha) {
+        uint32_t pair = group->blue_alpha[(word >> n) & group->mask];
+        if (!(pair & 0x8000))
+          return (Entry){n + ((pair >> 8) & 255), v | (pair & 0xff0000ffu)};
+      }
       unsigned blue = lookup(c + BLUE, word >> n);
       n += blue & 255;
       v |= blue >> 8;
@@ -295,7 +329,7 @@ static __attribute__((noinline)) int decode_span(Bits *restrict b, const Stream 
         continue;
       }
       Entry e = full_entry(g, slot);
-      if (e.op >= LONG_PIXEL) e = finish_pixel(g->tree, e, fresh, b, at);
+      if (e.op >= LONG_PIXEL) e = finish_pixel(g, e, fresh, b, at);
       unsigned bits = e.op & 63;
       at += bits;
       word = fresh >> bits;

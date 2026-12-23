@@ -27,7 +27,7 @@ static size_t align_slice(const Bits *b, const Stream *s, size_t target) {
   while (at < target) {
     uint64_t word = look(b, at);
     Entry e = s->mono ? green_symbol(g, word) : full_entry(g, g->rgb[word & g->mask]);
-    if (e.op >= LONG_PIXEL) e = finish_pixel(g->tree, e, word, b, at);
+    if (e.op >= LONG_PIXEL) e = finish_pixel(g, e, word, b, at);
     unsigned bits = e.op & 63;
     at += bits;
     if (e.op >= MATCH) {
@@ -46,7 +46,7 @@ static inline __attribute__((always_inline)) void read_slice(const Bits *b, cons
                                                              size_t target, size_t until,
                                                              int mono) {
   const Group *g = s->groups;
-  const Entry *table = g->jump;
+  const Entry *table = mono ? g->jump : NULL;
   const unsigned mask = g->mask;
   size_t at = align_slice(b, s, target);
   part->first = at;
@@ -78,7 +78,7 @@ static inline __attribute__((always_inline)) void read_slice(const Bits *b, cons
       }
       e = full_entry(g, slot);
     }
-    if (e.op >= LONG_PIXEL) e = finish_pixel(g->tree, e, fresh, b, at);
+    if (e.op >= LONG_PIXEL) e = finish_pixel(g, e, fresh, b, at);
     unsigned bits = e.op & 63;
     word = fresh >> bits;
     at += bits;
