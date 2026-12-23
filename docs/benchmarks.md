@@ -1,5 +1,92 @@
 # Performance and correctness
 
+## Version 0.5 preview
+
+[Measured revision](https://github.com/Hafaux/quickwebp/tree/cac44e46298a5cf0920101405428cb9bc6f5a9f1) · [Numerical results](../evidence/v05-results.json) · [Replay script](../workbench/replay-codec.sh)
+
+These are native, in-memory calls on one 12-core Apple M6 with 16 GiB RAM, macOS 27.2.1 and Apple Clang 21. QuickWebP 0.5 and 0.4.0 were built with `-O3 -mcpu=native -flto`. The times include scheduling, encoding to a complete WebP and freeing the encoded output. Decoders write to an existing buffer. File reads, converting test inputs to RGBA and pixel checks happen outside the timer. Results for shipped portable builds, other CPUs or applications doing their own parallel scheduling may differ.
+
+### Lossy WebP at quality 75
+
+We measured 2,565 [QOI benchmark](https://qoiformat.org/benchmark/) originals with 1,175,271,591 pixels. This is the larger part of the existing [split](../evidence/diagnostic-split.json). During 0.5 development we used this set to check decoder performance and fix prediction ties. Treat these results as a repeat measurement on known inputs. The earlier `reserved` file name is preserved for reproducibility.
+
+Each image used one native call per implementation per round. We shuffled the order of the implementations over three rounds, took the median for each image and summed those medians. QuickWebP used automatic scheduling. The libwebp controls used `thread_level=1` to enable their own threading. CPU seconds sum across the entire process. The [libwebp snapshot](https://github.com/webmproject/libwebp/tree/7dbad401961690e1803006f638add386ac38e6c4) was a Release build with native CPU targeting and LTO.
+
+| Encoder | Elapsed s | CPU s | WebP bytes | RGB PSNR dB | Luma SSIM |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| QuickWebP 0.5 Fast | 0.881 | 4.607 | 102,928,834 | 34.884 | 0.97438 |
+| QuickWebP 0.4 Fast | 1.017 | 5.733 | 102,981,642 | 34.884 | 0.97438 |
+| libwebp method 0 | 10.202 | 12.670 | 111,873,546 | 34.884 | 0.97438 |
+| libwebp method 0, raw alpha | 9.334 | 10.303 | 529,092,048 | 34.884 | 0.97438 |
+| QuickWebP 0.5 Compact | 0.968 | 5.850 | 86,966,698 | 34.953 | 0.97510 |
+| QuickWebP 0.4 Compact | 1.152 | 7.737 | 87,542,922 | 34.953 | 0.97456 |
+| libwebp method 2 | 18.166 | 22.705 | 90,836,396 | 34.701 | 0.97492 |
+| libwebp method 4 | 31.734 | 38.393 | 87,019,834 | 34.745 | 0.97526 |
+
+Fast took 13.41% less time than 0.4 and matched every decoded RGBA byte from libwebp method 0. Compact took 15.98% less time than 0.4. Its total was 0.06% smaller than method 4. Compact's PSNR was higher and its SSIM lower than method 4 on this set. Equal numeric settings do not guarantee equal visual quality.
+
+Relative to the standard libwebp method 0, Fast achieved 11.6× the throughput and used 8.0% fewer bytes. Turning off alpha compression made method 0 faster and increased its output to 529.1 MB. Compared to that configuration, Fast achieved 10.6× its throughput. Compact achieved 32.8× the throughput of method 4.
+
+Each encoder preserved all alpha bytes. QuickWebP's one-worker and automatic outputs were byte-identical. We decoded the files with libwebp 1.6.0 and computed visible RGB PSNR over black and pixel-weighted luma SSIM on non-overlapping 8×8 windows, including partial edges. See the [metrics](../workbench/vp8/quality.c).
+
+A separate 64-image development run capped each codec at **one worker**. Fast took 47.40 ms against 221.84 ms for method 0. Compact took 69.44 ms against 718.14 ms for method 4. We also ran 256 images at qualities 80 and 90 with one worker. Compact was 1.29% smaller than method 4 at 80 and 0.18% larger at 90.
+
+#### Decoding identical lossy files
+
+Each row holds the files fixed across all four decoders. Times are seconds, with automatic workers. The output was checked against libwebp after timing.
+
+| Files from | QuickWebP 0.5 | QuickWebP 0.4 | WPD | libwebp |
+| --- | ---: | ---: | ---: | ---: |
+| QuickWebP 0.5 Fast | 0.874 | 0.949 | 2.896 | 3.234 |
+| QuickWebP 0.5 Compact | 0.828 | 0.949 | 2.441 | 3.016 |
+| libwebp method 0 | 1.985 | 2.180 | 2.912 | 3.497 |
+| libwebp method 4 | 1.640 | 1.831 | 2.464 | 3.247 |
+
+On the 406 images with fewer than 48 macroblocks, 0.5 took about the same time as 0.4 to open libwebp method 0 files. It took an extra 0.34 µs per Fast image, 1.10 µs per Compact image and 1.55 µs per method 4 image. CPU time fell by 16–21% on this group. Averages hide larger differences. On the 90 images with 17–47 macroblocks, elapsed time increased by 9–16% across the four sources.
+
+### Lossless WebP
+
+We used all 2,821 eligible originals. Decoding covers 14,105 WebP files from WLL Fast, libwebp lossless levels 0 and 6, zenwebp and image-webp. All RGBA bytes must match, including RGB under transparent pixels. Both QuickWebP presets must produce identical bytes across worker counts. We sum per-image medians of three timing samples and report the median across three independently shuffled passes. For small inputs, a sample averages up to 12 calls in the paired run and up to 128 calls in the CPU run.
+
+| Operation | 0.5 elapsed s | 0.4 elapsed s | Time change |
+| --- | ---: | ---: | ---: |
+| Fast encode, auto | 0.475 | 0.563 | -15.6% |
+| Fast encode, one worker | 1.512 | 1.510 | +0.2% |
+| Compact encode, auto | 1.258 | 1.398 | -10.0% |
+| Compact encode, one worker | 4.493 | 4.903 | -8.3% |
+| Decode, auto | 11.270 | 11.442 | -1.5% |
+| Decode, one worker | 16.579 | 16.785 | -1.2% |
+
+Fast produced 968,140,006 bytes. That was 0.79% smaller than WLL Fast (975,800,696) and 3.03% larger than libwebp level 0 (939,687,554). Compact produced 786,698,310 bytes, 0.06% smaller than libwebp level 6 (787,192,156). These totals describe the full mix. Individual images can get larger or take longer.
+
+The per-source breakdown matters. On this revision, automatic decoding took 2.5% longer for libwebp level 0 files and 1.9% longer for level 6 files than in 0.4.0. With one worker, decoding image-webp files took 6.1% longer. Several large transparent files with more than 64 prefix groups fell back to serial decoding. Compact with one worker also took 35.6% longer on the 13 web screenshots.
+
+#### Lossless controls
+
+The second run interleaved the same QuickWebP binary and inputs with [WLL](https://github.com/NovelAI/wll/tree/62546cf5a09a7da8af0c5e1b62905c63e504851f) and [WPD](https://github.com/halidecx/wpd/tree/32db2ea1759d2ebf05b6c38bc0d99d84b5876c17). We selected these as the strongest external controls from the earlier study. This run records cumulative CPU use alongside elapsed time. WLL Fast uses one worker.
+
+| Operation | Elapsed s | CPU s |
+| --- | ---: | ---: |
+| QuickWebP Fast, auto | 0.473 | 2.495 |
+| QuickWebP Fast, one worker | 1.529 | 1.529 |
+| QuickWebP Compact, auto | 1.237 | 6.978 |
+| QuickWebP Compact, one worker | 4.468 | 4.467 |
+| WLL Fast | 3.828 | 3.828 |
+| QuickWebP decode, auto | 11.184 | 25.694 |
+| QuickWebP decode, one worker | 16.537 | 16.540 |
+| WPD decode, auto | 19.517 | 25.938 |
+
+### Reproduce the preview
+
+Use the [Apple Silicon prerequisites](../workbench/vp8/README.md#build-the-controls) and a Git checkout containing the `v0.4.0` tag. The script fetches pinned reference sources, builds the controls and a separate 0.4.0 baseline, and creates the input cache. Use an empty results directory with ample free space. The full run can take over an hour.
+
+```sh
+export PYTHON="$PWD/.work/venv/bin/python"
+./workbench/replay-codec.sh .work/check-05
+```
+
+The result includes separate `lossy.html` and `lossless.html` charts, `results.json` and compressed raw timings. To check a saved run using only Python, run `python3 workbench/codec_report.py .work/check-05`. The [workbench guide](../workbench/README.md#where-to-look) explains how to rebuild both charts. This verifies totals, input identities, file sizes, output hashes across runs, and the number of timing rounds.
+
 ## Version 0.4.0
 
 [Interactive results](https://github.com/Hafaux/quickwebp/releases/download/v0.4.0/QuickWebP-results.html) · [Measurements and reproduction tools](https://github.com/Hafaux/quickwebp/releases/download/v0.4.0/QuickWebP-benchmarks.zip) · [Portable runner](../workbench/portable_bench/README.md)

@@ -16,6 +16,8 @@ The [demo](sprites/demo.py) generates these 12 sprites, stores nine sideways and
 
 For this branch, follow the [build guide](docs/build.md) or the [Rust crate guide](rust/README.md). The [static example](docs/build.md#static-embedding) builds just the lossy encoder for applications that already have a worker pool.
 
+On one Apple M6 at quality 75, the median encode times for 2,565 images added up to 0.88 seconds for Fast and 10.20 seconds for libwebp method 0. Fast produced 8% fewer bytes with identical decoded pixels. Both implementations had threading enabled. See the [0.5 measurements](docs/benchmarks.md#version-05-preview) for single-worker results, lossless comparisons and cases where small files took longer to decode.
+
 ### Previous release
 
 The [v0.4.0 downloads](https://github.com/Hafaux/quickwebp/releases/tag/v0.4.0) use the earlier implementation. The native archive includes a PNG-capable command-line program, headers, libraries, Python modules and checks. The wheel installs the Python modules and their libraries without a compiler or extra Python packages.
