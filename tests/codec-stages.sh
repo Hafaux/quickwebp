@@ -7,7 +7,7 @@ check_vp8_stages() {
   check_stage opacity vp8/opacity.c native/mem.c
   check_stage vp8_writer
   check_stage vp8_symbols
-  check_stage vp8_read vp8/read.c native/mem.c
+  check_stage vp8_read native/mem.c
   check_stage limits vp8/analyze.c vp8/convert.c vp8/read.c native/frame.c native/mem.c
 }
 

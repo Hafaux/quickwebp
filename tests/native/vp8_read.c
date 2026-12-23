@@ -9,7 +9,96 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "native/frame.h"
+#include "vp8/read.c"
+
+/* Each run of unchanged flags must accept the last code inside its
+ * interval and reject the first one outside it, for every input width. */
+static void check_updates(void) {
+  const uint8_t pad[64] = {0};
+  for (int type = 0; type < 4; ++type) {
+    const uint8_t *updates = (const uint8_t *)&qw_coeff_update[type];
+    for (int pair = 0; pair < 4; ++pair) {
+      for (unsigned w = 128; w < 256; ++w) {
+        unsigned e = qw_unchanged[4 * type + pair][w - 128];
+        unsigned length = e >> 8, shift = e & 255;
+        assert(length >= 128 && shift < 56);
+        uint64_t edge = (uint64_t)length << (56 - shift);
+        for (unsigned inside = 0; inside < 2; ++inside) {
+          Range r = {pad, pad + sizeof(pad), edge - inside, w, 56, 0};
+          int changed = 0;
+          for (int i = 0; i < 66; ++i)
+            changed |= decision(&r, updates[66 * pair + i]);
+          assert(changed == !inside);
+          if (inside) {
+            assert(r.range == length && r.bits == 56 - (int)shift);
+            assert(r.value == (edge - 1) << shift);
+          }
+        }
+      }
+    }
+  }
+}
+
+static void check_empty_groups(void) {
+  uint16_t entries[128];
+  for (int count = 8; count <= 16; count += 8) {
+    for (unsigned p = 220; p <= 255; ++p) {
+      empty_table(entries, p, count);
+      for (unsigned w = 128; w < 256; ++w) {
+        unsigned width = w, bits = 0;
+        for (int i = 0; i < count; ++i) {
+          width = 1 + (((width - 1) * p) >> 8);
+          while (width < 128) {
+            width *= 2;
+            bits++;
+          }
+        }
+        assert(entries[w - 128] == ((width << 8) | bits));
+      }
+    }
+  }
+}
+
+/* Compare the packed coefficient tables to individual binary decisions.
+ * Testing the final coefficient isolates one token. */
+static void check_prefix(void) {
+  const uint8_t pad[64] = {0};
+  Format fmt = {0};
+  Table tab;
+  const Step q = {3, 7};
+  fmt.fast[1][0] = fmt.fast[1][15] = &tab;
+  for (int t = 0; t < 4; ++t) {
+    for (int band = 0; band < 8; ++band) {
+      memcpy(fmt.prob[1][15], qw_coeff_default[t][band], 33);
+      prepare_table(&tab, fmt.prob[1][15], 0);
+      for (int ctx = 0; ctx < 3; ++ctx) {
+        for (unsigned w = 128; w < 256; ++w) {
+          const Prefix *item = &tab.state[128 * ctx + w - 128];
+          uint64_t edge[] = {
+              (uint64_t)(item->end >> 24) << 56,
+              (uint64_t)(item->zero >> 16) << 48,
+              (uint64_t)(item->sign >> 8) << 40,
+              (uint64_t)(item->unit >> 8) << 40,
+              (uint64_t)w << 56,
+          };
+          for (int i = 0; i < 5; ++i) {
+            for (int j = 0; j < 2; ++j) {
+              uint64_t code = edge[i] - j;
+              if ((code >> 56) >= w) continue;
+              Range a = {pad, pad + sizeof(pad), code, w, 56, 0}, b = a;
+              int16_t fast[16] = {0}, slow[16] = {0};
+              int n = read_coeff(&a, &fmt, 1, fast, q, 15, ctx);
+              int ref = read_slow(&b, fmt.prob[1], slow, q, 15, ctx, 0);
+              assert(n == ref && !memcmp(fast, slow, sizeof(slow)));
+              assert(a.range == b.range && a.value == b.value);
+              assert(a.bits == b.bits && a.next == b.next && !a.error && !b.error);
+            }
+          }
+        }
+      }
+    }
+  }
+}
 
 /* A gradient with a blue disk. Pillow 13, quality 71, method 6. */
 static const uint8_t disk[] =
@@ -162,10 +251,13 @@ static void check(const uint8_t *src, size_t size, int w, int h, uint32_t expect
 }
 
 int main(void) {
+  check_updates();
+  check_empty_groups();
+  check_prefix();
   check(sparse, sizeof(sparse) - 1, 129, 129, UINT32_C(0x3d4428c2));
   check(disk, sizeof(disk) - 1, 35, 49, UINT32_C(0xd727bd64));
   check(tiles, sizeof(tiles) - 1, 193, 241, UINT32_C(0xd30d84aa));
   check(short_row, sizeof(short_row) - 1, 37, 3, UINT32_C(0x1c7b05b4));
-  puts("Verified VP8 color, partitions, row boundaries, limits and recovery.");
+  puts("Verified VP8 probability tables, color, partitions, row boundaries and limits.");
   return 0;
 }

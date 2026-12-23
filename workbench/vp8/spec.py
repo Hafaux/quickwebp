@@ -37,6 +37,21 @@ def initializer(values, shape, indent=0):
     return "{\n" + "".join(spaces + "  " + row + ",\n" for row in rows) + spaces + "}"
 
 
+def unchanged_bands(probabilities):
+    """Compose the zero branches of 66 update flags for two adjacent bands."""
+    for pos in range(0, len(probabilities), 66):
+        group = probabilities[pos : pos + 66]
+        for width in range(128, 256):
+            shift = 0
+            for p in group:
+                width = 1 + ((width - 1) * p >> 8)
+                while width < 128:
+                    width <<= 1
+                    shift += 1
+            assert 128 <= width < 256 and shift < 56
+            yield (width << 8) | shift
+
+
 def generate(path):
     raw = path.read_bytes().replace(b"\r\n", b"\n")
     if (
@@ -78,6 +93,15 @@ def generate(path):
         print(
             f"static const uint{size}_t qw_{name}{dims} = {initializer(values, shape)};\n"
         )
+        if name == "coeff_update":
+            runs = list(unchanged_bands(values))
+            print(
+                "/* Derived no-update intervals. High byte is width, low byte is shift. */"
+            )
+            print(
+                "static const uint16_t qw_unchanged[16][128] = "
+                f"{initializer(runs, (16, 128))};\n"
+            )
     print("#endif")
 
 

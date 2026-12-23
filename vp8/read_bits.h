@@ -39,7 +39,7 @@ static inline __attribute__((always_inline)) void refill(Range *r) {
 static inline __attribute__((always_inline)) unsigned decision(Range *r, unsigned p) {
   if (__builtin_expect(r->bits < 0, 0)) refill(r);
   const unsigned length = r->range;
-  const unsigned pivot = 1 + (((length - 1) * p) >> 8);
+  const unsigned pivot = ((length - 1) * p + 256) >> 8;
   const uint64_t base = (uint64_t)pivot << 56;
   const int right = r->value >= base;
   if (right) {
@@ -223,17 +223,44 @@ static void prepare_plane(Format *fmt, Table *tables, int t) {
 /* With no explicit skip flags, a blank plane still needs an end-of-block
  * symbol in every square. Starting from zero neighbour contexts, every
  * such symbol takes the same left branch. Compose these nested intervals
- * once per frame, storing the final normalized range and total shift. */
+ * once per frame, storing the final normalized range and total shift.
+ * The caller requires p >= 220, so one shift always suffices per step. */
 static void empty_table(uint16_t *table, unsigned p, int count) {
-  for (int i = 0; i < 128; i++) {
-    unsigned length = i + 128, shift = 0;
+  static const uint16_t base[8] = {128, 129, 130, 131, 132, 133, 134, 135};
+  const uint16x8_t one = vdupq_n_u16(1);
+  for (int i = 0; i < 128; i += 8) {
+    uint16x8_t width = vaddq_u16(vld1q_u16(base), vdupq_n_u16(i));
+    uint16x8_t shift = vdupq_n_u16(0);
     for (int j = 0; j < count; j++) {
-      unsigned pivot = 1 + (((length - 1) * p) >> 8);
-      unsigned bits = __builtin_clz(pivot) - 24;
-      length = pivot << bits;
-      shift += bits;
+      uint16x8_t prod = vmulq_n_u16(vsubq_u16(width, one), p);
+      uint16x8_t part = vsraq_n_u16(one, prod, 8);
+      uint16x8_t small = vcltq_u16(part, vdupq_n_u16(128));
+      width = vaddq_u16(part, vandq_u16(part, small));
+      shift = vsubq_u16(shift, small);
     }
-    table[i] = (uint16_t)((length << 8) | shift);
+    vst1q_u16(table + i, vorrq_u16(shift, vshlq_n_u16(width, 8)));
+  }
+}
+
+/* A plane has eight bands of 33 coefficient probabilities. A whole
+ * pair of bands often keeps its defaults. The interval for 66 left
+ * branches starts at zero, so a single comparison recognizes that
+ * path. Read flags individually on any change or near the input end. */
+static void coefficient_updates(Range *r, int type, uint8_t prob[264]) {
+  const uint8_t *updates = (const uint8_t *)&qw_coeff_update[type];
+  memcpy(prob, qw_coeff_default[type], 264);
+  for (int pair = 0; pair < 4; ++pair) {
+    unsigned entry = qw_unchanged[type * 4 + pair][r->range - 128];
+    unsigned width = entry >> 8;
+    int shift = (uint8_t)entry;
+    if (r->bits >= shift && r->value < ((uint64_t)width << (56 - shift))) {
+      r->bits -= shift;
+      r->value <<= shift;
+      r->range = width;
+    } else {
+      for (int i = pair * 66; i < (pair + 1) * 66; ++i)
+        if (decision(r, updates[i])) prob[i] = (uint8_t)literal(r, 8);
+    }
   }
 }
 
@@ -299,17 +326,10 @@ static int partition_header(Format *fmt, const qw_frame *frame) {
   }
   (void)decision(&r, 128); /* Refresh entropy probabilities after this frame. */
   for (int t = 0; t < 4; ++t) {
-    uint8_t prob[8][3][11];
-    for (int b = 0; b < 8; ++b) {
-      for (int c = 0; c < 3; ++c) {
-        for (int i = 0; i < 11; ++i)
-          prob[b][c][i] = decision(&r, qw_coeff_update[t][b][c][i])
-                              ? literal(&r, 8)
-                              : qw_coeff_default[t][b][c][i];
-      }
-    }
+    uint8_t prob[264];
+    coefficient_updates(&r, t, prob);
     for (int i = 0; i < 16; ++i)
-      memcpy(fmt->prob[t][i], prob[bands[i]], sizeof(prob[0]));
+      memcpy(fmt->prob[t][i], prob + 33 * bands[i], sizeof(fmt->prob[t][i]));
   }
   fmt->skip = decision(&r, 128) ? literal(&r, 8) : -1;
   /* The run check pays off when the initial EOB is very likely. */
@@ -426,10 +446,19 @@ static inline __attribute__((always_inline)) int lookahead(Range *r) {
   return 1;
 }
 
+/* Compare the high bits directly with a packed table entry. Setting
+ * the corresponding low bits of the code to ones makes an exact tie
+ * fall on the right, regardless of the entry's shift/range metadata.
+ * The processor can prepare the code while the table load is pending. */
+static inline int below(uint64_t code, uint32_t entry, unsigned bits) {
+  const uint32_t suffix = (UINT32_C(1) << (32 - bits)) - 1;
+  return ((uint32_t)(code >> 32) | suffix) < entry;
+}
+
 static inline __attribute__((always_inline)) unsigned larger_value(
     Range *r, const uint8_t *p, const Larger *item) {
   uint64_t v = r->value;
-  if ((v >> 56) >= (item->category >> 24)) {
+  if (!below(v, item->category, 8)) {
     int shift = (uint8_t)item->category;
     r->value = (v - ((uint64_t)(item->category >> 24) << 56)) << shift;
     r->bits -= shift;
@@ -438,7 +467,7 @@ static inline __attribute__((always_inline)) unsigned larger_value(
   }
   uint64_t two = (uint64_t)(item->two >> 16) << 48;
   uint64_t three = (uint64_t)(item->three >> 8) << 40;
-  int is_two = v < two, is_four = v >= three;
+  int is_two = below(v, item->two, 16), is_four = (uint32_t)(v >> 32) >= item->three;
   uint64_t start = is_four ? three : two;
   unsigned choice = is_four ? item->tail : item->tail >> 16;
   choice = is_two ? item->two : choice;
@@ -452,86 +481,95 @@ static inline __attribute__((always_inline)) unsigned larger_value(
 
 /* Return the number of positions before EOB, including an omitted DC.
  * A zero token rules out EOB at the next position. */
-static __attribute__((noinline)) int read_slow(Range *r,
+static __attribute__((noinline)) int read_slow(Range *reader,
                                                const uint8_t prob[16][3][11],
                                                int16_t *out, Step q, int pos,
                                                int context, int first) {
+  Range r = *reader;
   for (;;) {
     const uint8_t *p = prob[pos][context];
-    if ((context || pos == first) && !decision(r, p[0])) return pos;
-    while (!decision(r, p[1])) {
-      if (++pos == 16) return pos;
+    if ((context || pos == first) && !decision(&r, p[0])) break;
+    while (!decision(&r, p[1])) {
+      if (++pos == 16) goto done;
       p = prob[pos][0];
     }
-    const int big = decision(r, p[2]);
-    const int val = big ? (int)magnitude(r, p) : 1;
-    out[zigzag[pos]] = (int16_t)(sign_value(r, val) * (pos ? q.ac : q.dc));
-    if (++pos == 16) return pos;
+    const int big = decision(&r, p[2]);
+    const int val = big ? (int)magnitude(&r, p) : 1;
+    out[zigzag[pos]] = (int16_t)(sign_value(&r, val) * (pos ? q.ac : q.dc));
+    if (++pos == 16) break;
     context = big + 1;
   }
+done:
+  *reader = r;
+  return pos;
 }
 
 /* Switch to individual binary decisions near the end of a partition. */
-static int read_coeff(Range *reader, const Format *fmt, int type, int16_t *out,
-                      Step q, int pos, int context) {
+static __attribute__((noinline)) int read_table(
+    Range *reader, const Format *fmt, int type, int16_t *out, Step q, int pos, int context) {
   Range r = *reader;
-  if (fmt->fast[type][0]) {
-    /* The low seven bits are range - 128, the rest are the context.
-     * For context one the slot is simply the normalized range. */
-    unsigned slot = (context << 7) + r.range - 128;
-    while (lookahead(&r)) {
-      const Table *tab = fmt->fast[type][pos];
-      const Prefix *item = &tab->state[slot];
-      uint64_t v = r.value;
-      if ((v >> 56) < (item->end >> 24)) {
-        int shift = item->end & 7;
-        r.value = v << shift;
-        r.bits -= shift;
-        r.range = (uint8_t)(item->end >> 16);
-        goto done;
-      }
-      int value;
-      if ((v >> 40) < (item->unit >> 8)) {
-        uint64_t sign = (uint64_t)(item->sign >> 8) << 40;
-        unsigned positive = v < sign;
-        uint64_t start = (uint64_t)(item->zero >> 16) << 48;
-        int nz = (v >> 48) >= (item->zero >> 16);
-        uint64_t base =
-            nz ? (positive ? start : sign) : (uint64_t)(item->end >> 24) << 56;
-        int shift = nz ? (uint8_t)item->end >> 3 : (uint8_t)item->zero;
-        r.value = (v - base) << shift;
-        r.bits -= shift;
-        /* The two sign intervals get the even neighbours of the
-         * pre-sign range, rounded up for a positive coefficient. */
-        slot = nz ? ((item->end >> 8) + positive) & 254 : (item->zero >> 8) & 127;
-        value = nz ? (positive ? 1 : -1) : 0;
-      } else {
-        int shift = (uint8_t)item->sign;
-        /* If the second lookup would overrun the partition, rewind
-         * to individual decisions by leaving this token unconsumed. */
-        if (r.bits - shift < 16 && r.end - r.next < 8) break;
-        r.value = (v - ((uint64_t)(item->unit >> 8) << 40)) << shift;
-        r.bits -= shift;
-        r.range = (uint8_t)item->unit;
-        (void)lookahead(&r);
-        value = larger_value(&r, fmt->prob[type][pos][slot >> 7], &tab->more[slot]);
-        value = sign_value(&r, value);
-        slot = 128 + r.range;
-      }
-      out[zigzag[pos]] = (int16_t)(value * (pos ? q.ac : q.dc));
-      if (++pos == 16) {
-        r.range = 128 + (slot & 127);
-        goto done;
-      }
+  /* The low seven bits are range - 128, the rest are the context.
+   * For context one the slot is simply the normalized range. */
+  unsigned slot = (context << 7) + r.range - 128;
+  while (lookahead(&r)) {
+    const Table *tab = fmt->fast[type][pos];
+    const Prefix *item = &tab->state[slot];
+    uint64_t v = r.value;
+    if (below(v, item->end, 8)) {
+      int shift = item->end & 7;
+      r.value = v << shift;
+      r.bits -= shift;
+      r.range = (uint8_t)(item->end >> 16);
+      goto done;
     }
-    context = slot >> 7;
-    r.range = 128 + (slot & 127);
+    int value;
+    if (below(v, item->unit, 24)) {
+      uint64_t sign = (uint64_t)(item->sign >> 8) << 40;
+      unsigned positive = below(v, item->sign, 24);
+      uint64_t start = (uint64_t)(item->zero >> 16) << 48;
+      int nz = !below(v, item->zero, 16);
+      uint64_t base =
+          nz ? (positive ? start : sign) : (uint64_t)(item->end >> 24) << 56;
+      int shift = nz ? (uint8_t)item->end >> 3 : (uint8_t)item->zero;
+      r.value = (v - base) << shift;
+      r.bits -= shift;
+      /* The two sign intervals get the even neighbours of the
+       * pre-sign range, rounded up for a positive coefficient. */
+      slot = nz ? ((item->end >> 8) + positive) & 254 : (item->zero >> 8) & 127;
+      value = positive ? nz : -1;
+    } else {
+      int shift = (uint8_t)item->sign;
+      /* If the second lookup would overrun the partition, rewind
+       * to individual decisions by leaving this token unconsumed. */
+      if (r.bits - shift < 16 && r.end - r.next < 8) break;
+      r.value = (v - ((uint64_t)(item->unit >> 8) << 40)) << shift;
+      r.bits -= shift;
+      r.range = (uint8_t)item->unit;
+      (void)lookahead(&r);
+      value = larger_value(&r, fmt->prob[type][pos][slot >> 7], &tab->more[slot]);
+      value = sign_value(&r, value);
+      slot = 128 + r.range;
+    }
+    out[zigzag[pos]] = (int16_t)(value * (pos ? q.ac : q.dc));
+    if (++pos == 16) {
+      r.range = 128 + (slot & 127);
+      goto done;
+    }
   }
+  context = slot >> 7;
+  r.range = 128 + (slot & 127);
   *reader = r;
   return read_slow(reader, fmt->prob[type], out, q, pos, context, type == 0);
 done:
   *reader = r;
   return pos;
+}
+
+static inline __attribute__((always_inline)) int read_coeff(
+    Range *r, const Format *fmt, int type, int16_t *out, Step q, int pos, int context) {
+  if (!fmt->fast[type][0])
+    return read_slow(r, fmt->prob[type], out, q, pos, context, type == 0);
+  return read_table(r, fmt, type, out, q, pos, context);
 }
 
 static inline int empty_group(Range *r, const uint16_t *table, const uint8_t *top,
