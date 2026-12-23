@@ -87,8 +87,11 @@ static Survey survey(const uint8_t *rgba, int width, int height, size_t stride) 
      * revisits nearby colours, so allow more cache hits when the steps
      * are small. Transparent borders also leave fewer samples to judge. */
     int shaded = alpha && 3 * changes > total && 3 * fine > changes;
-    if (large && (5 * changes > 3 * total || shaded) && 5 * misses + fine > 4 * changes &&
-        4 * neutral < changes && 5 * fine < 3 * changes) {
+    /* Local colour maps start from green-subtracted errors. Leave
+     * smooth, independent channels to the global predictor. */
+    int textured = s.decorrelate ? 5 * fine < 3 * changes : 2 * fine < changes;
+    if (large && textured && (5 * changes > 3 * total || shaded) &&
+        5 * misses + fine > 4 * changes && 4 * neutral < changes) {
       s.local = 1;
       return s;
     }
