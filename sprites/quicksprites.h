@@ -31,7 +31,8 @@ enum {
   QS_BAD_WEBP,
   QS_ALIAS,
   QS_NO_FIT,
-  QS_NEED_CODEC
+  QS_NEED_CODEC,
+  QS_LIMIT
 };
 
 enum {
@@ -39,7 +40,7 @@ enum {
   QS_FLIP_X = 2, /* Reflections happen before rotation. */
   QS_FLIP_Y = 4,
   QS_LINEAR = 8, /* Filter in premultiplied RGBA. */
-  QS_WEBP = 16,  /* src.data points to a complete lossless WebP. */
+  QS_WEBP = 16,  /* src.data points to a complete still WebP. */
   QS_FRAME = 32, /* Borrow a packed subview with logical transparent margins. */
   QS_STORED_90 = 64 /* With QS_FRAME, storage was rotated clockwise. */
 };
@@ -84,9 +85,19 @@ typedef struct {
                        size_t);
 } qs_webp_api;
 
+/* The plan has already checked the pixel count or matched explicit source
+ * dimensions. Keep the input and workspace limits for each decoder. */
+static inline wll_decoder* qs_webp_decoder_new(void) {
+  wll_decoder* dec = wll_decoder_new();
+  if (dec)
+    wll_decoder_set_limits(dec, SIZE_MAX, WLL_DEFAULT_MAX_INPUT_BYTES,
+                           WLL_DEFAULT_MAX_WORKSPACE_BYTES);
+  return dec;
+}
+
 #define QS_WEBP_API             \
   {wll_get_info,                \
-   wll_decoder_new,             \
+   qs_webp_decoder_new,         \
    wll_decoder_free,            \
    wll_decoder_set_threads,     \
    wll_decoder_set_cache_limit, \

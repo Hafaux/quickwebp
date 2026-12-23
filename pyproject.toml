@@ -1,0 +1,37 @@
+[build-system]
+requires = ["scikit-build-core>=1.0,<2"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "quickwebp"
+version = "0.4.0"
+description = "Still WebP encoding, decoding and RGBA sprite compositing"
+requires-python = ">=3.10"
+readme = "packaging/python/README.md"
+license-files = [
+  "LICENSE", "NOTICE", "third_party/libwebp/COPYING",
+  "third_party/libwebp/AUTHORS", "third_party/libwebp/PATENTS",
+  "platform/linux/blocks/LICENSE",
+]
+
+[project.urls]
+Source = "https://github.com/Hafaux/quickwebp"
+
+[tool.scikit-build]
+minimum-version = "build-system.requires"
+cmake.source-dir = "packaging/python"
+cmake.version = ">=3.21"
+wheel.packages = []
+wheel.py-api = "cp310"
+sdist.inclusion-mode = "explicit"
+sdist.include = [
+  "pyproject.toml", "CMakeLists.txt", "LICENSE", "NOTICE", "SECURITY.md",
+  "cmake/**", "packaging/python/**", "platform/linux/**",
+  "bridge.c", "native/**", "lossy/**", "third_party/libwebp/**",
+  "quickwebp.py", "quicksprites.py", "sprites/*.c", "sprites/*.h",
+  "sprites/python/collect.c", "workbench/windows/arm_neon.h",
+  "workbench/windows/cpu.c", "workbench/windows/dispatch/dispatch.h",
+  "workbench/windows/quickwebp.def", "workbench/windows/threads.c",
+  "tests/check_buffers.py",
+]
+sdist.exclude = ["**/__pycache__/**", "**/*.pyc", "**/.DS_Store"]

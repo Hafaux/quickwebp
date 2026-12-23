@@ -1,4 +1,4 @@
-"""Cross-build the x86-64 Windows DLL and a test linked to that DLL."""
+"""Build the Windows x64 libraries, command-line tool and linked checks."""
 
 import argparse
 import hashlib
@@ -17,7 +17,6 @@ sys.path.insert(0, str(PROJECT))
 from lossy.sources import UPSTREAM, sources  # noqa: E402
 
 SIMDE = "2a00b791016f71a2f49e2a51553e53987ad28a58"
-BLOCKS = "20b4c8b2e168a20a661edf8ce9c2bcc6dc79793b"
 PYWIN = "0eb85c2dfccccf1b17352de4c397f69194035b7d37149eacc16f1147d93de3b8"
 FILES = {
     "Block.h": "bb5b39ec8934dd016346507204b435592deac561380e4b39cfd891c6b14d385f",
@@ -94,18 +93,9 @@ def headers(directory):
         "git", "status", "--porcelain", "--", "simde", "COPYING", cwd=simde
     ):
         raise ValueError(f"Expected clean SIMDe v0.8.4 at {simde}")
-    blocks = directory / "blocks"
-    blocks.mkdir(exist_ok=True, parents=True)
+    blocks = PROJECT / "platform/linux/blocks"
     for name, expected in FILES.items():
         p = blocks / name
-        if not p.exists():
-            path = name if name == "LICENSE" else "src/BlocksRuntime/" + name
-            url = f"https://raw.githubusercontent.com/swiftlang/swift-corelibs-libdispatch/{BLOCKS}/{path}"
-            with urllib.request.urlopen(url, timeout=60) as response:
-                data = response.read()
-            if hashlib.sha256(data).hexdigest() != expected:
-                raise ValueError(f"Unexpected download for {name}")
-            p.write_bytes(data)
         if hashlib.sha256(p.read_bytes()).hexdigest() != expected:
             raise ValueError(f"Expected original {p}")
     return simde, blocks
@@ -121,6 +111,11 @@ def main():
         help="also build a separate benchmark DLL and runner",
     )
     parser.add_argument("--src", type=Path, default=PROJECT / "native")
+    parser.add_argument(
+        "--png-root",
+        type=Path,
+        help="static PNG and zlib prefix built by workbench/png_deps.py",
+    )
     args = parser.parse_args()
     dest = args.dest.resolve()
     dest.mkdir(exist_ok=True, parents=True)
@@ -200,6 +195,38 @@ def main():
         "-o",
         dll,
     )
+    command = dest / "quickwebp.exe"
+    png_flags = []
+    if args.png_root:
+        root = args.png_root.resolve()
+        png_flags = [
+            "-DQUICKWEBP_CLI_PNG",
+            "-I",
+            root / "include",
+            root / "lib/libpng16.a",
+            root / "lib/libzs.a",
+        ]
+        for name in ("libpng", "zlib"):
+            notice = name + "-LICENSE.txt"
+            shutil.copyfile(root / "licenses" / notice, dest / notice)
+    run(
+        cc,
+        *flags,
+        "-municode",
+        *sorted((PROJECT / "cli").glob("*.c")),
+        implib,
+        *png_flags,
+        "-o",
+        command,
+    )
+    run(
+        cc,
+        *flags,
+        PROJECT / "tests/native/codec_api.c",
+        implib,
+        "-o",
+        dest / "codec-api.exe",
+    )
     run(cc, *flags, PROJECT / "tests/native/boundaries.c", implib, "-o", exe)
     sprite = dest / "quicksprites.dll"
     run(
@@ -259,14 +286,26 @@ def main():
         (PROJECT / "sprites/demo.py", "sprite_demo.py"),
         (PROJECT / "sprites/example.html", "example.html"),
         (PROJECT / "tests/check_codec.py", "check.py"),
+        (PROJECT / "tests/check_buffers.py", "check_buffers.py"),
+        (PROJECT / "cli/tests/check_cli.py", "check_cli.py"),
+        (PROJECT / "SECURITY.md", "SECURITY.md"),
         (PROJECT / "tests/check_link.c", "check_link.c"),
     ]:
         shutil.copyfile(srcpath, dest / name)
+    cli = (PROJECT / "cli/README.md").read_text(encoding="utf-8")
+    (dest / "CLI.md").write_text(
+        cli.partition("## Build and test")[0]
+        .rstrip()
+        .replace("../native/wll.h", "wll.h")
+        .replace("../SECURITY.md", "SECURITY.md")
+        + "\n",
+        encoding="utf-8",
+    )
     guide = (HERE / "README.md").read_text(encoding="utf-8")
     (dest / "README.md").write_text(
-        guide.replace("../../sprites/example.html", "example.html").replace(
-            "../../sprites/README.md", "SPRITES.md"
-        ),
+        guide.replace("../../cli/README.md", "CLI.md")
+        .replace("../../sprites/example.html", "example.html")
+        .replace("../../sprites/README.md", "SPRITES.md"),
         encoding="utf-8",
     )
     sprites = (PROJECT / "sprites/README.md").read_text(encoding="utf-8")
@@ -284,7 +323,7 @@ def main():
         import baselines
 
         baselines.build(dest, args.isa, cc)
-    for p in (dll, sprite, exe, masks, probe):
+    for p in (dll, sprite, exe, masks, probe, command):
         print(p.name, hashlib.sha256(p.read_bytes()).hexdigest())
     if os.name == "nt":
         import ctypes
@@ -296,6 +335,9 @@ def main():
         run(masks, cwd=dest)
         run(exe, cwd=dest)
         run(link_check, cwd=dest)
+        run(dest / "codec-api.exe", cwd=dest)
+        run(sys.executable, dest / "check_buffers.py", cwd=dest)
+        run(sys.executable, dest / "check_cli.py", command, cwd=dest)
         run(sys.executable, dest / "check.py", cwd=dest)
         run(sys.executable, dest / "check_sprites.py", cwd=dest)
         if args.compare:

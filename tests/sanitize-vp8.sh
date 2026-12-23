@@ -28,6 +28,10 @@ for sanitizer in address,undefined thread; do
     -Wl,-rpath,@loader_path -o "$base/check-$sanitizer"
   echo "Testing with $sanitizer"
   TSAN_OPTIONS=halt_on_error=1 "$base/check-$sanitizer" "$@"
+  compile -fsanitize="$sanitizer" -fno-sanitize-recover=all -fno-omit-frame-pointer \
+    tests/native/codec_api.c "$base/$name" -Wl,-rpath,@loader_path \
+    -o "$base/check-api-$sanitizer"
+  TSAN_OPTIONS=halt_on_error=1 "$base/check-api-$sanitizer"
   compile -DQUICKWEBP_VP8 -DPATCH_ONLY \
     -fsanitize="$sanitizer" -fno-sanitize-recover=all -fno-omit-frame-pointer \
     -Wl,-dead_strip tests/native/limits.c lossy/color.c lossy/alpha.c \

@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-/* Palette output for 17..256 colors. Index zero is a normal color and
+/* Uses the WLL-derived encoder helpers in encode_jobs.h. See NOTICE.
+ * Palette output for 17..256 colors. Index zero is a normal color and
  * the complete RGBA word is the dictionary key, even when alpha is zero. */
 #include "encode_jobs.h"
 

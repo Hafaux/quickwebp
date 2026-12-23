@@ -1,0 +1,13 @@
+@PACKAGE_INIT@
+
+# The libraries are shared and keep their dependencies private, so there is
+# nothing else to find.
+include("${CMAKE_CURRENT_LIST_DIR}/QuickWebPTargets.cmake")
+
+foreach(_quickwebp_component IN LISTS QuickWebP_FIND_COMPONENTS)
+  if(TARGET QuickWebP::${_quickwebp_component})
+    set(QuickWebP_${_quickwebp_component}_FOUND TRUE)
+  endif()
+endforeach()
+unset(_quickwebp_component)
+check_required_components(QuickWebP)

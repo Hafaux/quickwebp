@@ -1,12 +1,12 @@
 /* Copyright 2026 Anlatan Inc.
  * Parts derived from libwebp, Copyright (c) 2010, Google Inc. (see NOTICE).
- * Modified for QuickWebP on Apple Silicon.
+ * Modified for QuickWebP.
  * SPDX-License-Identifier: Apache-2.0 AND BSD-3-Clause */
 
 /* Lossless WebP (VP8L) decoder: all lossless features (the four
  * transforms, meta prefix codes, LZ77 copies and color caches), in simple
- * or extended (VP8X) files. Lossy and animated files are rejected as
- * unsupported.
+ * or extended (VP8X) files. VP8 stills are delegated to the lossy codec
+ * when linked. Animated files are unsupported.
  *
  * The input is untrusted: every code is validated before its lookup table is
  * built, table sizes are computed before filling, and all copies and reads
@@ -137,6 +137,7 @@ typedef struct {
 typedef struct {
   hentry* entries;
   size_t size, cap;
+  wll_mem* mem;
 } htables;
 
 static int htables_reserve(htables* t, size_t extra) {
@@ -146,7 +147,8 @@ static int htables_reserve(htables* t, size_t extra) {
     if (cap > ((size_t)1 << 30)) return 0;
     cap *= 2;
   }
-  hentry* e = (hentry*)realloc(t->entries, cap * sizeof(hentry));
+  hentry* e = (hentry*)wll_mem_resize(t->mem, t->entries,
+                                       cap * sizeof(hentry));
   if (e == NULL) return 0;
   t->entries = e;
   t->cap = cap;
@@ -437,6 +439,8 @@ struct wll_decoder {
   int multi;
   dispatch_queue_t row_queue;
   int workers;
+  size_t max_pixels;
+  size_t max_input;
   wll_mem mem;
   htables tables;
   htables scratch;
@@ -542,7 +546,8 @@ static int read_groups(state* st, int num_groups, const uint32_t* used,
     return 0;
   }
   if ((size_t)num_groups > dec->groups_cap) {
-    group* g = (group*)realloc(dec->groups, (size_t)num_groups * sizeof(group));
+    group* g = (group*)wll_mem_resize(&dec->mem, dec->groups,
+                                      (size_t)num_groups * sizeof(group));
     if (g == NULL) return -1;
     dec->groups = g;
     dec->groups_cap = (size_t)num_groups;
@@ -804,10 +809,11 @@ static int finish_groups(wll_decoder* dec, int num_groups,
       need += BA_SIZE;
   }
   if (need > dec->pairs_cap) {
-    free(dec->pairs);
-    dec->pairs = (uint32_t*)malloc(need * sizeof(uint32_t));
-    dec->pairs_cap = dec->pairs != NULL ? need : 0;
-    if (dec->pairs == NULL) return 0;
+    uint32_t* pairs = (uint32_t*)wll_mem_resize(
+        &dec->mem, dec->pairs, need * sizeof(uint32_t));
+    if (!pairs) return 0;
+    dec->pairs = pairs;
+    dec->pairs_cap = need;
   }
   size_t next = 0;
   for (int i = 0; i < num_groups; ++i) {
@@ -1768,7 +1774,8 @@ static wll_status decode_sub_image(state* st, int xsize, int ysize,
   if (r < 0 || !finish_groups(st->dec, 1, NULL, PAIR_BITS)) {
     return WLL_ERR_OUT_OF_MEMORY;
   }
-  uint32_t* data = (uint32_t*)malloc((size_t)xsize * (size_t)ysize * 4);
+  uint32_t* data = (uint32_t*)wll_mem_alloc(
+      &st->dec->mem, (size_t)xsize * (size_t)ysize * 4);
   if (data == NULL) return WLL_ERR_OUT_OF_MEMORY;
   /* Sub-images use the first entries of the table array; the main image's
    * groups are read after all sub-images. */
@@ -1782,7 +1789,7 @@ static wll_status decode_sub_image(state* st, int xsize, int ysize,
     ok = decode_pixels(st, data, xsize, ysize, 0);
   cache_start(st, 0);
   if (!ok) {
-    free(data);
+    wll_mem_free(&st->dec->mem, data);
     return WLL_ERR_INVALID_DATA;
   }
   st->dec->tables.size = 0;
@@ -2739,7 +2746,6 @@ static wll_status parse_header(const uint8_t* data, size_t size,
                                int* width, int* height) {
   int canvas_width = 0, canvas_height = 0; /* of a VP8X header */
   if (data == NULL) return WLL_ERR_INVALID_ARG;
-  const size_t total = size;
   if (size >= 12 && memcmp(data, "RIFF", 4) == 0 &&
       memcmp(data + 8, "WEBP", 4) == 0) {
     /* As libwebp: the RIFF payload holds at least a chunk header and fits
@@ -2770,7 +2776,7 @@ static wll_status parse_header(const uint8_t* data, size_t size,
         p += (size_t)chunk;
       }
     }
-    if (total - p < 8) return WLL_ERR_INVALID_DATA;
+    if (size - p < 8) return WLL_ERR_INVALID_DATA;
     if (memcmp(data + p, "VP8 ", 4) == 0) return WLL_ERR_UNSUPPORTED;
     if (memcmp(data + p, "VP8L", 4) == 0) {
       const uint32_t chunk_size = le32(data + p + 4);
@@ -2779,23 +2785,22 @@ static wll_status parse_header(const uint8_t* data, size_t size,
                                 ? (8 + (uint64_t)chunk_size + 1) & ~1ull
                                 : 8 + (uint64_t)chunk_size;
       if (need > size - p) return WLL_ERR_INVALID_DATA;
-      /* Also as libwebp, the bitstream may go on past its chunk, up to the
-       * end of the data. */
+      /* Only the declared payload belongs to the entropy decoder. */
       data += p + 8;
-      size = total - (p + 8);
+      size = chunk_size;
     } else {
       /* As libwebp: without a chunk header (and VP8X), the rest is a bare
        * bitstream. */
       data += p;
-      size = total - p;
+      size -= p;
     }
   } else if (size >= 8 && memcmp(data, "VP8 ", 4) == 0) {
     return WLL_ERR_UNSUPPORTED;
   } else if (size >= 8 && memcmp(data, "VP8L", 4) == 0) {
     /* As libwebp: an image chunk without a RIFF header. */
     if (le32(data + 4) > size - 8) return WLL_ERR_INVALID_DATA;
+    size = le32(data + 4);
     data += 8;
-    size -= 8;
   }
   if (size < 5 || data[0] != 0x2f || (data[4] >> 5) != 0) {
     /* Not VP8L. A bare lossy (VP8) key frame has a start code after its
@@ -2834,24 +2839,23 @@ wll_status wll_get_info(const uint8_t* data, size_t size, int* width,
 
 /* ------------------------------------------------------------------------ */
 
-/* Frees the work arrays if they and the cached blocks together exceed the
- * cache limit. */
-static void trim(wll_decoder* dec) {
-  const size_t kept =
-      dec->tables.cap * sizeof(hentry) + dec->scratch.cap * sizeof(hentry) +
-      dec->groups_cap * sizeof(group) + dec->pairs_cap * sizeof(uint32_t) +
-      dec->rows_cap * sizeof(uint32_t);
-  if (kept + dec->mem.cached <= dec->mem.limit) return;
-  free(dec->tables.entries);
-  free(dec->scratch.entries);
-  free(dec->groups);
-  free(dec->pairs);
-  free(dec->rows);
-  dec->tables = (htables){NULL, 0, 0};
-  dec->scratch = (htables){NULL, 0, 0};
+/* These arrays keep their contents and capacity across calls. They are
+ * charged to the same budget as the general-purpose cached work blocks. */
+static void release_arrays(wll_decoder* dec) {
+  wll_mem_discard(&dec->mem, dec->tables.entries);
+  wll_mem_discard(&dec->mem, dec->scratch.entries);
+  wll_mem_discard(&dec->mem, dec->groups);
+  wll_mem_discard(&dec->mem, dec->pairs);
+  wll_mem_discard(&dec->mem, dec->rows);
+  dec->tables = (htables){.mem = &dec->mem};
+  dec->scratch = (htables){.mem = &dec->mem};
   dec->groups = NULL;
   dec->pairs = dec->rows = NULL;
   dec->groups_cap = dec->pairs_cap = dec->rows_cap = 0;
+}
+
+static void trim(wll_decoder* dec) {
+  if (dec->mem.allocated > dec->mem.limit) release_arrays(dec);
 }
 
 static dispatch_queue_t row_queue(wll_decoder* dec) {
@@ -2909,10 +2913,10 @@ static wll_status decode_vp8l(wll_decoder* dec, const uint8_t* vp8l,
       status = decode_sub_image(&st, num_colors, 1, &colors);
       if (status != WLL_OK) goto done;
       /* Delta-coded; indices past the colors give 0, as in libwebp. */
-      t->data = (uint32_t*)calloc(256u << (t == st.transforms ? t->bits : 0),
-                                  sizeof(uint32_t));
+      t->data = (uint32_t*)wll_mem_calloc(&dec->mem,
+          256u << (t == st.transforms ? t->bits : 0), sizeof(uint32_t));
       if (t->data == NULL) {
-        free(colors);
+        wll_mem_free(&dec->mem, colors);
         status = WLL_ERR_OUT_OF_MEMORY;
         goto done;
       }
@@ -2920,7 +2924,7 @@ static wll_status decode_vp8l(wll_decoder* dec, const uint8_t* vp8l,
       for (int i = 1; i < num_colors; ++i) {
         t->data[i] = add_pixels(colors[i], t->data[i - 1]);
       }
-      free(colors);
+      wll_mem_free(&dec->mem, colors);
       if (t == st.transforms) expand_palette(t);
       xsize = (xsize + (1 << t->bits) - 1) >> t->bits;
     } else if (type != SUBTRACT_GREEN_TRANSFORM) {
@@ -2951,7 +2955,8 @@ static wll_status decode_vp8l(wll_decoder* dec, const uint8_t* vp8l,
       st.meta[i] = (st.meta[i] >> 8) & 0xffff;
       if ((int)st.meta[i] >= num_groups) num_groups = (int)st.meta[i] + 1;
     }
-    used = (uint32_t*)calloc((size_t)num_groups, sizeof(*used));
+    used = (uint32_t*)wll_mem_calloc(&dec->mem, (size_t)num_groups,
+                                      sizeof(*used));
     if (used == NULL) {
       status = WLL_ERR_OUT_OF_MEMORY;
       goto done;
@@ -2959,7 +2964,7 @@ static wll_status decode_vp8l(wll_decoder* dec, const uint8_t* vp8l,
     num_used = 0;
     for (size_t i = 0; i < tiles; ++i) num_used += used[st.meta[i]]++ == 0;
     if (num_groups == 1) {
-      free(st.meta);
+      wll_mem_free(&dec->mem, st.meta);
       st.meta = NULL;
     }
   }
@@ -2975,7 +2980,8 @@ static wll_status decode_vp8l(wll_decoder* dec, const uint8_t* vp8l,
       goto done;
     }
     /* Pixels per group (tiles at the edges count fully). */
-    pixels = (uint64_t*)malloc((size_t)num_groups * sizeof(*pixels));
+    pixels = (uint64_t*)wll_mem_alloc(&dec->mem,
+                                      (size_t)num_groups * sizeof(*pixels));
     if (pixels == NULL) {
       status = WLL_ERR_OUT_OF_MEMORY;
       goto done;
@@ -3067,9 +3073,14 @@ static wll_status decode_vp8l(wll_decoder* dec, const uint8_t* vp8l,
                         (size_t)width;
     st.pixels = (uint32_t*)wll_mem_alloc(&dec->mem, n * sizeof(uint32_t));
     if (rows > dec->rows_cap) {
-      free(dec->rows);
-      dec->rows = (uint32_t*)malloc(rows * sizeof(uint32_t));
-      dec->rows_cap = dec->rows != NULL ? rows : 0;
+      uint32_t* buf = (uint32_t*)wll_mem_resize(
+          &dec->mem, dec->rows, rows * sizeof(uint32_t));
+      if (!buf) {
+        status = WLL_ERR_OUT_OF_MEMORY;
+        goto done;
+      }
+      dec->rows = buf;
+      dec->rows_cap = rows;
     }
     if (st.pixels == NULL || dec->rows == NULL) {
       status = WLL_ERR_OUT_OF_MEMORY;
@@ -3192,10 +3203,10 @@ done:
   }
 #endif
   wll_mem_free(&dec->mem, st.pixels);
-  free(pixels);
-  free(used);
-  free(st.meta);
-  for (int i = 0; i < st.num_transforms; ++i) free(st.transforms[i].data);
+  wll_mem_free(&dec->mem, pixels);
+  wll_mem_free(&dec->mem, used);
+  wll_mem_free(&dec->mem, st.meta);
+  for (int i = 0; i < st.num_transforms; ++i) wll_mem_free(&dec->mem, st.transforms[i].data);
   trim(dec);
   return status;
 }
@@ -3237,9 +3248,28 @@ wll_decoder* wll_decoder_new(void) {
   wll_decoder* dec = (wll_decoder*)calloc(1, sizeof(wll_decoder));
   if (dec != NULL) {
     wll_mem_init(&dec->mem, WLL_DEFAULT_CACHE_LIMIT);
-    dec->workers = 1;
+    dec->mem.budget = WLL_DEFAULT_MAX_WORKSPACE_BYTES;
+    dec->tables.mem = dec->scratch.mem = &dec->mem;
+    dec->max_pixels = WLL_DEFAULT_MAX_PIXELS;
+    dec->max_input = WLL_DEFAULT_MAX_INPUT_BYTES;
+    dec->workers = MAX_PARTS;
   }
   return dec;
+}
+
+wll_status wll_decoder_set_limits(wll_decoder* dec, size_t max_pixels,
+                                  size_t max_input_bytes,
+                                  size_t max_workspace_bytes) {
+  if (!dec || !max_pixels || !max_input_bytes || !max_workspace_bytes)
+    return WLL_ERR_INVALID_ARG;
+  if (max_workspace_bytes < dec->mem.allocated) {
+    release_arrays(dec);
+    wll_mem_release(&dec->mem);
+  }
+  dec->max_pixels = max_pixels;
+  dec->max_input = max_input_bytes;
+  dec->mem.budget = max_workspace_bytes;
+  return WLL_OK;
 }
 
 wll_status wll_decoder_set_cache_limit(wll_decoder* dec, size_t bytes) {
@@ -3253,55 +3283,85 @@ void wll_decoder_free(wll_decoder* dec) {
   if (dec == NULL) return;
   if (dec->row_queue) dispatch_release(dec->row_queue);
   wll_mem_release(&dec->mem);
-  free(dec->tables.entries);
-  free(dec->scratch.entries);
-  free(dec->groups);
-  free(dec->pairs);
-  free(dec->rows);
+  release_arrays(dec);
   free(dec);
 }
 
 wll_status wll_decoder_decode(wll_decoder* dec, const uint8_t* data,
                               size_t size, uint8_t* rgba, int width, int height,
                               size_t stride) {
-  if (dec == NULL) return WLL_ERR_INVALID_ARG;
+  if (!dec || !data || !rgba || width < 1 || height < 1 ||
+      width > WLL_MAX_DIMENSION || height > WLL_MAX_DIMENSION ||
+      stride < (size_t)width * 4 || stride > SIZE_MAX / (size_t)height)
+    return WLL_ERR_INVALID_ARG;
+  if (size > dec->max_input || (size_t)width * height > dec->max_pixels)
+    return WLL_ERR_LIMIT;
 #ifdef WLL_TIMING
   /* Everything but the row processing counts as entropy decoding. */
   const double rows = wll_timing[WLL_T_D_ROWS];
   WLL_TIMER_START(timer);
-  const wll_status st = decode(dec, data, size, rgba, width, height, stride);
+#endif
+  const int workers = dec->workers;
+  wll_status st;
+  for (int attempt = 0; ; ++attempt) {
+    dec->mem.exceeded = 0;
+    st = decode(dec, data, size, rgba, width, height, stride);
+    if (!dec->mem.exceeded ||
+        (st != WLL_ERR_OUT_OF_MEMORY && st != WLL_ERR_LIMIT))
+      break;
+    /* A cached array, a row ring or a VP8 lookup table may have fit while
+     * starving a subsequent required allocation (notably compressed alpha).
+     * Retry once with a fresh cache, no optional table and one worker. */
+    release_arrays(dec);
+    wll_mem_release(&dec->mem);
+    st = WLL_ERR_LIMIT;
+    if (attempt) break;
+    dec->workers = 1;
+    dec->mem.skip_optional = 1;
+  }
+  dec->workers = workers;
+  dec->mem.skip_optional = 0;
+#ifdef WLL_TIMING
   WLL_TIMER_LAP(timer, WLL_T_D_ENTROPY);
   wll_timing[WLL_T_D_ENTROPY] -= wll_timing[WLL_T_D_ROWS] - rows;
-  return st;
-#else
-  return decode(dec, data, size, rgba, width, height, stride);
 #endif
+  return st;
 }
 
-wll_status wll_decode_rgba(const uint8_t* data, size_t size, uint8_t** rgba,
-                           int* width, int* height) {
+wll_status wll_decoder_decode_alloc(wll_decoder* dec, const uint8_t* data,
+                                    size_t size, uint8_t** rgba, int* width,
+                                    int* height) {
   int w, h;
-  if (rgba == NULL) return WLL_ERR_INVALID_ARG;
+  if (!rgba) return WLL_ERR_INVALID_ARG;
   *rgba = NULL;
+  if (!dec || !data) return WLL_ERR_INVALID_ARG;
+  if (size > dec->max_input) return WLL_ERR_LIMIT;
   wll_status status = wll_get_info(data, size, &w, &h);
   if (status != WLL_OK) return status;
-  uint8_t* out = (uint8_t*)malloc((size_t)w * (size_t)h * 4);
-  wll_decoder* dec = wll_decoder_new();
-  if (out == NULL || dec == NULL) {
-    free(out);
-    wll_decoder_free(dec);
-    return WLL_ERR_OUT_OF_MEMORY;
-  }
-  status = decode(dec, data, size, out, w, h, (size_t)w * 4);
-  wll_decoder_free(dec);
+  if ((size_t)w * h > dec->max_pixels) return WLL_ERR_LIMIT;
+  uint8_t* out = (uint8_t*)malloc((size_t)w * h * 4);
+  if (!out) return WLL_ERR_OUT_OF_MEMORY;
+  status = wll_decoder_decode(dec, data, size, out, w, h, (size_t)w * 4);
   if (status != WLL_OK) {
     free(out);
     return status;
   }
   *rgba = out;
-  if (width != NULL) *width = w;
-  if (height != NULL) *height = h;
+  if (width) *width = w;
+  if (height) *height = h;
   return WLL_OK;
+}
+
+wll_status wll_decode_rgba(const uint8_t* data, size_t size, uint8_t** rgba,
+                           int* width, int* height) {
+  if (!rgba) return WLL_ERR_INVALID_ARG;
+  *rgba = NULL;
+  wll_decoder* dec = wll_decoder_new();
+  if (!dec) return WLL_ERR_OUT_OF_MEMORY;
+  const wll_status st =
+      wll_decoder_decode_alloc(dec, data, size, rgba, width, height);
+  wll_decoder_free(dec);
+  return st;
 }
 
 wll_status wll_decoder_set_threads(wll_decoder* dec, int threads) {

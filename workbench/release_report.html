@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QuickWebP 0.4.0 measurements</title>
+<style>
+:root {
+  color-scheme:light dark;
+  --ink:var(--foreground,CanvasText);
+  --dim:var(--muted-foreground,color-mix(in srgb,CanvasText 68%,Canvas));
+  --line:var(--border,color-mix(in srgb,CanvasText 16%,Canvas));
+  --track:var(--secondary,color-mix(in srgb,CanvasText 7%,Canvas));
+  --quick:var(--chart-2,light-dark(#087c6e,#4fc9b7));
+  --other:var(--chart-4,light-dark(#7964b3,#bda7fc));
+  --ctrl:var(--card,Canvas);
+  --curve:var(--radius,10px);
+}
+* {box-sizing:border-box}
+body {font:14px/1.5 var(--font-sans,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif);margin:0;color:var(--ink);font-variant-numeric:tabular-nums}
+main {max-width:880px;margin:12px auto}
+h1 {font-size:clamp(21px,4.2vw,28px);line-height:1.2;font-weight:650;letter-spacing:-.032em;margin:4px 0 7px}
+p {margin:0}
+small,.meta,.note,summary {font-size:12px;color:var(--dim)}
+.eyebrow {color:var(--dim);font-size:11px;font-weight:650;letter-spacing:.09em;text-transform:uppercase}
+.nav {display:flex;flex-wrap:wrap;gap:6px;margin:19px 0 14px}
+button,select {font:inherit;font-size:13px;color:inherit;background:var(--ctrl);border:1px solid var(--line);border-radius:var(--curve);cursor:pointer;padding:7px 10px;max-width:100%}
+button[aria-pressed=true] {background:var(--ink);color:var(--background,Canvas);border-color:transparent}
+select {padding:6px;min-width:0;width:100%}
+button:hover,select:hover {border-color:var(--dim)}
+button:focus-visible,select:focus-visible {outline:2px solid var(--ring,var(--quick));outline-offset:3px}
+.controls {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:20px}
+label span {display:block;font-size:12px;color:var(--dim);margin-bottom:4px}
+#caption {font-size:12px;color:var(--dim);margin-bottom:12px}
+#chart {display:grid;gap:13px}
+.bar {display:grid;align-items:center;gap:10px;grid-template-columns:175px minmax(0,1fr) 108px;font-size:13px}
+.track {height:17px;border-radius:4px;background:var(--track)}
+.fill {height:17px;border-radius:4px;background:var(--quick)}
+.alt .fill {background:var(--other)}
+.bar b {text-align:right;font-size:13px;font-weight:620;white-space:nowrap}
+.reading {margin-top:22px;border-top:1px solid var(--line);padding-top:12px}
+table {border-collapse:collapse;font-size:12px;width:100%;text-align:right;white-space:nowrap}
+th,td {padding:8px 6px;border-bottom:1px solid var(--line)}
+th {color:var(--dim);font-weight:550}
+th:first-child,td:first-child {text-align:left;padding-left:0}
+th:last-child,td:last-child {padding-right:0}
+.tablebox {overflow:auto;margin-top:8px}
+.note {padding-top:12px;line-height:1.6}
+summary {cursor:pointer;font-weight:570}
+details {margin-top:12px}
+details p {margin-top:6px}
+@media (max-width:570px) {
+  .nav {display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:5px}
+  .nav button {grid-column:span 2}
+  .nav button:nth-child(n+4) {grid-column:span 3}
+  button {padding:6px 8px;font-size:12px}
+  .controls {grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .controls.three label:first-child {grid-column:span 2}
+  .bar {grid-template-columns:auto 1fr;gap:4px}
+  .track {grid-row:2;grid-column:1 / -1}
+  .track,.fill {height:12px}
+  .bar b {text-align:right}
+  th:first-child,td:first-child {position:sticky;left:0;background:var(--ctrl);padding-right:10px}
+  #chart {gap:11px}
+}
+</style>
+</head>
+<body>
+<main>
+<div class="eyebrow">QuickWebP 0.4.0 &nbsp; / &nbsp; Apple M6</div>
+<h1 id="heading">Lossy WebP encoding</h1>
+<p class="meta" id="meta"></p>
+<nav class="nav" aria-label="Measurement" id="nav"></nav>
+<div class="controls" id="controls"></div>
+<section aria-live="polite">
+<p id="caption"></p>
+<div id="chart"></div>
+<div class="reading">
+  <p id="takeaway"></p>
+  <div class="tablebox"><table aria-label="Detailed measurements" id="values"></table></div>
+  <p class="note" id="notes"></p>
+</div>
+</section>
+<details>
+<summary>How to read these measurements</summary>
+<p>One Apple M6 with 12 CPU cores and 16 GiB RAM. Python measurements used the Mac arm64 wheel, CPython 3.12.16 and Pillow 13.0.0 with libwebp 1.6.0. Each configuration ran in three fresh processes. Each process warmed up once and recorded five passes. The chart pools the 15 measured passes. The 95th percentile is descriptive for this sample.</p>
+<p>The Python tests include wrapper overhead, in-memory format conversion and output handling. Input loading, validation and image quality scoring happen outside the timer. QuickWebP can use several workers for one image. Pillow controls its own scheduling. CPU time sums across threads. Memory shows the median of three process high-water marks, including the interpreter and inputs.</p>
+<p>The Python set has 24 Kodak images and five transparent WebP gallery PNGs. Lossless output preserved all RGBA bytes, including colors under zero alpha. Lossy output preserved the alpha channel. RGB PSNR and luma SSIM use the decoded pixels composited over black. Quality settings are specific to each encoder.</p>
+<p>The C comparison uses the separate M6 builds, a different 64-image development set and five timed passes per setting. It includes encoding and freeing the output. The new defaults change compression effort and worker count. Use the fixed-preset choices for comparisons at the same settings.</p>
+</details>
+<noscript>Enable JavaScript to switch measurements and display the chart.</noscript>
+</main>
+<script>
+const data=/*DATA*/{};
+const el=id=>document.getElementById(id);
+const make=(tag,text,cls)=>{const item=document.createElement(tag); if(text!=null)item.textContent=text; if(cls)item.className=cls; return item};
+const ops={lossy:'Lossy',lossless:'Lossless',decode:'Decode',load:'Concurrent calls',native:'C defaults'};
+const titles={lossy:'Lossy WebP encoding',lossless:'Lossless WebP encoding',decode:'Decoding the same WebP files',load:'Throughput with concurrent callers',native:'What changed in the C API'};
+const sources={'pillow-lossy-m4-q75':'Pillow lossy M4','qw-lossy-q75':'QuickWebP lossy','qw-lossy-compact-q75':'QuickWebP lossy compact','pillow-lossless-m4':'Pillow lossless M4','qw-fast':'QuickWebP fast','qw-compact':'QuickWebP compact'};
+const metrics={wall:'Median time',p95:'95th percentile',cpu:'CPU time',rss:'Peak memory',bytes:'File size'};
+const state={tab:'lossy',quality:75,workers:'auto',src:'pillow-lossy-m4-q75',metric:'wall',callers:4,job:'dec-qw-lossy-q75',client:'new_context_reused'};
+const grouped=new Intl.NumberFormat('en-US');
+const fmt=(n,key)=>key==='bytes'?grouped.format(n)+' B':n.toFixed(key==='rss'?1:2)+(key==='rss'?' MiB':' ms');
+function menu(label,key,options){
+  let group=make('label'), box=make('select');
+  group.append(make('span',label),box);
+  for (const [k,v] of Object.entries(options)) box.add(new Option(v,k));
+  if(!Object.hasOwn(options,state[key])) state[key]=Object.keys(options)[0];
+  box.value=state[key];
+  box.addEventListener('change',()=>{state[key]=box.value;draw()});
+  el('controls').append(group);
+}
+function changeTab(tab){
+  state.tab=tab;
+  el('heading').textContent=titles[tab];
+  el('meta').textContent=tab==='native'?'64 development images · Native C calls · Five passes':'29 images · 10.35 megapixels · Python APIs · 15 passes';
+  for(const entry of el('nav').children)entry.setAttribute('aria-pressed',String(entry.dataset.tab===tab));
+  const controls=el('controls');controls.replaceChildren();
+  if(tab==='lossy')menu('Quality','quality',{50:'50',75:'75',90:'90'});
+  if(tab==='decode')menu('Files produced by','src',sources);
+  if(tab==='load'){
+    menu('Operation','job',{'dec-qw-lossy-q75':'Decode QuickWebP lossy','enc-fast':'Encode lossless Fast','enc-lossy-q75':'Encode lossy Q75'});
+    menu('Callers','callers',{1:'1',2:'2',4:'4',8:'8'});
+  } else if(tab==='native'){
+    menu('C call','client',{new_context_reused:'Reused default',one_shot:'One shot',fast_1:'Fast, 1 worker',fast_auto:'Fast, automatic',compact_auto:'Compact, automatic'});
+  } else menu('QuickWebP workers','workers',{auto:'Automatic',t1:'One'});
+  const choices={...metrics};
+  if(tab==='native'){delete choices.p95;delete choices.cpu;delete choices.rss}
+  if(tab==='decode'||tab==='load')delete choices.bytes;
+  menu('Show','metric',choices);
+  controls.className='controls'+(controls.children.length===3?' three':'');
+  draw();
+}
+function rowsForView(){
+  const {tab,quality:q,workers:w,src:s,job:j,callers:c,client:k}=state;
+  const rows=[];
+  const add=(name,key,alt=false)=>{ if(!data[key])throw new Error('Missing row '+key); rows.push({...data[key],name,alt}) };
+  if(tab==='native'){
+    add('QuickWebP 0.4','0.4/'+k);
+    add('QuickWebP 0.3','0.3/'+k,true);
+  } else if(tab==='lossless'||tab==='lossy'){
+    const lossy=tab==='lossy', suffix=lossy?'/q'+q:'';
+    add(lossy?'QuickWebP lossy':'QuickWebP fast','quickwebp/'+(lossy?'lossy':'fast')+suffix+'/'+w);
+    add(lossy?'QuickWebP lossy-compact':'QuickWebP compact','quickwebp/'+(lossy?'lossy-compact':'compact')+suffix+'/'+w);
+    for(const level of [0,4])add('Pillow method '+level,'pillow/'+tab+'-m'+level+suffix,true);
+  } else if(tab==='decode'){
+    add('QuickWebP decode','quickwebp/decode/'+s+'/'+w);
+    add('QuickWebP into buffer','quickwebp/decode_into/'+s+'/'+w);
+    add('Pillow decode','pillow/decode/'+s,true);
+  } else {
+    add('QuickWebP automatic','quickwebp/'+j+'/c'+c+'/auto');
+    add('QuickWebP one worker','quickwebp/'+j+'/c'+c+'/t1');
+    const pil=j==='enc-fast'?'enc-lossless-m0':(j==='enc-lossy-q75'?'enc-lossy-m0-q75':j);
+    add(j.startsWith('enc')?'Pillow method 0':'Pillow decode','pillow/'+pil+'/c'+c,true);
+  }
+  return rows;
+}
+function draw(){
+  const {tab,metric:m}=state, rows=rowsForView();
+  const max=Math.max(...rows.map(r=>r[m]));
+  el('caption').textContent=metrics[m]+' for the entire batch · Lower is better';
+  const chart=el('chart'); chart.replaceChildren();
+  for(const row of rows){
+    const bar=make('div',null,row.alt?'bar alt':'bar');
+    const track=make('div',null,'track'), fill=make('div',null,'fill');
+    fill.style.width=(100*row[m]/max)+'%';
+    track.append(fill); track.setAttribute('aria-hidden','true');
+    bar.append(make('span',row.name),track,make('b',fmt(row[m],m))); chart.append(bar);
+  }
+  const exact=tab==='lossless', native=tab==='native';
+  const stats=native?['wall','bytes']:['wall','p95','cpu','rss'];
+  if(exact||tab==='lossy')stats.push('bytes');
+  if(tab==='lossy')stats.push('psnr','ssim');
+  const cols={wall:'Time (ms)',p95:'p95 (ms)',cpu:'CPU (ms)',rss:'Peak MiB',bytes:'Bytes',psnr:'PSNR (dB)',ssim:'SSIM'};
+  const table=el('values');table.replaceChildren();
+  const head=table.createTHead().insertRow();
+  head.append(make('th','Method'),...stats.map(k=>make('th',cols[k])));
+  const body=table.createTBody();
+  for (const row of rows){
+    const line=body.insertRow();line.append(make('td',row.name));
+    for (const k of stats){
+      const v=row[k];
+      const text=v==null?'—':k==='bytes'?grouped.format(v):v.toFixed(k==='ssim'?5:k==='rss'?1:2);
+      line.append(make('td',text));
+    }
+  }
+  const delta=(x,y)=>Math.abs((x/y-1)*100).toFixed(1)+'% '+(x<y?'smaller':'larger');
+  let takeaway,note;
+  if(tab==='native'){
+    if(['one_shot','new_context_reused'].includes(state.client)){
+      takeaway='The new default uses Fast with automatic workers. The old default used the high-effort preset with one worker.';
+      note='The default files were '+delta(rows[0].bytes,rows[1].bytes)+' in 0.4. Choose a fixed preset above to compare identical settings.';
+    }else{
+      takeaway='The preset and worker setting are the same in both releases.';
+      note='The table sums the native call times over 64 images. Calls use reusable encoder contexts and include freeing the output.';
+    }
+  }else if(tab==='decode'){
+    takeaway='Each decoder read the same files. The reusable-buffer version writes into existing storage.';
+    note='The other two APIs allocate an output image. All decoded pixels matched the reference, including alpha.';
+  }else if(tab==='load'){
+    takeaway='Every run processed 29 jobs in total. Each calling thread reused its own codec.';
+    note='The selector changes how many callers share those jobs. Extra workers can reduce latency for one caller while competing for CPU time with other callers.';
+  }else{
+    takeaway=rows[1].name+' took '+rows[1].wall.toFixed(2)+' ms for the batch. Its output was '+delta(rows[1].bytes,rows[3].bytes)+' than Pillow method 4.';
+    note=exact?'Every method preserved all RGBA bytes, including colors behind fully transparent pixels.':'Every method preserved alpha. The same quality number can produce different colors and detail. Higher PSNR and SSIM mean closer agreement with the source on these metrics.';
+  }
+  el('takeaway').textContent=takeaway;
+  el('notes').textContent=note;
+}
+for(const [tab,title] of Object.entries(ops)){
+  const b=make('button',title);b.type='button';b.dataset.tab=tab;
+  b.onclick=()=>changeTab(tab);el('nav').append(b);
+}
+if(Object.keys(data).length){changeTab('lossy')}
+else{el('heading').textContent='Generate this report with workbench/release_report.py'}
+</script>
+</body>
+</html>

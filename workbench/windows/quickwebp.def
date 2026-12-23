@@ -20,6 +20,11 @@ EXPORTS
     wll_decode_rgba
     wll_decoder_new
     wll_decoder_free
+    wll_decoder_set_limits
+    wll_decoder_decode_alloc
+    qw_sprite_decoder
+    qw_set_limits
+    qw_decode_status
     wll_decoder_set_threads
     wll_decoder_decode
     wll_encoder_set_cache_limit

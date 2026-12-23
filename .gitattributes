@@ -4,3 +4,4 @@
 *.hex text eol=lf
 *.sha256 text eol=lf
 third_party/libwebp/** -text linguist-vendored=true -whitespace
+platform/linux/blocks/** -text linguist-vendored=true -whitespace

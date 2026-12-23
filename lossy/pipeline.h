@@ -1,3 +1,7 @@
+/* The filtered row output adapts libwebp's FinishRow().
+ * Copyright 2010 Google Inc. All Rights Reserved.
+ * See third_party/libwebp/COPYING and PATENTS. */
+
 typedef struct {
   VP8MBData* blocks;
   VP8FInfo* filters;
@@ -165,13 +169,20 @@ static void prepare_coefficients(Pipeline* p, size_t worker) {
 }
 
 #include "lossy/partitions.h"
+/* Reserve the wave metadata in the ring before starting the alpha job.
+ * The alpha job may use the same allocator on another worker. */
+static size_t wave_bytes(const VP8Decoder* d) {
+  if (!d->num_parts_minus_one) return 0;
+  return ((size_t)d->mb_h * sizeof(WaveRow) + 15) & ~(size_t)15;
+}
+
 static size_t ring_size(const VP8Decoder* d) {
   const size_t count = (BUFFER - 1) * d->mb_w;
   const size_t lines = BUFFER * 16 + kFilterExtraRows[d->filter_type];
   // The decoder already owns space for one row of blocks and filters.
   // The three sample planes share one aligned allocation, including the
   // padding above row zero for the filter when the buffer wraps around.
-  return count * (sizeof(VP8MBData) + sizeof(VP8FInfo)) + WEBP_ALIGN_CST +
+  return wave_bytes(d) + count * (sizeof(VP8MBData) + sizeof(VP8FInfo)) + WEBP_ALIGN_CST +
          lines * (d->cache_y_stride + d->cache_uv_stride);
 }
 static int pipeline(VP8Decoder* d, VP8Io* io, int threads, Lookup* tab, uint8_t* mem,
@@ -181,6 +192,8 @@ static int pipeline(VP8Decoder* d, VP8Io* io, int threads, Lookup* tab, uint8_t*
     if (tab) build_table(d, tab);
     return serial(d, io, tab);
   }
+  WaveRow* wave_rows = (WaveRow*)mem;
+  mem += wave_bytes(d);
   const size_t count = (BUFFER - 1) * w;
   const int extra = kFilterExtraRows[d->filter_type];
   uint8_t* cache = (uint8_t*)WEBP_ALIGN(mem + count * (sizeof(VP8MBData) + sizeof(VP8FInfo)));
@@ -207,7 +220,9 @@ static int pipeline(VP8Decoder* d, VP8Io* io, int threads, Lookup* tab, uint8_t*
   for (int j = 0; j < 4; j++) {
     atomic_init(&p->stages[j].done, 0);
   }
-  if (!tab || !d->num_parts_minus_one || !wave(p, threads))
+  if (tab && d->num_parts_minus_one) {
+    wave(p, threads, wave_rows);
+  } else {
     qw_apply(qw_min(threads, 3), ^(size_t k) {
       prepare_coefficients(p, k);
       // A late start is fine. Any rows emitted early get their alpha at the join.
@@ -221,5 +236,6 @@ static int pipeline(VP8Decoder* d, VP8Io* io, int threads, Lookup* tab, uint8_t*
         if (!task(p, 0)) qw_relax();
       }
     });
+  }
   return !atomic_load(&p->error);
 }

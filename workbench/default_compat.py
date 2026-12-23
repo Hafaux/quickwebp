@@ -1,4 +1,4 @@
-"""Check the legacy WLL C entry points separately from the two public Python modes."""
+"""Check default and legacy high-effort lossless calls against WLL and libwebp."""
 
 import argparse
 import ctypes as C
@@ -21,6 +21,7 @@ def bind(lib):
         "wll_decode_rgba": (ptr, size, into(ptr), into(integer), into(integer)),
         "wll_get_info": (ptr, size, into(integer), into(integer)),
         "wll_encoder_new": (),
+        "wll_encoder_set_level": (ptr, integer),
         "wll_decoder_new": (),
         "wll_encoder_free": (ptr,),
         "wll_decoder_free": (ptr,),
@@ -98,11 +99,14 @@ def check(lib, seed=7, limit=None):
     base = bind(bench.stock)
     ref = bench.Codec(base, 1)
     enc = lib.wll_encoder_new()
+    high = lib.wll_encoder_new()
     dec = lib.wll_decoder_new()
     count = pixels = matched = 0
     try:
-        if not enc or not dec:
+        if not enc or not high or not dec:
             raise MemoryError("WLL context")
+        if lib.wll_encoder_set_level(high, 1):  # WLL_LEVEL_HIGH
+            raise ValueError("High-effort encoder unavailable")
         for name, image in itertools.islice(inputs(seed), limit):
             cache = (0, 131072, 256 << 20)[(count + seed) % 3]
             if lib.wll_encoder_set_cache_limit(
@@ -113,8 +117,9 @@ def check(lib, seed=7, limit=None):
             if encode(lib, image, enc) != payload:
                 raise ValueError(f"{name} context reuse changed default bytes")
             original = encode(base, image)
-            matched += payload == original
-            for data in dict.fromkeys((payload, original)):
+            legacy = encode(lib, image, high)
+            matched += legacy == original
+            for data in dict.fromkeys((payload, legacy, original)):
                 verify_decode(lib, data, image, dec)
                 out = C.create_string_buffer(len(image[2]))
                 ref.decode(image, data, out)
@@ -125,6 +130,7 @@ def check(lib, seed=7, limit=None):
     finally:
         lib.wll_decoder_free(dec)
         lib.wll_encoder_free(enc)
+        lib.wll_encoder_free(high)
     return dict(
         seed=seed, images=count, pixel_count=pixels, upstream_byte_matches=matched
     )

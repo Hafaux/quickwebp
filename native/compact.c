@@ -1,6 +1,6 @@
 /* Copyright 2026 Anlatan Inc.
  * Parts derived from libwebp, Copyright (c) 2010, Google Inc. (see NOTICE).
- * Modified for QuickWebP on Apple Silicon.
+ * Modified for QuickWebP.
  * SPDX-License-Identifier: Apache-2.0 AND BSD-3-Clause */
 
 /* Compact VP8L. Choose predictors and channel decorrelation locally,

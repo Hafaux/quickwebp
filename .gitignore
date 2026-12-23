@@ -3,6 +3,12 @@
 /.holdout
 /.work
 /.local
+/build/
+/build-*/
+/install/
+/dist/
+/wheelhouse/
+*.whl
 /sprite-example/
 target
 *.so

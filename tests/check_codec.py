@@ -11,7 +11,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE if (HERE / "quickwebp.py").is_file() else HERE.parent
-sys.path.insert(0, str(ROOT))
+if HERE == ROOT or not sys.flags.isolated or (sys.flags.no_site and sys.platform == "darwin"):
+    sys.path.insert(0, str(ROOT))
 import quickwebp  # noqa: E402
 
 
@@ -234,13 +235,29 @@ def main():
     if not __debug__:
         parser.error("Run without -O so the checks are enabled")
     if args.expect_isa:
-        folder = ROOT if args.expect_isa == "sse2" else ROOT / args.expect_isa
-        if quickwebp._library != folder / "quickwebp.dll":
+        base = Path(quickwebp.__file__).resolve().parent
+        if (base / "_quickwebp").is_dir():
+            base /= "_quickwebp"
+        if sys.platform == "linux":
+            if base.name != "_quickwebp":
+                base /= ".cache"
+            folders = {
+                "sse2": "",
+                "ssse3": "glibc-hwcaps/x86-64-v2",
+                "avx2": "glibc-hwcaps/x86-64-v3",
+            }
+            expected = base / folders[args.expect_isa] / "libquickwebp.so"
+        elif sys.platform == "win32":
+            folder = base if args.expect_isa == "sse2" else base / args.expect_isa
+            expected = folder / "quickwebp.dll"
+        else:
+            parser.error("--expect-isa applies to Windows and Linux x86-64 builds")
+        if quickwebp._library != expected:
             raise RuntimeError(f"Expected {args.expect_isa}, got {quickwebp._library}")
     print(sys.version, flush=True)
     print(
         "Selected",
-        quickwebp._library.relative_to(ROOT),
+        quickwebp._library.relative_to(Path(quickwebp.__file__).resolve().parent),
         flush=True,
     )
     with ThreadPoolExecutor(3) as pool:

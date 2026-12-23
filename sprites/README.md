@@ -2,7 +2,7 @@
 
 Build a game texture from straight RGBA8 pixels or lossy and lossless still WebPs. You can let the packer choose frame positions, supply your own drawing order, or reuse a compiled layout. Pixel operations run on the CPU. The Python module requires Python 3.10 or later and uses the standard library.
 
-On Apple Silicon run these commands from the QuickWebP source tree.
+The QuickWebP wheel includes both Python modules and the native libraries. For an Apple Silicon source build, run these commands from the QuickWebP source tree.
 
 ```sh
 ./build-native.sh
@@ -162,7 +162,7 @@ Give each calling thread a separate `Batch`. Keep the target exclusive and all i
 
 Overlapping WebP layers can decode in parallel. Workers finish a group of inputs, then each owns a strip of the output and blends those layers in order. The shared workspace holds up to 8 MiB of decoded pixels plus up to 2,048 command records. Larger inputs use individual worker buffers. Codec memory, other worker buffers and the target are separate from that limit.
 
-Supported dimensions are 1 to 16,384 per side for raw and lossless images, and 1 to 16,383 for lossy WebP. The default compressed-input limit is 32 million pixels per image. Supply `WebP(data, max_pixels=...)` to change it. Budget separately for the total size of decoded inputs, sheets, concurrent workers and intermediate images. This experimental build is for trusted inputs and does not support animation, embedded metadata round trips or color management.
+Supported dimensions are 1 to 16,384 per side for raw and lossless images, and 1 to 16,383 for lossy WebP. The default WebP limit is 32 million pixels per image. Supply `WebP(data, max_pixels=...)` to change it. Compressed inputs are limited to 256 MiB and each active WebP decoder has 512 MiB of workspace by default. Budget separately for the total size of decoded inputs, sheets, concurrent workers and intermediate images. This experimental build is for trusted inputs and does not support animation, embedded metadata round trips or color management.
 
 ## C applications
 

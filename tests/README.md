@@ -1,5 +1,19 @@
 # Local checks
 
+## Select the checks for your change
+
+From the repository root, [build with CMake](../docs/build.md). `ctest --test-dir build -N` lists the checks in that build. Use `ctest --test-dir build -R 'codec_api|roundtrip'` for encoder defaults, resource limits and a generated-image check, or `-R quickwebp_cli` for the command-line interface. The full CMake suite also compiles a separate application and tests the installed targets after relocating the installation.
+
+With the wheel installed, use the same interpreter for these checks. Isolated mode loads the installed modules even when your working directory contains the sources.
+
+```sh
+python3 -I tests/check_codec.py
+python3 -I tests/check_buffers.py
+python3 -I sprites/check.py --short --require-accelerator
+```
+
+[check_buffers.py](check_buffers.py) exercises contiguous read-only and writable views, overlapping input and output, released exports, partial files and small memory budgets. The optional NumPy case is skipped if the package is missing. [codec_api.c](native/codec_api.c) checks one-shot and reusable calls, defaults, unsupported animation, truncation and recovery after errors.
+
 ## Quick check for lossy changes
 
 After changing the VP8 codec on Apple Silicon, rebuild just the codec with `./build-native.sh`. From the project root or an extracted Mac release, run the focused checks for color, transparency, worker consistency and output bounds.
@@ -20,7 +34,7 @@ PYTHON=python3 ./tests/run.sh
 ```
 
 - [check_link.c](check_link.c) links a standalone C application with both libraries and checks a rotated WebP, including hidden colors.
-- [check_codec.py](check_codec.py) exercises all three encoding modes, parallel calls, thread ownership, output padding and reuse across five worker settings.
+- [check_codec.py](check_codec.py) exercises all four encoding modes, parallel calls, thread ownership, output padding and reuse across five worker settings.
 - [The gradient mask test](native/gradient.c) compares the SIMD decoder with a scalar reference on 56,320 masks. The Python checks also build raw and compressed gradient masks inside complete WebP files.
 - [The sprite checks](../sprites/check.py) compare native operations with independent pixel calculations, including every alpha pair. Pass `--short` to shorten the suite. Pass `--require-accelerator` to require the optional CPython extension and test both it and the fallback.
 - [The demo](../sprites/demo.py) builds an atlas, writes it to `.work/example` and verifies all 12 extracted frames.
@@ -36,6 +50,25 @@ PYTHON=python3 ./tests/run.sh
 These scripts compile local test executables under `.work`. They run AddressSanitizer and UndefinedBehaviorSanitizer together and ThreadSanitizer separately. The [native tests](native/) cover vector masks, boundaries, thread configurations, ordered blending, rotations and filtering. The codec script also reads external reference streams if the [comparison build and fixtures](../docs/benchmarks.md#reproduce-the-checks) are present. Set `PYTHON` to the same interpreter used to prepare them.
 
 The [VP8 tests](native/lossy.c) use a separately linked stock decoder and encoder. They check both lossy presets against an independent decoder, exact alpha, default and custom filtering, odd strides, worker counts, still streams with one to eight coefficient partitions and concurrent callers. They also force the image rows to wrap in the decoder's temporary buffer with the filter active. Extra mask cases exercise worker changes and an almost opaque source with one non-opaque pixel. The optional `--large` cases force the bounded working area to fill. [The loop filter test](native/filter.c) compares 262,144 filtered blocks with the independent decoder. [The partition tests](native/limits.c) force both lossy presets through header retries and through the second pass used with limited scratch memory. They check all 4,095 signed coefficient levels for all four coefficient types, every 16-block transparency pattern and the paired transform against separate transforms. They also compare all ten intra4 predictors and 124,672 flat and near-flat macroblocks against full reconstruction, across all 128 quantizer indices. The [boolean writer](native/boolean.c), [coefficient reader](native/coefficients.c), [RGBA import](native/import_vp8.c) and [color output](native/rgba_vp8.c) also have direct checks in the offline suite.
+
+## Generated-image checks
+
+[roundtrip.c](properties/roundtrip.c) turns small recipes into valid RGBA inputs. It varies dimensions, strides, alignment, color patterns, transparency, modes, quality and scheduling. The ordinary CMake test runs 256 deterministic recipes. The separate target below also checks every decoded pixel against a separately installed libwebp. The reference build needs its development headers and library.
+
+```sh
+cmake -S tests/properties -B build-props -DCMAKE_C_COMPILER=clang -DWITH_REFERENCE=ON
+cmake --build build-props --parallel
+build-props/roundtrip
+```
+
+With a Clang toolchain that provides libFuzzer, ASan and UBSan, add `-DGUIDED=ON` to that configure step and use a separate writable seed directory.
+
+```sh
+mkdir -p seeds
+build-props/roundtrip -runs=30000 -max_len=32 -len_control=0 -seed=703017 seeds
+```
+
+This checks generated images through the encoder and decoder. Fixed malformed-input regressions are separate. See [SECURITY.md](../SECURITY.md) for reporting and scope.
 
 ## Comparisons
 

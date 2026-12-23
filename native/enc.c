@@ -1,6 +1,6 @@
 /* Copyright 2026 Anlatan Inc.
  * Parts derived from libwebp, Copyright (c) 2010, Google Inc. (see NOTICE).
- * Modified for QuickWebP on Apple Silicon.
+ * Modified for QuickWebP.
  * SPDX-License-Identifier: Apache-2.0 AND BSD-3-Clause */
 
 #include <arm_neon.h>
@@ -943,7 +943,8 @@ static wll_status encode(wll_mem* mem, int workers, int level,
   *out = NULL;
   *out_size = 0;
   if (rgba == NULL || width < 1 || height < 1 || width > WLL_MAX_DIMENSION ||
-      height > WLL_MAX_DIMENSION || stride < (size_t)width * 4) {
+      height > WLL_MAX_DIMENSION || stride < (size_t)width * 4 ||
+      stride > SIZE_MAX / (size_t)height) {
     return WLL_ERR_INVALID_ARG;
   }
 
@@ -1066,8 +1067,8 @@ struct wll_encoder {
 wll_encoder* wll_encoder_new(void) {
   wll_encoder* enc = (wll_encoder*)calloc(1, sizeof(wll_encoder));
   if (enc != NULL) {
-    enc->level = WLL_LEVEL_DEFAULT;
-    enc->workers = 1;
+    enc->level = WLL_LEVEL_FAST;
+    enc->workers = WLL_MAX_WORKERS;
     wll_mem_init(&enc->mem, WLL_DEFAULT_CACHE_LIMIT);
   }
   return enc;
@@ -1089,8 +1090,8 @@ wll_status wll_encoder_set_level(wll_encoder* enc, int level) {
 }
 
 wll_status wll_encoder_set_threads(wll_encoder* enc, int threads) {
-  if (!enc || threads < 0 || threads > 16) return WLL_ERR_INVALID_ARG;
-  enc->workers = threads ? threads : 16;
+  if (!enc || threads < 0 || threads > WLL_MAX_WORKERS) return WLL_ERR_INVALID_ARG;
+  enc->workers = threads ? threads : WLL_MAX_WORKERS;
   return WLL_OK;
 }
 
@@ -1113,8 +1114,8 @@ wll_status wll_encode_rgba(const uint8_t* rgba, int width, int height,
   /* Reuse within the call only. */
   wll_mem mem;
   wll_mem_init(&mem, SIZE_MAX);
-  wll_status status = encode(&mem, 1, WLL_LEVEL_DEFAULT, rgba, width, height,
-                             stride, out, out_size);
+  wll_status status = encode(&mem, WLL_MAX_WORKERS, WLL_LEVEL_FAST, rgba,
+                             width, height, stride, out, out_size);
   wll_mem_release(&mem);
   return status;
 }
@@ -1131,7 +1132,8 @@ wll_status wll_encoder_encode_lossy(wll_encoder* enc, const uint8_t* rgba,
 wll_status wll_encode_lossy_rgba(const uint8_t* rgba, int width, int height,
                                  size_t stride, int quality, uint8_t** out,
                                  size_t* out_size) {
-  return qw_vp8_encode(NULL, 1, rgba, width, height, stride, quality, out, out_size);
+  return qw_vp8_encode(NULL, WLL_MAX_WORKERS, rgba, width, height, stride,
+                       quality, out, out_size);
 }
 
 wll_status wll_encoder_encode_lossy_compact(wll_encoder* enc,
@@ -1147,8 +1149,8 @@ wll_status wll_encoder_encode_lossy_compact(wll_encoder* enc,
 wll_status wll_encode_lossy_compact_rgba(const uint8_t* rgba, int width,
                                          int height, size_t stride, int quality,
                                          uint8_t** out, size_t* out_size) {
-  return qw_vp8_encode_mode(NULL, 1, rgba, width, height, stride, quality, 1,
-                            out, out_size);
+  return qw_vp8_encode_mode(NULL, WLL_MAX_WORKERS, rgba, width, height, stride,
+                            quality, 1, out, out_size);
 }
 #endif
 

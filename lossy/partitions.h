@@ -78,7 +78,7 @@ static inline int wavejob(Wave* g, VP8Decoder* d) {
   }
   return 0;
 }
-static int wave(Pipeline* p, int threads) {
+static void wave(Pipeline* p, int threads, WaveRow* rows) {
   const int w = p->coeff.mb_w, h = p->height, n = p->coeff.num_parts_minus_one + 1;
   Wave wave;
   Wave* g = &wave;
@@ -86,8 +86,8 @@ static int wave(Pipeline* p, int threads) {
   g->w = w;
   g->h = h;
   g->n = n;
-  g->rows = calloc(h, sizeof(*g->rows));
-  if (!g->rows) return 0;
+  g->rows = rows;
+  memset(rows, 0, (size_t)h * sizeof(*rows));
   g->top = p->coeff.mb_info;
   for (int y = 0; y < h; ++y) atomic_init(&g->rows[y].done, 0);
   for (int i = 0; i < n; ++i) {
@@ -124,6 +124,4 @@ static int wave(Pipeline* p, int threads) {
       qw_relax();
     }
   });
-  free(g->rows);
-  return 1;
 }

@@ -5,6 +5,9 @@
 // and filtering functions available to the staged decoder.
 #include <limits.h>
 #include <stdatomic.h>
+#if defined(__APPLE__)
+#include <unistd.h>
+#endif
 
 #include "lossy/codec.h"
 #include "lossy/parallel.h"
@@ -68,6 +71,28 @@ static wll_status get_mask(wll_decoder* dec, int workers, const uint8_t* data,
   return WLL_OK;
 }
 
+#if defined(__APPLE__)
+
+/* Multiple simultaneous dispatch_apply() calls can each start a full set
+ * of readers. Once the runnable work exceeds the CPUs, a reader waiting
+ * on a row can occupy the CPU needed by its predecessor. Use a snapshot
+ * at frame entry, with one CPU of headroom for the rest of the process.
+ * This is only a scheduling hint. No frame waits for another frame. */
+static _Atomic unsigned active_frames;
+
+static int frame_workers(int requested, unsigned active) {
+  if (active <= 1) return requested;
+  static _Atomic int cpu_count;
+  int cpus = atomic_load_explicit(&cpu_count, memory_order_relaxed);
+  if (!cpus) {
+    long n = sysconf(_SC_NPROCESSORS_ONLN);
+    cpus = n > 0 ? (int)n : 1;
+    atomic_store_explicit(&cpu_count, cpus, memory_order_relaxed);
+  }
+  return qw_min(requested, qw_max(1, (cpus - 1) / active));
+}
+#endif
+
 static wll_status render(wll_decoder* dec, wll_mem* mem, int threads,
                          const WebPHeaderStructure* hdr, VP8Decoder* d,
                          VP8Io* io, uint8_t* dst, int stride) {
@@ -83,6 +108,14 @@ static wll_status render(wll_decoder* dec, wll_mem* mem, int threads,
   const int unpack = alpha && (alpha[0] & 15);
   uint8_t* mask = unpack ? wll_mem_alloc(mem, pixels) : NULL;
   if (unpack && !mask) return WLL_ERR_OUT_OF_MEMORY;
+#if defined(__APPLE__)
+  const int share = threads > 1 && pixels >= 4096;
+  if (share) {
+    const unsigned active =
+        atomic_fetch_add_explicit(&active_frames, 1, memory_order_relaxed) + 1;
+    threads = frame_workers(threads, active);
+  }
+#endif
   // On tiny frames the table can cost more to construct than it saves.
   // Estimate the crossover in compressed bytes per updated context.
   size_t need = 336;
@@ -95,8 +128,9 @@ static wll_status render(wll_decoder* dec, wll_mem* mem, int threads,
                   ? 24
                   : 0;
   }
-  Lookup* table =
-      hdr->compressed_size >= need ? wll_mem_alloc(mem, sizeof(Lookup)) : NULL;
+  Lookup* table = !mem->skip_optional && hdr->compressed_size >= need
+                      ? wll_mem_alloc(mem, sizeof(Lookup))
+                      : NULL;
   const int concurrent = threads > 1 && d->mb_h >= 3 && d->mb_w * d->mb_h >= 12;
   uint8_t* ring = concurrent ? wll_mem_alloc(mem, ring_size(d)) : NULL;
 
@@ -138,7 +172,9 @@ static wll_status render(wll_decoder* dec, wll_mem* mem, int threads,
   const int early_filter = jobs >= 3 && d->filter_type == 2 &&
                            pixels >= 65536 &&
                            hdr->compressed_size * factor <= pixels;
-  const int ok = pipeline(d, io, jobs, table, ring,
+  // Only inspect status on this thread while no mask job is running.
+  const int ok = (!q && status != WLL_OK) ||
+                 pipeline(d, io, jobs, table, ring,
                           inline_mask ? decode_mask : NULL, early_filter);
   if (q) {
     dispatch_sync(q, ^{
@@ -159,10 +195,26 @@ static wll_status render(wll_decoder* dec, wll_mem* mem, int threads,
                         end - y, dst + (size_t)y * stride + 3, stride);
     });
   }
+#if defined(__APPLE__)
+  if (share) atomic_fetch_sub_explicit(&active_frames, 1, memory_order_relaxed);
+#endif
   wll_mem_free(mem, ring);
   wll_mem_free(mem, table);
   wll_mem_free(mem, mask);
   return status;
+}
+
+/* Bound the pinned upstream frame_dec.c AllocateMemory() and io_dec.c
+ * CustomSetup() before allowing either allocation. We use a single VP8
+ * cache row, no rescaling and our own separate alpha decoder. Include
+ * space for the strongest filter even when the frame uses a weaker one. */
+static size_t frame_reservation(int width) {
+  const size_t cols = ((size_t)width + 15) / 16;
+  const size_t top = cols * sizeof(VP8TopSamples);
+  const size_t cache_lines = (16 + kFilterExtraRows[2]) * 3 / 2;
+  return sizeof(VP8Decoder) + 4 * cols + top + (cols + 1) * sizeof(VP8MB) +
+         cols * (sizeof(VP8FInfo) + sizeof(VP8MBData)) + YUV_SIZE +
+         cache_lines * top + WEBP_ALIGN_CST + (size_t)width * 2 + 1;
 }
 
 wll_status qw_vp8_decode(wll_decoder* dec, wll_mem* mem, int workers,
@@ -191,8 +243,13 @@ wll_status qw_vp8_decode(wll_decoder* dec, wll_mem* mem, int workers,
   out.u.RGBA.size = stride * (h - 1) + (size_t)w * 4;
   output.params.output = &out;
   WebPInitCustomIo(&output.params, &io);
+  const size_t reserve = frame_reservation(w);
+  if (!wll_mem_claim(mem, reserve)) return WLL_ERR_LIMIT;
   VP8Decoder* d = VP8New();
-  if (!d) return WLL_ERR_OUT_OF_MEMORY;
+  if (!d) {
+    wll_mem_unclaim(mem, reserve);
+    return WLL_ERR_OUT_OF_MEMORY;
+  }
   wll_status status;
   if (!VP8GetHeaders(d, &io))
     status = map_status(VP8Status(d));
@@ -211,5 +268,6 @@ wll_status qw_vp8_decode(wll_decoder* dec, wll_mem* mem, int workers,
   }
   VP8Delete(d);
   WebPFreeDecBuffer(&out);
+  wll_mem_unclaim(mem, reserve);
   return status;
 }

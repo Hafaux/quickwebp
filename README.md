@@ -1,8 +1,8 @@
 # QuickWebP
 
-Encode and decode **lossy and lossless still WebP** and build sprite sheets from Python or C. All four modes preserve transparency exactly. Its lossless modes also preserve every color, including RGB under fully transparent pixels. QuickSprites packs, rotates, resizes and composites images in memory. The two libraries can also run independently.
+Encode and decode **lossy and lossless still WebP** from the command line, Python or C. Build sprite sheets with QuickSprites. All four modes preserve transparency exactly. Its lossless modes also preserve every color, including RGB under fully transparent pixels. QuickSprites packs, rotates, resizes and composites images in memory. The two libraries can also run independently.
 
-[Downloads](https://github.com/Hafaux/quickwebp/releases/latest) · [Codec guide](docs/codec.md) · [Sprite guide](sprites/README.md) · [Lossy results](docs/presets.md) · [All benchmarks](docs/benchmarks.md) · [Tests](tests/README.md)
+[Downloads](https://github.com/Hafaux/quickwebp/releases/latest) · [CLI](cli/README.md) · [Codec](docs/codec.md) · [Sprites](sprites/README.md) · [Build](docs/build.md) · [Benchmarks](docs/benchmarks.md) · [Tests](tests/README.md) · [Origins](docs/origins.md)
 
 | Packed sheet | Frames restored from the sheet |
 | :---: | :---: |
@@ -12,15 +12,39 @@ The [demo](sprites/demo.py) generates these 12 sprites, stores nine sideways and
 
 ## Get started
 
-Download and extract a [release](https://github.com/Hafaux/quickwebp/releases/latest). Run Python 3.10 or later in the extracted folder. Keep the two Python modules with their native libraries. No pip packages are required.
+Choose a [v0.4.0 download](https://github.com/Hafaux/quickwebp/releases/tag/v0.4.0). The native archive includes a PNG-capable command-line program, headers, libraries, Python modules and checks. The wheel installs the Python modules and their libraries without a compiler or extra Python packages.
 
-| Platform | Download | Notes |
+| Platform | Native archive | CPython 3.10+ wheel |
 | --- | --- | --- |
-| Apple Silicon | [Mac arm64](https://github.com/Hafaux/quickwebp/releases/download/v0.3.0/QuickWebP-Mac-arm64.zip) | M1 target, macOS 11 or later. Keep the hidden `.cache` folder. |
-| Apple M6 | [Mac M6](https://github.com/Hafaux/quickwebp/releases/download/v0.3.0/QuickWebP-Mac-M6.zip) | Optimized for the test machine, macOS 27.2 or later. |
-| Windows x64 | [Windows x64](https://github.com/Hafaux/quickwebp/releases/download/v0.3.0/QuickWebP-Windows-x64.zip) | 64-bit x86 Python selects AVX2, SSSE3 or SSE2. Keep `_qw_cpu.dll` and the subfolders. |
+| Apple Silicon, macOS 11+ | [Mac arm64](https://github.com/Hafaux/quickwebp/releases/download/v0.4.0/QuickWebP-Mac-arm64.tar.gz) | [arm64](https://github.com/Hafaux/quickwebp/releases/download/v0.4.0/quickwebp-0.4.0-cp310-abi3-macosx_11_0_arm64.whl) |
+| Linux ARM64, glibc 2.34+ | [Linux arm64](https://github.com/Hafaux/quickwebp/releases/download/v0.4.0/QuickWebP-Linux-arm64.tar.gz) | [aarch64](https://github.com/Hafaux/quickwebp/releases/download/v0.4.0/quickwebp-0.4.0-cp310-abi3-manylinux_2_34_aarch64.whl) |
+| Linux x86-64, glibc 2.34+ | [Linux x64](https://github.com/Hafaux/quickwebp/releases/download/v0.4.0/QuickWebP-Linux-x64.tar.gz) | [x86-64](https://github.com/Hafaux/quickwebp/releases/download/v0.4.0/quickwebp-0.4.0-cp310-abi3-manylinux_2_34_x86_64.whl) |
+| Windows x64 | [Windows x64](https://github.com/Hafaux/quickwebp/releases/download/v0.4.0/QuickWebP-Windows-x64.zip) | [win_amd64](https://github.com/Hafaux/quickwebp/releases/download/v0.4.0/quickwebp-0.4.0-cp310-abi3-win_amd64.whl) |
 
-These experimental builds are for trusted inputs. The Mac builds were tested on an M6 and have no Apple notarization. The unsigned Windows builds were tested under x86 emulation. See [Windows setup](workbench/windows/README.md) for the DLLs, rebuild steps and optional benchmark package.
+The [M6 archive](https://github.com/Hafaux/quickwebp/releases/download/v0.4.0/QuickWebP-Mac-M6.tar.gz) targets Apple M6 and macOS 27.2+. Use Mac arm64 for other Apple Silicon machines. See [release notes and checksums](docs/releases.md) for what was tested. These experimental builds are for [trusted images](SECURITY.md).
+
+### Command line
+
+Extract the full native archive, preserving symbolic links. From the extracted folder on macOS or Linux, run
+
+```sh
+bin/quickwebp encode input.png image.webp
+bin/quickwebp encode -m lossy-compact -q 85 input.png photo.webp
+bin/quickwebp info image.webp
+bin/quickwebp decode image.webp output.png
+```
+
+On Windows use `.\quickwebp.exe` in place of `bin/quickwebp`. See [all options and formats](cli/README.md).
+
+### Python
+
+Download the wheel for your platform and install it in your virtual environment. For example, on Apple Silicon use
+
+```sh
+python3 -m pip install ./quickwebp-0.4.0-cp310-abi3-macosx_11_0_arm64.whl
+```
+
+Run the examples outside a source checkout so the interpreter loads the installed package. The native archives can also run the examples directly from the extracted folder.
 
 ## Build a sprite sheet
 
@@ -64,22 +88,24 @@ with Codec() as codec:
 | --- | --- | --- |
 | `fast` (default) | Every RGBA byte | Fast lossless saves |
 | `compact` | Every RGBA byte | Smaller lossless files |
-| `lossy` | Every alpha byte | Fastest photo and texture saves |
+| `lossy` | Every alpha byte | Fast photo and texture saves |
 | `lossy-compact` | Every alpha byte | Smaller photo and texture files with additional encoding work |
 
 The codec takes straight, packed RGBA8. Decoding automatically recognizes VP8, VP8 with an alpha plane, and VP8L. Both lossy modes accept integer quality 0–100 and default to 75. Even quality 100 can change RGB. Animation, color management and metadata round trips are outside its scope.
 
 ## Build from source
 
-On Apple Silicon, install the Apple command line tools and run the following from the repository root.
+See the [build guide](docs/build.md) for Clang, SIMDe on x86-64, optional PNG support and Windows cross-compilation. On Apple Silicon and Linux with the prerequisites installed, use
 
 ```sh
-./build-native.sh
-PYTHON=python3 ./build-sprites.sh
-python3 tests/check_codec.py
-python3 sprites/check.py --short
+cmake -S . -B build -DCMAKE_C_COMPILER=clang -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+cmake --install build --prefix "$PWD/install"
 ```
+
+CMake consumers can link `QuickWebP::quickwebp` and `QuickWebP::quicksprites`. **Upgrading from 0.3** changes the C defaults for lossless encoding to Fast and enables automatic scheduling. For applications that need the old settings, see the [migration guide](docs/codec.md#upgrading-c-applications).
 
 [Native codec](native/wll.h) · [Native compositor](sprites/quicksprites.h) · [C example](tests/check_link.c) · [Release packaging](docs/releases.md) · [Benchmark tools](workbench/README.md)
 
-QuickWebP builds on [WLL](https://github.com/NovelAI/wll/tree/62546cf5a09a7da8af0c5e1b62905c63e504851f) and a [pinned subset of libwebp](third_party/libwebp/). See [LICENSE](LICENSE) and [NOTICE](NOTICE) for terms and attribution.
+QuickWebP builds on [WLL](https://github.com/NovelAI/wll/tree/62546cf5a09a7da8af0c5e1b62905c63e504851f) and a [pinned subset of libwebp](third_party/libwebp/). The [origins guide](docs/origins.md) explains what comes from upstream and what changed here. See [LICENSE](LICENSE) and [NOTICE](NOTICE) for terms and attribution.

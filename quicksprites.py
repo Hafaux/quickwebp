@@ -25,9 +25,21 @@ except (ImportError, OSError):
     _webp = None
 
 _ROOT = Path(__file__).resolve().parent
+_bundled = _ROOT / "_quickwebp"
 if sys.platform == "win32":
-    _folder = _webp._library.parent if _webp else _ROOT
+    _folder = (
+        _webp._library.parent if _webp else (_bundled if _bundled.is_dir() else _ROOT)
+    )
     _path = _folder / "quicksprites.dll"
+elif sys.platform == "linux":
+    _folder = (
+        _webp._library.parent
+        if _webp
+        else (_bundled if _bundled.is_dir() else _ROOT / ".cache")
+    )
+    _path = _folder / "libquicksprites.so"
+elif (_bundled / "libquicksprites.dylib").is_file():
+    _path = _bundled / "libquicksprites.dylib"
 else:
     _path = _ROOT / ".cache/quicksprites.dylib"
 
@@ -72,10 +84,12 @@ def _collector():
     ):
         return None
     path = (
-        _ROOT / "_qs_collect.pyd"
+        (_bundled if _bundled.is_dir() else _ROOT) / "_qs_collect.pyd"
         if sys.platform == "win32"
         else _path.with_name("_qs_collect.abi3.so")
     )
+    if not path.is_file() and _path.parent.parent.name == "glibc-hwcaps":
+        path = _path.parents[2] / "_qs_collect.abi3.so"
     if not path.is_file():
         return None
     spec = importlib.util.spec_from_file_location("_qs_collect", path)
@@ -171,7 +185,7 @@ if _webp:
             C.cast(getattr(_codec, name), _ptr).value
             for name in (
                 "wll_get_info",
-                "wll_decoder_new",
+                "qw_sprite_decoder" if hasattr(_codec, "qw_sprite_decoder") else "wll_decoder_new",
                 "wll_decoder_free",
                 "wll_decoder_set_threads",
                 "wll_decoder_set_cache_limit",
@@ -228,6 +242,7 @@ def _check(status):
             3: "Invalid WebP",
             4: "Source and target overlap. Make a separate copy of the source.",
             5: "The packer could not fit these sprites on one sheet",
+            7: "Image exceeds WebP decoder resource limits",
         }.get(status, "Sprite operation failed")
     )
 
@@ -298,6 +313,8 @@ def _webp_size(data, limit):
         raise TypeError("Pass WebP bytes")
     if type(limit) is not int:
         raise TypeError("max_pixels must be an integer")
+    if len(data) > _webp.DEFAULT_MAX_INPUT_BYTES:
+        raise ValueError("Image exceeds max_input_bytes")
     w, h = _int(), _int()
     if _codec.wll_get_info(data, len(data), C.byref(w), C.byref(h)):
         raise ValueError("Expected a still WebP")

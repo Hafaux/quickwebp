@@ -1,5 +1,5 @@
 /* Copyright 2026 Anlatan Inc.
- * Modified for QuickWebP on Apple Silicon.
+ * Modified for QuickWebP.
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "bitwriter.h"

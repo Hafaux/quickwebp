@@ -1,9 +1,13 @@
-// Small C ABI for in-memory timings. One handle per calling thread.
+/* SPDX-License-Identifier: Apache-2.0
+ * Private Python and benchmark bridge. One handle per calling thread. */
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
 
 #include "wll.h"
+#if defined(PATCH_ONLY) && defined(QUICKWEBP_NATIVE)
+#include "sprites/quicksprites.h"
+#endif
 #ifndef PATCH_ONLY
 #include "webp/decode.h"
 #include "webp/encode.h"
@@ -11,6 +15,16 @@
 #ifdef WITH_IMAGEIO
 int imageio_decode(const uint8_t*, size_t, int, int, uint8_t*);
 #endif
+#endif
+
+/* Linux starts with namespaced symbols. The pre-existing Mac and Windows
+ * benchmark programs still load the original names by address. */
+#if defined(__linux__) && defined(PATCH_ONLY) && defined(QUICKWEBP_NATIVE)
+#define create qw_create
+#define destroy qw_destroy
+#define encode_image qw_encode_image
+#define decode_image qw_decode_image
+#define release_image qw_release_image
 #endif
 
 typedef struct {
@@ -63,6 +77,28 @@ fail:
   destroy(s);
   return NULL;
 }
+
+#if defined(PATCH_ONLY) && defined(QUICKWEBP_NATIVE)
+/* Match QS_WEBP_API for sprite plans with validated source sizes. */
+wll_decoder* qw_sprite_decoder(void) { return qs_webp_decoder_new(); }
+
+/* Python checks its per-call pixel limit before allocating output. Keep
+ * input and workspace limits in the native decoder as well. */
+int qw_set_limits(Session* s, size_t max_input, size_t max_workspace,
+                  size_t cache_limit) {
+  if (!s) return WLL_ERR_INVALID_ARG;
+  wll_status st = wll_decoder_set_limits(s->dec, SIZE_MAX, max_input,
+                                         max_workspace);
+  if (!st) st = wll_encoder_set_cache_limit(s->enc, cache_limit);
+  if (!st) st = wll_decoder_set_cache_limit(s->dec, cache_limit);
+  return st;
+}
+
+int qw_decode_status(Session* s, const uint8_t* data, size_t n, int w, int h,
+                     uint8_t* out) {
+  return wll_decoder_decode(s->dec, data, n, out, w, h, (size_t)w * 4);
+}
+#endif
 
 size_t encode_image(Session* s, int mode, const uint8_t* rgba, int w, int h,
                     uint8_t** out) {

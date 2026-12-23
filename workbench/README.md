@@ -4,6 +4,8 @@ Run commands from the repository root. Start with [the local tests](../tests/REA
 
 | Task | Entry point |
 | --- | --- |
+| Measure public Python calls, memory, CPU time, quality and concurrency | [Portable runner](portable_bench/README.md) |
+| Compare C defaults and explicit presets across releases | [C defaults](c_defaults.py) and [method](../docs/benchmarks.md#c-defaults) |
 | Build external codecs, a previous QuickWebP baseline and the current codec | [build.sh](build.sh) |
 | Verify VP8, compare lossy encoders and decoders, and reproduce the quality checks | [Lossy WebP guide](vp8/README.md) |
 | Check development inputs and time the native and Python APIs | [run.sh](run.sh) |

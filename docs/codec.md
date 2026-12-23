@@ -1,6 +1,6 @@
 # QuickWebP codec
 
-QuickWebP saves and opens **lossy and lossless still WebP** images on Apple Silicon Macs and x86-64 Windows. It builds on [WLL](https://github.com/NovelAI/wll/tree/62546cf5a09a7da8af0c5e1b62905c63e504851f) and [libwebp](https://github.com/webmproject/libwebp/tree/v1.6.0). Both lossless modes preserve all four channels, including the red, green and blue values of fully transparent pixels.
+QuickWebP saves and opens **lossy and lossless still WebP** images on Apple Silicon Macs, Linux (ARM64 and x86-64) and x64 Windows. It builds on [WLL](https://github.com/NovelAI/wll/tree/62546cf5a09a7da8af0c5e1b62905c63e504851f) and [libwebp](https://github.com/webmproject/libwebp/tree/v1.6.0). Both lossless modes preserve all four channels, including the red, green and blue values of fully transparent pixels.
 
 - **Fast** aims for the shortest time to save one image. Its output must match WLL Fast byte for byte.
 - **Compact** spends more time looking for smaller representations. The file size depends on the image. Fast can sometimes produce a smaller file.
@@ -8,15 +8,13 @@ QuickWebP saves and opens **lossy and lossless still WebP** images on Apple Sili
 - **Lossy-compact** (`mode="lossy-compact"`) uses the same 0–100 scale and default of 75. It spends more time choosing predictions and which details to keep. This usually makes files smaller than `lossy`. The decoded colors can differ between the presets. Both preserve alpha exactly.
 - **Decode** recognizes VP8L and VP8 automatically, including WebP files with a separate alpha plane. It applies the in-loop filter signaled by VP8 and uses interpolated chroma upsampling for full-resolution RGBA.
 
-The core Python codec takes tightly packed 8-bit RGBA with straight alpha, in row order. Animation, ICC color management, EXIF orientation and metadata round trips are outside its scope. The test suite concentrates on valid images. Use this experimental build with trusted inputs.
+The core Python codec takes tightly packed 8-bit RGBA with straight alpha, in row order. Animation, ICC color management, EXIF orientation and metadata round trips are outside its scope. Use this experimental build with [trusted inputs](../SECURITY.md).
 
 ## Python API
 
-Run these commands from the repository root on Apple Silicon. On Windows x64, run the Python code in an extracted [Windows package](../workbench/windows/README.md).
+Install the [wheel for your platform](releases.md) or run Python from an extracted native archive. From an Apple Silicon source checkout, build with `./build-native.sh` first.
 
-```sh
-./build-native.sh
-python3 - <<'PY'
+```python
 from quickwebp import Codec
 
 rgba = bytes(range(256)) * 4
@@ -31,23 +29,67 @@ with Codec() as codec:
         w, h = codec.decode_into(data, pixels)
         assert (w, h) == (16, 16) and pixels[3::4] == rgba[3::4]
         print(mode, len(data), "bytes")
-PY
 ```
 
-Reuse one `Codec` per calling thread. It retains scratch storage between calls. The default `threads=0` chooses up to 16 tasks according to the image and operation. Use `Codec(threads=1)` to run serially or pass an integer up to 16 to cap parallel work. The older `pipeline=False` and `pipeline=True` settings correspond to one and two workers.
+Reuse one `Codec` per calling thread. It retains scratch storage between calls. The default `threads=0` chooses up to 16 tasks according to the image and operation. Use `Codec(threads=1)` to run serially or pass an integer up to 16 to cap parallel work. On macOS, simultaneous VP8 decodes adjust their worker counts to reduce contention. The older `pipeline=False` and `pipeline=True` settings correspond to one and two workers.
 
-`encode` expects a `bytes` object of length `4 * width * height`. Each dimension must be between 1 and 16,384 for lossless, or 1 and 16,383 for lossy. It returns a complete WebP file as `bytes`. The default mode is `"fast"`. Only `mode="lossy"` and `mode="lossy-compact"` accept a quality setting. Both decode methods check a configurable `max_pixels` limit of 32,000,000 before writing any pixels.
+`encode` expects a contiguous buffer of exactly `4 * width * height` bytes. Each dimension must be between 1 and 16,384 for lossless, or 1 and 16,383 for lossy. It returns a complete WebP file as `bytes`. The default mode is `"fast"`. Only `mode="lossy"` and `mode="lossy-compact"` accept a quality setting.
 
 - `codec.decode(data)` returns `(width, height, bytearray)`.
-- `codec.decode_into(data, pixels)` writes into an existing `bytearray` and returns `(width, height)`. Allow exclusive access to that buffer until the call returns. Discard its contents if decoding fails.
+- `codec.decode_into(data, pixels)` writes into existing storage and returns `(width, height)`. Allocate at least `4 * width * height` bytes. Extra space is left untouched. Discard the written region if decoding fails.
 
-[quickwebp.py](../quickwebp.py) loads the library produced by [build-native.sh](../build-native.sh). The implementation lives in [native/](../native/) and [lossy/](../lossy/). [bridge.c](../bridge.c) exposes the small C interface used by Python. The upstream terms and local changes are described in [LICENSE](../LICENSE) and [NOTICE](../NOTICE).
+### Using buffers directly
+
+You can pass `bytes`, `bytearray`, a contiguous `memoryview` or a C-contiguous array of single-byte elements. The wrapper checks the layout and byte count. You are responsible for the pixel order and shape. A sliced array with gaps between rows needs packing first. C callers can specify a stride.
+
+```python
+from quickwebp import Codec
+
+rgba = bytearray([90, 50, 20, 0, 0, 8, 128, 255])
+output = bytearray(len(rgba) + 32)
+with Codec(cache_limit=8 << 20) as codec:
+    encoded = codec.encode(memoryview(rgba), 2, 1)
+    assert codec.decode_into(encoded, memoryview(output)[16:24]) == (2, 1)
+    assert output[16:24] == rgba
+```
+
+The Python layer borrows `bytes` and writable buffers for the duration of a call. On CPython 3.11+ it also borrows read-only views. Other interpreters may copy read-only views. Encoding copies the compressed result to a Python `bytes` object. Decoding into supplied memory skips the allocation of an output image. Keep the input unchanged and the output exclusive until the call returns. Input and output must be disjoint, including views into the same allocation.
+
+### Resource limits
+
+| Argument | Default | Scope |
+| --- | ---: | --- |
+| `decode(..., max_pixels=...)` or `decode_into(..., max_pixels=...)` | 32,000,000 | Pixels in a single decoded image |
+| `Codec(max_input_bytes=...)` | 256 MiB | Compressed bytes per input |
+| `Codec(max_workspace_bytes=...)` | 512 MiB | Active and cached decoder scratch storage, including a reservation for VP8 frame setup |
+| `Codec(cache_limit=...)` | 256 MiB | Idle storage available for reuse, separately for the encoder and the decoder |
+
+Limits are in bytes except for `max_pixels`. A cache limit of zero disables idle scratch caching. Limits do not cap total process memory. Count the input, output, encoder working memory, runtime, thread stacks and concurrent calls separately. See [the memory model](../SECURITY.md#input-and-memory-model).
 
 ## C API
 
 Include [wll.h](../native/wll.h) and link the codec library. The single-call functions allocate output. Release it with `wll_free`. For repeated operations, keep one encoder or decoder per thread. Check `wll_get_info` and apply an image size limit before allocating. The [C example](../tests/check_link.c) passes a WebP directly from the encoder to the compositor.
 
+The decoder accepts the same default pixel, compressed byte and workspace limits as Python. Configure them together with `wll_decoder_set_limits`. All three must be positive. `SIZE_MAX` disables the individual check. `wll_decoder_decode_alloc` checks the dimensions and configured limits before returning an allocated output. `wll_decoder_decode` writes to caller-owned storage. A resource limit returns `WLL_ERR_LIMIT`. Use the cache setters to configure reuse independently.
+
 Use `wll_encode_lossy_rgba` for a single VP8 encode or `wll_encoder_encode_lossy` to reuse an encoder. Use `wll_encode_lossy_compact_rgba` or `wll_encoder_encode_lossy_compact` for the denser lossy mode. The stride counts bytes between rows, so a padded surface can be encoded directly. A lossy call leaves the encoder's lossless level unchanged. The existing decode functions accept both formats.
+
+### Upgrading C applications
+
+In 0.4, `wll_encode_rgba` and a newly created encoder use Fast. New encoders and decoders, including single-call functions, select workers automatically. This can change encoded size and CPU use. Every lossless preset preserves the original pixels. Python already used Fast with automatic scheduling.
+
+To retain the 0.3 C settings, use reusable handles and check the return codes.
+
+```c
+wll_status configure_as_03(wll_encoder* encoder, wll_decoder* decoder) {
+  wll_status status = wll_encoder_set_level(encoder, WLL_LEVEL_HIGH);
+  if (status == WLL_OK) status = wll_encoder_set_threads(encoder, 1);
+  if (status == WLL_OK) status = wll_decoder_set_threads(decoder, 1);
+  return status;
+}
+```
+
+`WLL_LEVEL_DEFAULT` still has its original numeric value 1 and selects the same high-effort algorithm as `WLL_LEVEL_HIGH`. Use `WLL_LEVEL_FAST` for the current initial setting, or `WLL_LEVEL_COMPACT` for the alternative lossless size and speed tradeoff. Applications that previously accepted large trusted images should also review the new decoder limits.
 
 ## How it works
 

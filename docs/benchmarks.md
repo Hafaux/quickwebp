@@ -1,5 +1,88 @@
 # Performance and correctness
 
+## Version 0.4.0
+
+[Interactive results](https://github.com/Hafaux/quickwebp/releases/download/v0.4.0/QuickWebP-results.html) · [Measurements and reproduction tools](https://github.com/Hafaux/quickwebp/releases/download/v0.4.0/QuickWebP-benchmarks.zip) · [Portable runner](../workbench/portable_bench/README.md)
+
+### Python wheel
+
+These are in-memory Python API timings on one 12-core Apple M6 with 16 GiB RAM, macOS 27.2.1 and CPython 3.12.16. We installed the **Mac arm64 wheel targeting M1** and used Pillow 13.0.0 with libwebp 1.6.0 and NumPy 2.5.5. The 24 Kodak and five WebP gallery images contain 10,348,677 pixels. All five transparent inputs contain nonzero RGB behind zero alpha.
+
+Each configuration ran in three fresh processes. Each warmed up once and recorded five passes in shuffled order. The tables report median milliseconds for a batch of 29 images, pooled across 15 timed passes. Each worker setting produced identical files for every QuickWebP preset and quality tested. Lossless RGBA and lossy alpha matched the inputs byte for byte. QuickWebP and Pillow agreed on decoded pixels.
+
+Elapsed time includes each library's Python overhead and in-memory conversions. Pillow builds an image and writes a WebP to a memory stream. QuickWebP accepts the packed input directly and copies its compressed result to Python bytes. QuickWebP used automatic workers unless indicated. Pillow chose its own scheduling. These comparisons describe two end-to-end APIs. See [the native study](presets.md) for a separate, earlier comparison with the C library.
+
+#### Lossless encoding
+
+| Python call | Elapsed ms | CPU ms | Peak MiB | Total bytes |
+| --- | ---: | ---: | ---: | ---: |
+| QuickWebP Fast | 8.55 | 28.19 | 82.3 | 13,078,480 |
+| QuickWebP Compact | 20.28 | 84.36 | 87.6 | 11,641,832 |
+| Pillow method 0 | 543.50 | 543.30 | 96.6 | 12,854,420 |
+| Pillow method 4 | 3,477.34 | 3,474.79 | 171.0 | 11,751,062 |
+
+Fast used 1.7% more bytes than Pillow method 0. Compact used 0.9% fewer bytes than Pillow method 4. With one worker, QuickWebP took 15.98 ms in Fast and 57.30 ms in Compact.
+
+#### Lossy encoding at quality 75
+
+| Python call | Elapsed ms | CPU ms | Peak MiB | Total bytes | PSNR dB | SSIM |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| QuickWebP Lossy | 14.63 | 61.88 | 84.2 | 1,543,842 | 35.29 | 0.95453 |
+| QuickWebP Lossy-compact | 15.96 | 93.76 | 83.7 | 1,297,658 | 35.24 | 0.95461 |
+| Pillow method 0 | 149.69 | 148.19 | 100.4 | 1,618,894 | 35.29 | 0.95453 |
+| Pillow method 4 | 494.75 | 492.26 | 109.4 | 1,309,520 | 35.17 | 0.95624 |
+
+Lossy-compact produced slightly smaller files than Pillow method 4 at 75, with higher PSNR and lower SSIM. At 50 and 90 its files were 1.5% and 0.13% larger, respectively. The [quality scorer](../workbench/portable_bench/metrics.py) composites over black and calculates aggregate RGB PSNR and pixel-weighted 8×8 luma SSIM. These metrics measure different aspects of error. The same quality number does not guarantee equivalent visual quality.
+
+#### Decoding the same files
+
+| Source of the 29 files | QuickWebP decode ms | QuickWebP into buffer ms | Pillow decode ms |
+| --- | ---: | ---: | ---: |
+| Pillow lossless method 4 | 46.63 | 45.14 | 113.04 |
+| Pillow lossy method 4, quality 75 | 29.70 | 28.55 | 63.08 |
+| QuickWebP Fast | 13.77 | 13.63 | 124.43 |
+| QuickWebP Lossy, quality 75 | 13.25 | 12.75 | 64.25 |
+
+Stream layout matters. Files with several coefficient partitions give the decoder more parallel work. The single-caller QuickWebP decode of its own lossy files had a 53.28 ms p95, including two slow passes in the third process. All samples are included. With only 15 passes per configuration the tail is noisy.
+
+#### Multiple callers
+
+Every batch has 29 jobs shared between calling threads. Each thread owns a reusable context. These times are for decoding QuickWebP Lossy files at quality 75.
+
+| Callers | Automatic ms | One worker per caller ms | Pillow ms |
+| ---: | ---: | ---: | ---: |
+| 1 | 12.43 | 44.01 | 63.78 |
+| 2 | 7.91 | 24.34 | 34.09 |
+| 4 | 8.46 | 13.50 | 18.99 |
+| 8 | 8.96 | 9.31 | 12.88 |
+
+On this host two callers minimized batch latency for this operation. With eight callers the one-worker setting spent 62.43 ms of CPU time and automatic scheduling spent 72.12 ms. CPU time sums across all threads. Peak memory is the median of three process high-water marks and includes the interpreter, inputs, runtime and work buffers.
+
+### C defaults
+
+The C API study uses the **M6-specific binaries** from 0.3.0 and 0.4.0. The separate development set contains 64 images. Its RGBA digests match the 0.3.0 development measurements. The [client](../workbench/c_defaults.c) times encoding plus output release, rotates call order, checks each warmup round trip and reports the median of five pass totals. Each release ran in a separate process.
+
+| Setting | 0.3.0 ms | 0.4.0 ms | 0.3.0 bytes | 0.4.0 bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Single call, default | 1,082.51 | 12.90 | 19,660,640 | 21,608,082 |
+| Reused encoder, default | 1,081.74 | 12.86 | 19,660,640 | 21,608,082 |
+| Fast, one worker | 25.64 | 25.86 | 21,608,082 | 21,608,082 |
+| Fast, automatic | 15.09 | 13.97 | 21,608,082 | 21,608,082 |
+| Compact, automatic | 33.45 | 32.63 | 19,116,544 | 19,116,544 |
+
+The large change in default latency comes from switching high-effort, serial encoding to Fast with automatic workers. The new defaults produced **9.9% more bytes** here. At fixed settings the differences were much smaller, with a slight slowdown for single-worker Fast. Compact with automatic workers produced the smallest total in this comparison. See [migrating C applications](codec.md#upgrading-c-applications).
+
+To repeat, use [the development corpus](../workbench/corpus.py) after running `./workbench/build.sh`, `./workbench/prepare-misc.sh` and `python3 workbench/corpus.py`. Use the 0.3.0 and 0.4.0 Mac M6 archives in separate directories. Preserve the invisible `.cache` in the old archive.
+
+```sh
+python3 workbench/c_defaults.py old/QuickWebP/.cache/tuned.dylib \
+  new/QuickWebP-Mac-M6/lib/libquickwebp.dylib -o c-defaults.json
+```
+
+The [benchmark archive](https://github.com/Hafaux/quickwebp/releases/download/v0.4.0/QuickWebP-benchmarks.zip) includes the four compressed records. From its extracted root, run `python3 workbench/release_report.py records regenerated` to validate totals and regenerate the HTML offline.
+
+## Earlier VP8 measurements
+
 [Lossy WebP results for v0.3.0](presets.md) compare both presets with the previous release and Google’s encoder. They include CPU time, elapsed time, file sizes, color quality and decoding speed by input type.
 
 [Lossy WebP results for v0.2.0](lossy.md) cover saving and opening ordinary VP8 images, exact transparency, file sizes and where another decoder wins. The [lossy workbench](../workbench/vp8/README.md) contains the reproduction commands.

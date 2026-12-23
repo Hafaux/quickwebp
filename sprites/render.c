@@ -77,6 +77,7 @@ static int prepare(qs_context* ctx, qs_plan* plan, qs_job* j,
   if (!checked && (op->flags & QS_WEBP)) {
     if (!ctx->api.decode) return QS_NEED_CODEC;
     int w, h;
+    if (src->length > WLL_DEFAULT_MAX_INPUT_BYTES) return QS_LIMIT;
     if (src->length > UINTPTR_MAX - (uintptr_t)src->data ||
         ctx->api.get_info(src->data, src->length, &w, &h) != WLL_OK ||
         !qs_valid_dimension(w) || !qs_valid_dimension(h))
@@ -321,6 +322,7 @@ static int dimensions(qs_context* ctx, const qs_view* v, int trim,
   if (!v->stride) {
     if (!ctx->api.decode) return QS_NEED_CODEC;
     if (trim) return QS_INVALID;
+    if (v->length > WLL_DEFAULT_MAX_INPUT_BYTES) return QS_LIMIT;
     if (v->length > UINTPTR_MAX - (uintptr_t)v->data ||
         ctx->api.get_info(v->data, v->length, &w, &h) != WLL_OK ||
         !qs_valid_dimension(w) || !qs_valid_dimension(h))
@@ -466,6 +468,7 @@ static int decode(qs_context* ctx, qs_lane* lane, const qs_job* j,
   size_t pitch = *direct ? dst->stride : (size_t)src->width * 4;
   wll_status status = ctx->api.decode(lane->decoder, src->data, src->length,
                                       output, src->width, src->height, pitch);
+  if (status == WLL_ERR_LIMIT) return QS_LIMIT;
   if (status) return status == WLL_ERR_OUT_OF_MEMORY ? QS_NOMEM : QS_BAD_WEBP;
   *src = (qs_view){output, size, pitch, src->width, src->height};
   return QS_OK;

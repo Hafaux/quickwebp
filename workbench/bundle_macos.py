@@ -18,6 +18,7 @@ from distribute import OUT, PROJECT, ROOT, digest, write
 FILES = (
     "LICENSE",
     "NOTICE",
+    "SECURITY.md",
     "third_party/libwebp/COPYING",
     "third_party/libwebp/PATENTS",
     "third_party/libwebp/AUTHORS",
@@ -26,6 +27,7 @@ FILES = (
     "native/wll.h",
     "sprites/quicksprites.h",
     "tests/check_codec.py",
+    "tests/check_buffers.py",
     "tests/check_link.c",
     ".cache/tuned.dylib",
     ".cache/quicksprites.dylib",
@@ -211,6 +213,7 @@ See `LICENSE` and `NOTICE` for attribution and licensing.
             for _, opts in checks:
                 opts.append("--lossy-only")
         else:
+            checks.append(("tests/check_buffers.py", []))
             checks.append(("sprites/demo.py", ["--out", "fresh"]))
         for script, opts in checks:
             subprocess.run(

@@ -11,7 +11,10 @@ from itertools import product
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE if (HERE / "quicksprites.py").exists() else HERE.parent))
+if (HERE / "quicksprites.py").is_file():
+    sys.path.insert(0, str(HERE))
+elif not sys.flags.isolated or (sys.flags.no_site and sys.platform == "darwin"):
+    sys.path.insert(0, str(HERE.parent))
 import quicksprites as qs  # noqa: E402
 from quicksprites import Batch, Surface, WebP, compose, pack, release_workspace  # noqa: E402
 

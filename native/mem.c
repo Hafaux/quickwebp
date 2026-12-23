@@ -1,4 +1,5 @@
 /* Copyright 2026 Anlatan Inc.
+ * Modified for QuickWebP.
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "mem.h"
@@ -19,6 +20,8 @@ void wll_mem_init(wll_mem* m, size_t limit) {
   m->num_blocks = 0;
   m->cached = 0;
   m->limit = limit;
+  m->budget = m->allocated = 0;
+  m->exceeded = m->skip_optional = 0;
 }
 
 static int smallest_block(const wll_mem* m) {
@@ -30,9 +33,55 @@ static int smallest_block(const wll_mem* m) {
 }
 
 static void drop_block(wll_mem* m, int i) {
+  if (m->budget) m->allocated -= m->blocks[i].cap;
   free(m->blocks[i].base);
   m->cached -= m->blocks[i].cap;
   m->blocks[i] = m->blocks[--m->num_blocks];
+}
+
+/* Count payload capacity, including reusable blocks. Evict idle blocks
+ * before refusing a new allocation. A declined optional accelerator is
+ * harmless if the caller completes using the serial implementation. */
+static int make_room(wll_mem* m, size_t extra) {
+  while (extra > m->budget - m->allocated) {
+    if (!m->num_blocks) {
+      m->exceeded = 1;
+      return 0;
+    }
+    drop_block(m, smallest_block(m));
+  }
+  return 1;
+}
+
+int wll_mem_claim(wll_mem* m, size_t bytes) {
+  if (!m || !m->budget) return 1;
+  if (!make_room(m, bytes)) return 0;
+  m->allocated += bytes;
+  return 1;
+}
+
+void wll_mem_unclaim(wll_mem* m, size_t bytes) {
+  if (m && m->budget) m->allocated -= bytes;
+}
+
+void* wll_mem_resize(wll_mem* m, void* p, size_t size) {
+  size_t* old = p ? header_of(p) : NULL;
+  const size_t cap = old ? *old : 0;
+  if (size > SIZE_MAX - HEADER) return NULL;
+  if (m && m->budget && size > cap && !make_room(m, size - cap)) return NULL;
+  size_t* base = (size_t*)realloc(old, size + HEADER);
+  if (!base) return NULL;
+  *base = size;
+  if (m && m->budget) m->allocated = m->allocated - cap + size;
+  return (uint8_t*)base + HEADER;
+}
+
+void wll_mem_discard(wll_mem* m, void* p) {
+  if (p) {
+    size_t* base = header_of(p);
+    if (m && m->budget) m->allocated -= *base;
+    free(base);
+  }
 }
 
 void* wll_mem_alloc(wll_mem* m, size_t size) {
@@ -52,11 +101,7 @@ void* wll_mem_alloc(wll_mem* m, size_t size) {
       return (uint8_t*)base + HEADER;
     }
   }
-  if (size > SIZE_MAX - HEADER) return NULL;
-  void* base = malloc(size + HEADER);
-  if (base == NULL) return NULL;
-  *(size_t*)base = size;
-  return (uint8_t*)base + HEADER;
+  return wll_mem_resize(m, NULL, size);
 }
 
 void* wll_mem_calloc(wll_mem* m, size_t n, size_t size) {
@@ -71,7 +116,7 @@ void wll_mem_free(wll_mem* m, void* p) {
   void* base = header_of(p);
   const size_t cap = *(size_t*)base;
   if (m == NULL || cap < CACHE_MIN_SIZE || cap > m->limit) {
-    free(base);
+    wll_mem_discard(m, p);
     return;
   }
   while (m->num_blocks == WLL_MEM_CACHED_BLOCKS ||
@@ -79,7 +124,7 @@ void wll_mem_free(wll_mem* m, void* p) {
     /* Make room by dropping the smallest block, unless this one is smaller. */
     const int smallest = smallest_block(m);
     if (m->blocks[smallest].cap >= cap) {
-      free(base);
+      wll_mem_discard(m, p);
       return;
     }
     drop_block(m, smallest);
@@ -91,9 +136,7 @@ void wll_mem_free(wll_mem* m, void* p) {
 }
 
 void wll_mem_release(wll_mem* m) {
-  for (int i = 0; i < m->num_blocks; ++i) free(m->blocks[i].base);
-  m->num_blocks = 0;
-  m->cached = 0;
+  while (m->num_blocks) drop_block(m, m->num_blocks - 1);
 }
 
 void wll_mem_set_limit(wll_mem* m, size_t limit) {

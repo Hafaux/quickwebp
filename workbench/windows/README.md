@@ -4,13 +4,24 @@ QuickWebP saves and opens lossy and lossless still WebP images on 64-bit Windows
 
 ## Start here
 
-Extract the entire archive. In PowerShell, run these from the extracted folder with 64-bit x86 Python 3.10 or later.
+Extract the entire archive. Run the [command-line tool](../../cli/README.md) directly from the extracted directory in PowerShell. The release executable includes PNG support.
+
+```powershell
+.\quickwebp.exe --version
+.\quickwebp.exe encode picture.png image.webp
+.\quickwebp.exe decode image.webp result.png
+```
+
+Try the checks and the sprite example with 64-bit x86 Python 3.10 or later.
 
 ```powershell
 .\masks.exe
 .\boundaries.exe
 .\check-link.exe
+.\codec-api.exe
 python .\check.py
+python .\check_buffers.py
+python .\check_cli.py .\quickwebp.exe
 python .\check_sprites.py --short
 python .\sprite_demo.py --out sprite-example
 ```
@@ -35,7 +46,9 @@ with Codec() as codec:
     assert (width, height, pixels) == (16, 16, rgba)
 ```
 
-Use `mode="compact"` for more compression effort. Keep one codec per calling thread and reuse it between images. `Codec(threads=1)` disables parallel work. The default chooses up to 16 tasks per operation. The decoder checks a default 32 million pixel limit. Supply `max_pixels` to change it. `decode_into(data, storage)` accepts a caller-owned `bytearray` and returns the dimensions.
+Use `mode="compact"` for more compression effort. Keep one codec per calling thread and reuse it between images. `Codec(threads=1)` disables parallel work. The default chooses up to 16 tasks per operation. The decoder defaults to 32 million pixels, 256 MiB of input and 512 MiB of workspace. Pass `max_pixels` to a decode call or set `max_input_bytes` and `max_workspace_bytes` on `Codec`. `decode_into(data, storage)` accepts a caller-owned `bytearray` and returns the dimensions.
+
+The top-level executable always uses SSE2. Use `avx2\quickwebp.exe` or `ssse3\quickwebp.exe` only when the CPU and operating system support that instruction set.
 
 C applications can include `wll.h` and link to `libquickwebp.dll.a` with MinGW. Load the DLL from the desired directory. CPU selection happens in the Python wrapper. C applications must check compatibility before using a specialized binary.
 
@@ -90,7 +103,14 @@ python workbench/windows/build.py
 python workbench/windows/bundle.py
 ```
 
-The first command builds the SSE2 variant in `.work/windows/bin`. Pass `--isa ssse3` or `--isa avx2` and a fresh `--dest` directory to build another variant. The second builds all three and writes the universal archive to `.work/windows/release`. The builds fetch pinned [SIMDe](https://github.com/simd-everywhere/simde/tree/v0.8.4) headers and the [Swift Blocks runtime](https://github.com/swiftlang/swift-corelibs-libdispatch/tree/20b4c8b2e168a20a661edf8ce9c2bcc6dc79793b/src/BlocksRuntime). SIMDe converts the ARM vector operations to x86 operations. A Windows thread pool handles parallel work and the ordered decoder queue.
+The first command builds the SSE2 variant in `.work/windows/bin`. Pass `--isa ssse3` or `--isa avx2` and a fresh `--dest` directory to build another variant. The second builds all three and writes the universal archive to `.work/windows/release`. The builds fetch pinned [SIMDe](https://github.com/simd-everywhere/simde/tree/v0.8.4) headers and verify the included [Swift Blocks runtime](https://github.com/swiftlang/swift-corelibs-libdispatch/tree/20b4c8b2e168a20a661edf8ce9c2bcc6dc79793b/src/BlocksRuntime). SIMDe converts the ARM vector operations to x86 operations. A Windows thread pool handles parallel work and the ordered decoder queue.
+
+The default build omits PNG. To reproduce the CLI with PNG, install CMake and Ninja, then use Python 3.12 or later.
+
+```powershell
+python workbench/png_deps.py --windows --prefix .work/png-win
+python workbench/windows/bundle.py --png-root .work/png-win
+```
 
 The batch accelerator is built against the limited CPython 3.10 API with the headers and import library from the pinned [Python 3.12.10 NuGet package](https://www.nuget.org/packages/python/3.12.10). The unsigned archive includes its license. The Python wrapper can also collect batches without the accelerator.
 

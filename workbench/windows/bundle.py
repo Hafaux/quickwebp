@@ -25,6 +25,8 @@ def distribute(variants, dest, compare):
             out.mkdir(parents=True, exist_ok=True)
             selected = [
                 "quickwebp.dll",
+                "quickwebp.exe",
+                "codec-api.exe",
                 "quicksprites.dll",
                 "boundaries.exe",
                 "check-link.exe",
@@ -48,6 +50,10 @@ def distribute(variants, dest, compare):
                     "README.md",
                     "wll.h",
                     "check.py",
+                    "check_buffers.py",
+                    "check_cli.py",
+                    "CLI.md",
+                    "SECURITY.md",
                     "check_link.c",
                     "LICENSE",
                     "NOTICE",
@@ -98,6 +104,7 @@ def distribute(variants, dest, compare):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dest", type=Path, default=TARGET / "release")
+    parser.add_argument("--png-root", type=Path, help="PNG prefix from png_deps.py")
     parser.add_argument(
         "--compare", action="store_true", help="also package the native benchmark"
     )
@@ -114,6 +121,7 @@ def main():
                 "--dest",
                 variants / isa,
                 *(["--compare"] if opts.compare else []),
+                *(["--png-root", opts.png_root] if opts.png_root else []),
             ],
             check=True,
         )

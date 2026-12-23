@@ -45,9 +45,11 @@ QuickWebP local modifications
 
 The native directory is based on NovelAI/wll revision
 62546cf5a09a7da8af0c5e1b62905c63e504851f. References to src/ above
-refer to the corresponding files in native/. Code from the original
-fast encoder is also used in native/encoder_shared.h, native/encode_jobs.h
-native/compact.c and native/indexed.h. The original copyright and license terms apply.
+refer to the corresponding files in native/. Helpers from the original
+fast encoder appear in native/encoder_shared.h, native/encode_jobs.h and
+native/compact.c. The palette path in native/indexed.h uses these helpers.
+The alpha path in native/alpha_mask.h adapts the lossless decoder.
+The original copyright and license terms apply.
 
 The local changes include parallel lossless encoding and decoding, ARM and
 x86 vector routines, additional encoder strategies, table construction,
@@ -62,3 +64,18 @@ files used for the build are in third_party/libwebp. Its COPYING,
 PATENTS and AUTHORS files accompany these sources. The local changes
 include parallel frame processing, color conversion, entropy coding,
 probability tables and integration with the lossless alpha codec.
+
+Platform code
+
+platform/linux/blocks contains the Blocks runtime from Swift corelibs
+libdispatch revision 20b4c8b2e168a20a661edf8ce9c2bcc6dc79793b.
+Copyright (c) 2014 - 2015 Apple Inc. and the Swift project authors.
+See platform/linux/blocks/LICENSE for Apache License 2.0 with the Runtime
+Library Exception. Linux and Windows builds use this runtime.
+
+The x86-64 builds use SIMDe headers. The release builds use v0.8.4,
+revision 2a00b791016f71a2f49e2a51553e53987ad28a58. The SIMDe license
+accompanies the corresponding binary packages.
+
+The optional PNG command-line tool uses libpng and zlib. Distributions
+that bundle these libraries include their license notices.

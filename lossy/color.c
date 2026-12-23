@@ -1,3 +1,5 @@
+/* Includes libwebp picture_csp_enc.c, Copyright 2014 Google Inc.
+ * All Rights Reserved. See third_party/libwebp/COPYING and PATENTS. */
 /* RGBA8 to 4:2:0 using the exact gamma, alpha weights and rounding of
  * libwebp's standard WebPPictureImportRGBA. Reuse its private constants
  * from the pinned source. See third_party/libwebp for copyright and grant. */
