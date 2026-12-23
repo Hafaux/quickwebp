@@ -3,8 +3,8 @@
  *
  * The same image grammar covers the residuals, the auxiliary maps and
  * the compressed payload of an ALPH chunk. Only the outer image can
- * contain transforms or an entropy map. Pixels remain ARGB integers
- * until the final store so the color cache hashes their exact values.
+ * contain transforms or an entropy map. The general decoder preserves
+ * full ARGB for cache lookups. ALPH can often use green-only history.
  */
 #include "native/frame.h"
 #include "native/parallel.h"
@@ -103,6 +103,9 @@ static inline void remember(const Stream *s, uint32_t v) {
 #include "read_bytes.h"
 #include "read_jump.h"
 #include "read_pipeline.h"
+#ifndef QUICKWEBP_NO_LOSSY
+#include "read_mask.h"
+#endif
 
 static wll_status unpack(Bits *b, const Stream *s, uint32_t *pixels) {
   size_t at = b->bit;
@@ -206,8 +209,30 @@ static wll_status parse_stream(Bits *b, wll_mem *m, Stream *s, int outer) {
 static wll_status image(Bits *b, wll_mem *m, int workers, uint32_t *pixels, int width,
                         int height, View *view) {
   Stream stream = {.width = width, .height = height};
+  /* Auxiliary images supply their own storage. For ALPH defer the
+   * full-color allocation until the prefix groups rule out a direct
+   * decode into the caller's single-channel buffer. */
+  int full_width = view && view->count ? view->transforms->width : width;
+  int pitch = view && view->count && view->transforms->type == INDEX ? width : full_width;
+  size_t bytes = (size_t)pitch * height * 4;
+  if (view && !alpha_only(view)) {
+    pixels = wll_mem_alloc(m, bytes);
+    if (!pixels) return WLL_ERR_OUT_OF_MEMORY;
+  }
   wll_status rc = parse_stream(b, m, &stream, view != NULL);
   if (rc == WLL_OK && view) {
+#ifndef QUICKWEBP_NO_LOSSY
+    if (alpha_only(view)) {
+      rc = read_mask(b, m, &stream, view);
+      if (rc != WLL_ERR_UNSUPPORTED) goto done;
+      pixels = wll_mem_alloc(m, bytes);
+      if (!pixels) {
+        rc = WLL_ERR_OUT_OF_MEMORY;
+        goto done;
+      }
+      rc = WLL_OK;
+    }
+#endif
     for (int j = view->count - 1; j >= 0; --j) {
       Transform *t = view->transforms + j;
       if (t->type == ADD_GREEN) continue;
@@ -242,6 +267,10 @@ done:
   }
   wll_mem_free(m, stream.cache);
   wll_mem_free(m, stream.map);
+  if (view && pixels) {
+    if (rc == WLL_OK && !view->emitted) restore(view, pixels, full_width, height, m);
+    wll_mem_free(m, pixels);
+  }
   return rc;
 }
 
@@ -256,7 +285,6 @@ static wll_status read_body(wll_mem *mem, int workers, const uint8_t *src, size_
   Bits b = {src, 0, size * 8, tail * 8, 0};
   memcpy(&b.tail, src + tail, size - tail);
   Transform transforms[4] = {0};
-  uint32_t *pixels = NULL;
   int used = 0, count = 0, width = w;
   wll_status rc = WLL_OK;
   while (take(&b, 1)) {
@@ -310,18 +338,10 @@ static wll_status read_body(wll_mem *mem, int workers, const uint8_t *src, size_
       t->rectangles = !right && select * 2 >= cells && t->uniform < 0;
     }
   }
-  int scratch_width = count && transforms[0].type == INDEX ? width : w;
-  pixels = wll_mem_alloc(mem, (size_t)scratch_width * h * 4);
-  if (!pixels) {
-    rc = WLL_ERR_OUT_OF_MEMORY;
-    goto done;
-  }
   View view = {transforms, count, alpha, 0, dst, stride};
-  rc = image(&b, mem, workers, pixels, width, h, &view);
-  if (rc == WLL_OK && !view.emitted) restore(&view, pixels, w, h, mem);
+  rc = image(&b, mem, workers, NULL, width, h, &view);
 done:
   for (int j = 0; j < count; ++j) wll_mem_free(mem, transforms[j].values);
-  wll_mem_free(mem, pixels);
   return rc == WLL_ERR_OUT_OF_MEMORY && mem && mem->exceeded ? WLL_ERR_LIMIT : rc;
 }
 

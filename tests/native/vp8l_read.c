@@ -82,6 +82,23 @@ static void check(void) {
   mem.skip_optional = 0;
 }
 
+/* A full ARGB allocation would exceed this budget. A declined
+ * optional lookup table must leave the required decoder operational. */
+static void bounded_mask(void) {
+#ifndef QUICKWEBP_NO_LOSSY
+  wll_mem small;
+  wll_mem_init(&small, 0);
+  small.budget = 8192;
+  memset(mask, 0x4f, sizeof(mask));
+  assert(qw_vp8l_mask(&small, 3, input + 5, frame.size - 5, mask, frame.width,
+                      frame.height) == WLL_OK);
+  assert(!small.allocated && !small.exceeded);
+  for (int y = 0; y < frame.height; ++y)
+    for (int x = 0; x < frame.width; ++x)
+      assert(mask[y * frame.width + x] == pixel(x, y)[1]);
+#endif
+}
+
 static void expect_error(wll_status status) {
 #ifndef QUICKWEBP_NO_LOSSLESS
   assert(qw_vp8l_read(&mem, 16, &frame, actual, STRIDE) == status);
@@ -181,6 +198,125 @@ static void almost_bytes(void) {
   check();
   --frame.size;
   reject();
+}
+
+static void green_copies(void) {
+  /* Distance 1 uses a short distance code. A second, overlapping
+   * copy spans several rows and takes nine extra distance bits. */
+  begin(W, H);
+  put(0, 3);
+  uint8_t lengths[280] = {0};
+  lengths[1] = lengths[80] = lengths[258] = lengths[279] = 2;
+  normal(lengths, 280);
+  simple(17, -1);
+  simple(21, -1);
+  simple(11, -1);
+  simple(1, 20);
+  for (int i = 0; i < W * H;) {
+    if (i == 2056 || i == 2059) {
+      int far = i == 2059, n = far ? 4096 : 3, d = far ? 1100 : 1;
+      put(far ? 3 : 1, 2);
+      if (far) put(1023, 10);
+      put(far, 1);
+      if (far) put(195, 9);
+      for (int j = 0; j < n; ++j, ++i)
+        memcpy(pixel(i % W, i / W), pixel((i - d) % W, (i - d) / W), 4);
+    } else {
+      int high = i % 7 < 2;
+      put(2 * high, 2);
+      const uint8_t v[] = {17, high ? 80 : 1, 21, 11};
+      memcpy(pixel(i % W, i / W), v, 4);
+      ++i;
+    }
+  }
+  check();
+  bounded_mask();
+  --frame.size;
+  reject();
+}
+
+static void binary_indices(void) {
+  begin(W, H);
+  put(7, 3);
+  put(1, 8); /* Two colors, stored as deltas. */
+  put(0, 1);
+  simple(0, 255);
+  for (int j = 0; j < 4; ++j) simple(0, -1);
+  put(2, 2);
+  put(0, 3);
+  simple(90, 165);
+  for (int j = 0; j < 4; ++j) simple(0, -1);
+  for (int y = 0; y < H; ++y) {
+    for (int x = 0; x < W; ++x) {
+      unsigned bit = (y + x / 8) & 1;
+      if (!(x & 7)) put(bit, 1);
+      uint8_t v[] = {0, ((bit ? 165 : 90) >> (x & 7) & 1) * 255, 0, 0};
+      memcpy(pixel(x, y), v, 4);
+    }
+  }
+  check();
+  bounded_mask();
+}
+
+static void green_cache(int bits) {
+  /* Green 1 and green 2 collide in a two-entry cache. Replaying a
+   * copy of 1,2,1 must restore green 1 before the final cache hit.
+   * In a 1024-entry cache these colors have distinct slots. */
+  begin(7, 1);
+  put(1, 6);
+  put(0, 1);
+  fixed(0, 1, 0, 255);
+  put(2, 2);
+  put(bits, 4);
+  put(0, 1);
+  int slot = bits == 1 ? 0 : 214;
+  uint8_t lengths[495] = {0};
+  lengths[1] = lengths[2] = lengths[258] = lengths[280 + slot] = 2;
+  normal(lengths, 281 + slot);
+  simple(0, -1);
+  simple(0, -1);
+  simple(0, 1);
+  simple(4, -1);
+  put(4, 3); /* Green 1, alpha 1. */
+  put(0, 3);
+  put(2, 3);
+  put(5, 3); /* Length 3 at distance 2. */
+  put(3, 2);
+  const uint8_t green[] = {1, 2, 4, 5, 7, 8, 9};
+  for (int x = 0; x < 7; ++x) {
+    const uint8_t v[] = {0, green[x], 0, 0};
+    memcpy(pixel(x, 0), v, 4);
+  }
+  check();
+}
+
+static void restart_cache(void) {
+  /* A second nonzero channel at pixel 2 requires full ARGB history.
+   * Cache slot 0 was previously filled with green 1, but must be
+   * empty on restart for the first instruction. */
+  begin(7, 1);
+  put(1, 6);
+  put(0, 1);
+  fixed(0, 1, 0, 255);
+  put(2, 2);
+  put(1, 4);
+  put(0, 1);
+  uint8_t lengths[281] = {0};
+  lengths[1] = lengths[2] = lengths[259] = lengths[280] = 2;
+  normal(lengths, 281);
+  simple(0, -1);
+  simple(0, -1);
+  simple(0, 1);
+  simple(1, -1);
+  put(3, 2); /* Read cold slot 0. */
+  put(0, 3); /* Green 1. */
+  put(6, 3); /* Green 2, alpha 1. */
+  put(1, 2); /* Four copies of the previous pixel. */
+  for (int x = 0; x < 7; ++x) {
+    uint8_t v[] = {0, x ? 2 * x - 1 : 0, 0, x < 2 ? 255 : x - 2};
+    memcpy(pixel(x, 0), v, 4);
+  }
+  check();
 }
 
 static void repeated_bytes(void) {
@@ -444,7 +580,7 @@ static int estimate(int mode, int l, int t, int c, int r, int prefer_left) {
  * at each band of eight rows. */
 static int mixed(int x, int y) { return ((x / 8 + y / 8) & 7) < 6 ? 11 : 2; }
 
-static void predict(int mode, int w, int h, int gray) {
+static void predict(int mode, int w, int h, int gray, int cache) {
   begin(w, h);
   put(1, 3);
   put(1, 3);
@@ -457,10 +593,14 @@ static void predict(int mode, int w, int h, int gray) {
     for (int y = 0; y < h; y += 8)
       for (int x = 0; x < w; x += 8) put(mixed(x, y) == 11, 1);
   }
-  put(0, 3);
+  put(cache ? 2 : 0, 2);
+  if (cache) put(cache, 4);
+  put(0, 1);
   simple(9, 242);
   for (int j = 1; j < 4; ++j) {
-    if (gray)
+    if (cache && j == 3)
+      simple(0, 1);
+    else if (gray)
       simple(0, -1);
     else
       simple(9, 242);
@@ -479,6 +619,7 @@ static void predict(int mode, int w, int h, int gray) {
         for (int j = 0; j < 4; ++j) score += abs(l[j] - c[j]) - abs(t[j] - c[j]);
       seed = 1103515245u * seed + 12345;
       put(seed >> 28, gray ? 1 : 4);
+      if (cache) put(!x && !y, 1);
       int m = mode < 0 ? mixed(x, y) : mode;
       for (int j = 0; j < 4; ++j) {
         int base = j == 3 ? 255 : 0;
@@ -488,10 +629,12 @@ static void predict(int mode, int w, int h, int gray) {
           base = estimate(m, l[j], t[j], c[j], r[j], score > 0);
         int bit = j < 2 ? 1 - j : j;
         int residual = (seed >> (28 + bit)) & 1 ? 242 : 9;
-        dst[j] = base + (gray && j != 1 ? 0 : residual);
+        if (gray && j != 1) residual = cache && j == 3 && !x && !y;
+        dst[j] = base + residual;
       }
     }
   check();
+  if (cache && mode > 0) bounded_mask();
 }
 
 static void malformed(void) {
@@ -520,6 +663,11 @@ int main(void) {
   deep_trees();
   byte_codes();
   almost_bytes();
+  green_copies();
+  binary_indices();
+  green_cache(1);
+  green_cache(10);
+  restart_cache();
   repeated_bytes();
   repeated_rows();
   ordered_colors();
@@ -529,12 +677,14 @@ int main(void) {
   reuse();
   untouched_cache();
   for (int i = 0; i < 14; ++i) {
-    predict(i, 1, 3, 0);
-    predict(i, 37, 29, 0);
+    predict(i, 1, 3, 0, 0);
+    predict(i, 37, 29, 0, 0);
+    predict(i, 67, 37, 1, 10);
   }
-  predict(11, W, H, 0);
-  predict(-1, W, H, 0);
-  predict(-1, W, H, 1);
+  predict(11, W, H, 0, 0);
+  predict(-1, W, H, 0, 0);
+  predict(-1, W, H, 1, 0);
+  predict(-1, W, H, 1, 3);
   malformed();
   wll_mem_release(&mem);
   assert(!mem.allocated);
