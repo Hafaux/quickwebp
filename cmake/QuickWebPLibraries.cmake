@@ -22,9 +22,13 @@ endif()
 function(_quickwebp_library target)
   target_include_directories(${target} PUBLIC
     "$<BUILD_INTERFACE:${QuickWebP_SOURCE_DIR}/include>"
-    "$<BUILD_INTERFACE:${QuickWebP_SOURCE_DIR}/include/${_library}>"
-    "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>"
-    "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/${_library}>")
+    "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
+  # Never put webp/types.h on a consumer's search path as bare types.h.
+  if(QUICKWEBP_CORE_ONLY)
+    target_include_directories(${target} PUBLIC
+      "$<BUILD_INTERFACE:${QuickWebP_SOURCE_DIR}/include/quickwebp>"
+      "$<INSTALL_INTERFACE:${_include_dir}>")
+  endif()
   set_target_properties(${target} PROPERTIES
     OUTPUT_NAME quickwebp
     VERSION ${PROJECT_VERSION}

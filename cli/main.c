@@ -8,7 +8,7 @@
 #include <string.h>
 
 #include "cli.h"
-#include "quickwebp.h"
+#include <webp/quickwebp.h>
 
 #define MOST_PIXELS ((uint64_t)QW_MAX_DIMENSION * QW_MAX_DIMENSION)
 

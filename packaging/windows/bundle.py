@@ -133,6 +133,7 @@ def build(opts, variants):
             "-DCMAKE_SYSTEM_NAME=Windows",
             "-DCMAKE_C_COMPILER=x86_64-w64-mingw32-clang",
             "-DCMAKE_RC_COMPILER=x86_64-w64-mingw32-windres",
+            "-DCMAKE_SHARED_LINKER_FLAGS_RELEASE=-s",
             "-DQUICKWEBP_BUILD_CLI=OFF", "-DQUICKWEBP_BUILD_TESTS=OFF",
             "-DCMAKE_BUILD_TYPE=Release",
         ],

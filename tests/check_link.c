@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0
  * Use only public headers and functions, just as a client application would. */
-#include "quickwebp.h"
+#include <webp/quickwebp.h>
 
 #include <stdio.h>
 #include <string.h>

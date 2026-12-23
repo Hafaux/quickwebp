@@ -15,6 +15,7 @@
   Methods 5–6 always use effort 2. File sizes and quality vary by encoder.
 - Sharp YUV, near-lossless processing, dithering, alpha quantization, JPEG
   size emulation, and searches for target size or PSNR use QuickWebP algorithms.
+  Near-lossless encoding skips color rounding when it saves no bytes.
   `image_hint` and `use_delta_palette` have no effect. `low_memory` limits threads.
 - Progress callbacks run once per stage. Statistics describe the finished
   file. `extra_info_type` 7 reports the block's mean squared error.

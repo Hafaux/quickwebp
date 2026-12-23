@@ -39,7 +39,7 @@ cmake --install "$build"
 python3 packaging/package_unix.py --prefix "$prefix" --png-root "$png" --platform "$platform"
 ```
 
-For Linux, omit the deployment target. Set `platform=Linux-arm64` and `cpu=generic` on Arm. On x86-64 use `platform=Linux-x64`, an empty `cpu`, `SIMDE_ROOT` and `-DQUICKWEBP_X86_HWCAPS=ON`. Build against the oldest glibc you intend to support.
+For Linux, omit the deployment target. Set `platform=Linux-arm64` and `cpu=generic` on Arm. On x86-64 set `platform=Linux-x64`, leave `cpu` empty and set `SIMDE_ROOT`. The default build selects SSE2, SSE4.1 or AVX2 at runtime in one library. Build against the oldest glibc you intend to support.
 
 For Windows, see [the cross-build guide](windows/README.md#rebuild-from-source). Pass `--compare` with `--png-root` to build the optional second ZIP.
 
@@ -51,10 +51,10 @@ Use Python with the `build` module in a clean checkout. The build backend and so
 MACOSX_DEPLOYMENT_TARGET=11.0 python3 -m build --wheel -Ccmake.define.QUICKWEBP_CPU=apple-m1
 ```
 
-For Linux, build on a distribution compatible with your target glibc, then run `auditwheel` to check compatibility and set the platform tag. The example uses Linux x86-64. On AArch64 omit the CPU variants and use `manylinux_2_34_aarch64`.
+For Linux, build on a distribution compatible with your target glibc, then run `auditwheel` to check compatibility and set the platform tag. The example uses Linux x86-64. On AArch64 use `manylinux_2_34_aarch64`.
 
 ```sh
-CC=clang python3 -m build --wheel -Ccmake.define.QUICKWEBP_X86_HWCAPS=ON
+CC=clang python3 -m build --wheel
 python3 -m auditwheel show dist/*linux_x86_64.whl
 python3 -m auditwheel repair --plat manylinux_2_34_x86_64 dist/*linux_x86_64.whl
 ```

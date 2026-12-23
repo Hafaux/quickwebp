@@ -23,7 +23,7 @@ for sanitizer in address,undefined thread; do
   compile -DNDEBUG -dynamiclib "-Wl,-install_name,@rpath/$name" \
     @src/sources.txt -o "$base/$name"
   check_stage codec_api "$base/$name"
-  check_stage embedding "$base/$name"
+  check_stage embedding -Iinclude "$base/$name"
   check_stage cutouts "$base/$name"
   if [ -f .cache/ref/libwebp.a ] && [ -f .cache/ref/libsharpyuv.a ]; then
     compile -I.cache/libwebp-1.6.0/src tests/native/lossy.c "$base/$name" \

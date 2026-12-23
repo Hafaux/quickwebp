@@ -28,7 +28,16 @@ find_package(WebP 1.6 CONFIG REQUIRED)
 target_link_libraries(app PRIVATE WebP::webp)
 ```
 
-Include `<webp/encode.h>` or `<webp/decode.h>`. The same library provides [context extensions](../include/webp/quickwebp.h) in `<webp/quickwebp.h>`. With pkg-config, point `PKG_CONFIG_PATH` at the installed `lib/pkgconfig` directory and run `pkg-config --cflags --libs libwebp`. Use a separate prefix to avoid replacing another libwebp installation.
+Include `<webp/encode.h>` or `<webp/decode.h>`. The same library provides [context extensions](../include/webp/quickwebp.h) in `<webp/quickwebp.h>`. Use a separate prefix to avoid replacing another libwebp installation.
+
+With pkg-config, include the runtime search path so macOS or Linux can find the shared library in that prefix.
+
+```sh
+export PKG_CONFIG_PATH="$PWD/install/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+cc tests/check_link.c $(pkg-config --cflags --libs libwebp) \
+  -Wl,-rpath,"$(pkg-config --variable=libdir libwebp)" -o check-link
+./check-link
+```
 
 ## Static embedding
 

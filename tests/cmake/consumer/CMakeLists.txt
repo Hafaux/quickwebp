@@ -9,7 +9,18 @@ if(QUICKWEBP_SOURCE)
     message(FATAL_ERROR "A subproject should only build the codec")
   endif()
 else()
+  if(BUILD_SHARED_LIBS)
+    set(CMAKE_DISABLE_FIND_PACKAGE_Threads ON)
+  endif()
   find_package(WebP 1.6 CONFIG REQUIRED COMPONENTS webp)
+  # Standalone examples need to compile with just the public include root.
+  add_library(examples OBJECT ../../check_link.c ../../native/embedding.c)
+  target_include_directories(examples PRIVATE "${WebP_INCLUDE_DIRS}")
+endif()
+
+get_target_property(webp_includes WebP::webp INTERFACE_INCLUDE_DIRECTORIES)
+if(webp_includes MATCHES "/webp/?(>|;|$)")
+  message(FATAL_ERROR "WebP::webp exposes bare types.h, encode.h and decode.h")
 endif()
 
 add_executable(consumer main.c)

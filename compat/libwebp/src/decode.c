@@ -104,7 +104,7 @@ static VP8StatusCode reader_open(Reader *r, const qwc_file *f, const WebPDecoder
     if (f->alpha) {
       r->alpha = malloc((size_t)f->width * f->height);
       if (!r->alpha) return VP8_STATUS_OUT_OF_MEMORY;
-      if (!qwc_alpha_read(f->alpha, f->alpha_size, o && o->use_threads ? 16 : 1,
+      if (!qwc_alpha_read(f->alpha, f->alpha_size, o && o->use_threads ? qw_call_workers(0) : 1,
                           o ? qwc_clamp(o->alpha_dithering_strength, 0, 100) : 0, r->alpha,
                           f->width, f->height))
         return VP8_STATUS_BITSTREAM_ERROR;

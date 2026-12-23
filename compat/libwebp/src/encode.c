@@ -6,8 +6,6 @@
 
 #include "compat.h"
 
-enum { MAX_WORKERS = QW_MAX_WORKERS };
-
 /* ---- Progress ---- */
 
 typedef struct {
@@ -241,26 +239,29 @@ static WebPEncodingError search(const Lossy *l, double size_target, double decib
 }
 
 /* Tries weaker and stronger loop filters. */
-static void choose_filter(Lossy *l, int quality) {
+static WebPEncodingError choose_filter(Lossy *l, int quality) {
   static const int percents[] = {100, 0, 50, 160};
-  double least = 0;
+  double least = HUGE_VAL;
   int best = 100;
   for (int i = 0; i < 4; ++i) {
     qwc_encoded e;
     Decoded d = {0};
     l->filter_percent = percents[i];
-    if (!attempt(l, quality, 10 + 2 * i, 12 + 2 * i, &e) &&
-        check(&e, l->src, l->config->exact, 0, &d)) {
+    const WebPEncodingError status = attempt(l, quality, 10 + 2 * i, 12 + 2 * i, &e);
+    if (!status && check(&e, l->src, l->config->exact, 0, &d)) {
       const double error = d.error[0] + d.error[1] + d.error[2];
-      if (!i || error < least) {
+      if (error < least) {
         least = error;
         best = percents[i];
       }
     }
     qwc_vp8_free(d.reader);
     free(e.file);
+    if (status == VP8_ENC_ERROR_USER_ABORT || status == VP8_ENC_ERROR_OUT_OF_MEMORY)
+      return status;
   }
   l->filter_percent = best;
+  return VP8_ENC_OK;
 }
 
 static int to_planes(const WebPConfig *config, WebPPicture *p) {
@@ -279,7 +280,7 @@ static int to_planes(const WebPConfig *config, WebPPicture *p) {
 
 static WebPEncodingError encode_lossy(const WebPConfig *config, WebPPicture *p,
                                       Progress *progress, qwc_encoded *out) {
-  const int workers = config->thread_level && !config->low_memory ? MAX_WORKERS : 1;
+  const int workers = config->thread_level && !config->low_memory ? qw_call_workers(0) : 1;
   if (!to_planes(config, p)) return p->error_code;
   if (!report(progress, 5)) return VP8_ENC_ERROR_USER_ABORT;
   const int transparent = WebPPictureHasTransparency(p);
@@ -299,7 +300,10 @@ static WebPEncodingError encode_lossy(const WebPConfig *config, WebPPicture *p,
   const int quality = qwc_clamp(config->quality > 0 ? (int)(config->quality + .5f) : 0,
                                 config->qmin, config->qmax);
   Lossy l = {config, &src, transparent ? &alpha : NULL, progress, workers, 100};
-  if (config->autofilter) choose_filter(&l, quality);
+  if (config->autofilter) {
+    error = choose_filter(&l, quality);
+    if (error) goto done;
+  }
   /* As documented for `pass`, targets need more than one. */
   double size = config->pass > 1 ? config->target_size : 0;
   const double psnr = config->pass > 1 && !(size > 0) ? config->target_PSNR : 0;
@@ -398,10 +402,14 @@ static WebPEncodingError encode_lossless(const WebPConfig *config, WebPPicture *
   const int reduce = config->near_lossless < 100 && !has_palette(rgba, count);
   const int effort = config->method < 2 ? 0 : config->method > 4 || config->quality >= 90 ? 2 : 1;
   const qw_encode_options options = {1, 100, effort};
-  qw_encoder *encoder = report(progress, 15) ? qw_encoder_new() : NULL;
+  if (!report(progress, 15)) {
+    free(rgba);
+    return VP8_ENC_ERROR_USER_ABORT;
+  }
+  qw_encoder *encoder = qw_encoder_new();
   if (!encoder) {
     free(rgba);
-    return progress->last == 15 && p->progress_hook ? VP8_ENC_ERROR_USER_ABORT : error;
+    return VP8_ENC_ERROR_OUT_OF_MEMORY;
   }
   qw_encoder_set_threads(encoder, config->thread_level && !config->low_memory ? 0 : 1);
   qw_encoder_set_cache_limit(encoder, 0);

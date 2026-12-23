@@ -46,6 +46,37 @@ static int on_progress(int percent, const WebPPicture *picture) {
   return percent <= 100;
 }
 
+static int cancel_once(int percent, const WebPPicture *picture) {
+  int *cancelled = (int *)picture->user_data;
+  EXPECT(!*cancelled);
+  if (percent <= 10 || *cancelled) return 1;
+  *cancelled = 1;
+  return 0;
+}
+
+static void check_cancel(int lossless) {
+  WebPConfig config;
+  WebPPicture picture;
+  WebPMemoryWriter out;
+  int cancelled = 0;
+  EXPECT(WebPConfigInit(&config) && WebPPictureInit(&picture));
+  WebPMemoryWriterInit(&out);
+  config.lossless = picture.use_argb = lossless;
+  config.autofilter = !lossless;
+  picture.width = W;
+  picture.height = H;
+  picture.writer = WebPMemoryWrite;
+  picture.custom_ptr = &out;
+  picture.progress_hook = cancel_once;
+  picture.user_data = &cancelled;
+  EXPECT(WebPPictureImportRGBA(&picture, rgba, 4 * W));
+  EXPECT(!WebPEncode(&config, &picture));
+  EXPECT(cancelled && picture.error_code == VP8_ENC_ERROR_USER_ABORT);
+  EXPECT(!out.size);
+  WebPMemoryWriterClear(&out);
+  WebPPictureFree(&picture);
+}
+
 static int to_file(const uint8_t *data, size_t size, const WebPPicture *picture) {
   return fwrite(data, 1, size, (FILE *)picture->custom_ptr) == size;
 }
@@ -248,6 +279,7 @@ int main(void) {
   EXPECT(WebPGetEncoderVersion() == 0x010600 && WebPGetDecoderVersion() == 0x010600);
   paint();
   for (int lossless = 0; lossless < 2; ++lossless) {
+    check_cancel(lossless);
     WebPAuxStats stats;
     WebPMemoryWriter out = encode(lossless, &stats);
     EXPECT(out.size > 100 && stats.coded_size == (int)out.size);

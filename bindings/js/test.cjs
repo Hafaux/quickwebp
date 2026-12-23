@@ -17,6 +17,14 @@ const original = Buffer.from(input);
 const tight = Buffer.from(pixels);
 const codec = new q.Codec({ threads: 1, cacheLimit: 65536 });
 
+function expectBytes(bytes) {
+  assert.ok(bytes instanceof Uint8Array);
+  assert.equal(Buffer.isBuffer(bytes), false);
+  const first = bytes[0];
+  bytes.slice(0, 1)[0] ^= 255;
+  assert.equal(bytes[0], first);
+}
+
 function expectShort(fn, size) {
   assert.throws(fn, error => error instanceof RangeError &&
     error.code === "ERR_QUICKWEBP_OUTPUT" && error.required === size);
@@ -27,9 +35,11 @@ for (const opts of [
   { quality: 81 }, { quality: 81, effort: 1 }, { quality: 100 },
 ]) {
   const encoded = q.encode(pixels, w, h, opts);
+  expectBytes(encoded);
   assert.equal(Buffer.from(encoded.subarray(0, 4)).toString(), "RIFF");
   assert.deepEqual(codec.info(encoded), { width: w, height: h });
   const expected = q.decode(encoded);
+  expectBytes(expected.rgba);
   assert.equal(expected.width, w);
   assert.equal(expected.height, h);
   for (let i = 3; i < pixels.length; i += 4) assert.equal(expected.rgba[i], pixels[i]);

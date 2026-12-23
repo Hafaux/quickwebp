@@ -4,6 +4,8 @@ The CLI, language bindings and QuickWebP contexts use straight RGBA8 in row orde
 
 For these APIs, keep one codec per calling thread. Set `threads=1` if your application already distributes images across workers. The default `threads=0` chooses up to 16 tasks per call.
 
+On macOS, a child that inherits QuickWebP through `fork()` runs codec work on the calling thread. Use a fresh process such as Python’s `spawn` start method for parallel encoding within each child.
+
 ## Python API
 
 ```python

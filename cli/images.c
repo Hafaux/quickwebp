@@ -6,7 +6,7 @@
 #include <string.h>
 
 #include "cli.h"
-#include "quickwebp.h"
+#include <webp/quickwebp.h>
 
 int parse_number(const char* text, size_t length, uint64_t max,
                  uint64_t* value) {

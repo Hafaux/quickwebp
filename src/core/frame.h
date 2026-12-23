@@ -4,6 +4,9 @@
 #include "core/workspace.h"
 #include "quickwebp.h"
 
+/* Resolve the requested thread count at the start of each operation. */
+int qw_call_workers(int requested);
+
 typedef enum { QW_MASK_DICT, QW_MASK_LOCAL, QW_MASK_NEAR } qw_mask_search;
 uint8_t* qw_encode_mask(uint8_t* alpha, int w, int h, int workers,
                         qw_mask_search search, uint32_t* bytes);

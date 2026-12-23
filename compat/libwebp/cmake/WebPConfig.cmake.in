@@ -1,6 +1,6 @@
 @PACKAGE_INIT@
 
-if("@_private_libs@" MATCHES "pthread")
+if(@_thread_dependency@ AND NOT @BUILD_SHARED_LIBS@)
   include(CMakeFindDependencyMacro)
   find_dependency(Threads)
 endif()

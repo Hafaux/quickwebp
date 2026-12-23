@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0
  * PNG input and output through libpng, when the build has it. */
 #include "cli.h"
-#include "quickwebp.h"
+#include <webp/quickwebp.h>
 
 #include <string.h>
 

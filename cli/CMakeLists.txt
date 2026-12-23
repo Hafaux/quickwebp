@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# The quickwebp command-line tool. Added by the parent project, which defines
-# QuickWebP::quickwebp. libpng is a dependency of this executable only.
+# libpng is a dependency of this executable only.
 
 set(QUICKWEBP_CLI_PNG AUTO CACHE STRING
     "PNG support in the command-line tool: AUTO (if libpng is found), ON or OFF")
@@ -15,7 +14,7 @@ set_target_properties(quickwebp_cli PROPERTIES
   C_STANDARD 11
   C_STANDARD_REQUIRED ON
   C_EXTENSIONS OFF)
-target_link_libraries(quickwebp_cli PRIVATE QuickWebP::quickwebp quickwebp_hardening)
+target_link_libraries(quickwebp_cli PRIVATE ${_library} quickwebp_hardening)
 if(WIN32)
   target_sources(quickwebp_cli PRIVATE windows.c)
   if(MINGW)
@@ -81,7 +80,7 @@ if(QUICKWEBP_BUILD_TESTS)
     if(WIN32)
       set_property(TEST quickwebp_cli PROPERTY
         ENVIRONMENT_MODIFICATION
-        "PATH=path_list_prepend:$<TARGET_FILE_DIR:QuickWebP::quickwebp>")
+        "PATH=path_list_prepend:$<TARGET_FILE_DIR:${_library}>")
     endif()
   endif()
 endif()

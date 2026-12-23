@@ -95,6 +95,8 @@ def main():
         "-Werror",
         "-I",
         INCLUDE,
+        "-I",
+        PROJECT / "include",
     ]
     probe = dest / "_qw_cpu.dll"
     run(

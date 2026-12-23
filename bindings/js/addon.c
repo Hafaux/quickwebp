@@ -193,12 +193,24 @@ typedef struct {
   bool into;
 } Output;
 
+/* Keep the runtime's uninitialized allocation for full overwrites. Expose a
+ * plain Uint8Array over the same bytes so slice() makes a copy in both runtimes. */
+static napi_status allocate_bytes(napi_env env, size_t size, void **data, napi_value *result) {
+  napi_value buffer, backing;
+  size_t offset;
+  napi_status status = napi_create_buffer(env, size, data, &buffer);
+  if (status != napi_ok) return status;
+  status = napi_get_typedarray_info(env, buffer, NULL, NULL, NULL, &backing, &offset);
+  if (status != napi_ok) return status;
+  return napi_create_typedarray(env, napi_uint8_array, size, backing, offset, result);
+}
+
 static uint8_t *reserve(void *context, size_t size) {
   Output *out = context;
   out->required = size;
   if (out->into) return size <= out->dest.size ? out->dest.data : NULL;
   void *ptr = NULL;
-  if (napi_create_buffer(out->env, size, &ptr, &out->buffer) != napi_ok)
+  if (allocate_bytes(out->env, size, &ptr, &out->buffer) != napi_ok)
     return NULL;
   return ptr;
 }
@@ -280,7 +292,7 @@ static napi_value decode(napi_env env, napi_callback_info info) {
     if (output.size < required) return too_small(env, required);
   } else if (operation == 1) {
     void *ptr;
-    CHECK(napi_create_buffer(env, h * stride, &ptr, &rgba));
+    CHECK(allocate_bytes(env, h * stride, &ptr, &rgba));
     output.data = ptr;
   }
   if (operation) {

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21...4.0)
-project(QuickWebP VERSION 0.6.0 LANGUAGES C
+project(QuickWebP VERSION 0.6.1 LANGUAGES C
   DESCRIPTION "Lossy and lossless still WebP codec")
 
 include(GNUInstallDirs)
@@ -66,8 +66,9 @@ include(cmake/QuickWebPLibraries.cmake)
 
 set(_include_dir "${CMAKE_INSTALL_INCLUDEDIR}/quickwebp")
 _quickwebp_add_codec(${_library})
-add_library(QuickWebP::quickwebp ALIAS ${_library})
-if(NOT QUICKWEBP_CORE_ONLY)
+if(QUICKWEBP_CORE_ONLY)
+  add_library(QuickWebP::quickwebp ALIAS quickwebp)
+else()
   add_library(WebP::webp ALIAS webp)
 endif()
 

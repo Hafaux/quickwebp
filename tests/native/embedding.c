@@ -5,7 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "quickwebp.h"
+#include <webp/quickwebp.h>
 
 enum { W = 67, H = 49, PITCH = W * 4 + 7, GUARD = 17 };
 typedef struct {

@@ -7,7 +7,7 @@ from sys import implementation, platform, version_info
 from threading import current_thread
 from weakref import finalize
 
-__version__ = "0.6.0"
+__version__ = "0.6.1"
 DEFAULT_MAX_PIXELS = 32_000_000
 DEFAULT_MAX_INPUT_BYTES = 256 << 20
 DEFAULT_MAX_WORKSPACE_BYTES = 512 << 20

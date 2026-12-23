@@ -7,6 +7,17 @@
 #include <stdlib.h>
 #include <string.h>
 
+#if defined(__APPLE__) && !defined(QUICKWEBP_NO_THREADS)
+#include <unistd.h>
+
+/* A child cannot reuse the parent's libdispatch queues. Record the process
+ * once, without leaving an atfork callback behind when a plugin unloads. */
+static pid_t load_pid;
+__attribute__((constructor)) static void remember_process(void) {
+  load_pid = getpid();
+}
+#endif
+
 struct qw_encoder {
   qw_workspace mem;
   int map_alpha;
@@ -44,11 +55,14 @@ static int valid_surface(int w, int h, size_t stride, int limit) {
   return stride >= row && stride <= (size_t)PTRDIFF_MAX / h;
 }
 
-static int concurrency(int workers) {
+int qw_call_workers(int workers) {
 #ifdef QUICKWEBP_NO_THREADS
   (void)workers;
   return 1;
 #else
+#ifdef __APPLE__
+  if (workers != 1 && getpid() != load_pid) return 1;
+#endif
   return workers == 0 ? QW_MAX_WORKERS : workers;
 #endif
 }
@@ -56,7 +70,7 @@ static int concurrency(int workers) {
 static void encoder_init(qw_encoder *e) {
   qw_workspace_init(&e->mem, QW_DEFAULT_CACHE_LIMIT);
   e->map_alpha = 0;
-  e->workers = concurrency(0);
+  e->workers = 0;
 }
 
 qw_encoder *qw_encoder_new(void) {
@@ -72,7 +86,7 @@ void qw_encoder_free(qw_encoder *e) {
 
 qw_status qw_encoder_set_threads(qw_encoder *e, int n) {
   if (!e || (unsigned)n > QW_MAX_WORKERS) return QW_ERR_INVALID_ARG;
-  e->workers = concurrency(n);
+  e->workers = n;
   return QW_OK;
 }
 
@@ -117,18 +131,19 @@ static qw_status save(qw_encoder *e, const uint8_t *rgba, int width, int height,
   int limit = options->lossless ? QW_MAX_DIMENSION : QW_LOSSY_MAX_DIMENSION;
   if (width > limit || height > limit) return QW_ERR_DIMENSIONS;
   if (!valid_surface(width, height, stride, limit)) return QW_ERR_INVALID_ARG;
+  const int workers = qw_call_workers(e->workers);
   if (options->lossless) {
 #ifdef QUICKWEBP_NO_LOSSLESS
     return QW_ERR_UNSUPPORTED;
 #else
-    return qw_vp8l_write(&e->mem, e->workers, options->effort, rgba, width,
+    return qw_vp8l_write(&e->mem, workers, options->effort, rgba, width,
                          height, stride, out, bytes);
 #endif
   }
 #ifdef QUICKWEBP_NO_LOSSY
   return QW_ERR_UNSUPPORTED;
 #else
-  return qw_vp8_write(&e->mem, e->workers, options->effort, rgba, width, height,
+  return qw_vp8_write(&e->mem, workers, options->effort, rgba, width, height,
                       stride, options->quality, e->map_alpha ? e->lut : NULL,
                       out, bytes);
 #endif
@@ -178,7 +193,7 @@ qw_status qw_encode_rgba(const uint8_t *src, int w, int h, size_t pitch,
 static void decoder_init(qw_decoder *d) {
   qw_workspace_init(&d->mem, QW_DEFAULT_CACHE_LIMIT);
   d->mem.budget = QW_DEFAULT_MAX_WORKSPACE_BYTES;
-  d->workers = concurrency(0);
+  d->workers = 0;
   d->pixel_limit = QW_DEFAULT_MAX_PIXELS;
   d->input_limit = QW_DEFAULT_MAX_INPUT_BYTES;
 }
@@ -196,7 +211,7 @@ void qw_decoder_free(qw_decoder *d) {
 
 qw_status qw_decoder_set_threads(qw_decoder *d, int n) {
   if (!d || (unsigned)n > QW_MAX_WORKERS) return QW_ERR_INVALID_ARG;
-  d->workers = concurrency(n);
+  d->workers = n;
   return QW_OK;
 }
 
@@ -245,7 +260,7 @@ static qw_status read_mask(void *context) {
 static qw_status render(qw_decoder *d, const qw_frame *f, uint8_t *dst,
                          size_t stride) {
   qw_workspace *m = &d->mem;
-  const int w = f->width, h = f->height, jobs = d->workers;
+  const int w = f->width, h = f->height, jobs = qw_call_workers(d->workers);
   if (f->lossless) {
 #ifdef QUICKWEBP_NO_LOSSLESS
     return QW_ERR_UNSUPPORTED;

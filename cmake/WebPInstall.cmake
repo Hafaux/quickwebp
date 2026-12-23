@@ -42,7 +42,7 @@ foreach(_dir LIBDIR INCLUDEDIR)
 endforeach()
 configure_file("${_webp_dir}/cmake/libwebp.pc.in" libwebp.pc @ONLY)
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/libwebp.pc"
-  DESTINATION "${CMAKE_INSTALL_LIBDIR}/pkgconfig")
+  DESTINATION "${CMAKE_INSTALL_LIBDIR}/pkgconfig" COMPONENT development)
 
 # Binary distributions need to include these.
 install(FILES LICENSE NOTICE

@@ -2,7 +2,7 @@
 
 **Fast WebP for still images.** An independent C11 codec with the libwebp 1.6 C interface, a CLI and bindings for Node.js, Bun, Python and Rust.
 
-[**Download 0.6.0**](https://github.com/Hafaux/quickwebp/releases/tag/v0.6.0) · [Build from source](docs/build.md) · [Run benchmarks](benchmarks/README.md)
+[**Download 0.6.1**](https://github.com/Hafaux/quickwebp/releases/tag/v0.6.1) · [Build from source](docs/build.md) · [Run benchmarks](benchmarks/README.md)
 
 ## C and C++
 

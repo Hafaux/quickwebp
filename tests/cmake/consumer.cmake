@@ -17,8 +17,14 @@ if(ARCHITECTURES)
   list(APPEND args "-DCMAKE_OSX_ARCHITECTURES=${ARCHITECTURES}")
 endif()
 if(MODE STREQUAL "package")
-  run("${CMAKE_COMMAND}" --install "${BUILD}" --config "${CONFIG}"
-    --prefix "${WORK}/staged")
+  foreach(component runtime development)
+    run("${CMAKE_COMMAND}" --install "${BUILD}" --config "${CONFIG}"
+      --prefix "${WORK}/staged" --component "${component}")
+  endforeach()
+  file(GLOB_RECURSE metadata "${WORK}/staged/libwebp.pc")
+  if(NOT metadata)
+    message(FATAL_ERROR "The SDK is missing libwebp.pc")
+  endif()
   # The package has to work from any location.
   file(RENAME "${WORK}/staged" "${WORK}/prefix")
   list(APPEND args "-DCMAKE_PREFIX_PATH=${WORK}/prefix")

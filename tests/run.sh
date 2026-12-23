@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 export PYTHON="${PYTHON:-python3}"
 ./scripts/macos/build-native.sh
 mkdir -p .work
-clang -std=c11 -Wall -Wextra -Werror -Isrc -Iinclude/quickwebp tests/check_link.c \
+clang -std=c11 -Wall -Wextra -Werror -Iinclude tests/check_link.c \
   .cache/tuned.dylib -Wl,-rpath,"$PWD/.cache" \
   -o .work/check-link
 .work/check-link
@@ -22,7 +22,7 @@ check_stage() {
   ".work/check-$stage"
 }
 . ./tests/codec-stages.sh
-check_stage embedding .cache/tuned.dylib -Wl,-rpath,"$PWD/.cache"
+check_stage embedding -Iinclude .cache/tuned.dylib -Wl,-rpath,"$PWD/.cache"
 check_stage cutouts .cache/tuned.dylib -Wl,-rpath,"$PWD/.cache"
 check_vp8_stages
 check_vp8l_stages

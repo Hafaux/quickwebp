@@ -18,7 +18,7 @@ if [ "$(git -C "$simde" rev-parse HEAD)" != "$rev" ] || \
   exit 1
 fi
 set -- -Wno-psabi -std=c11 -O3 -ffp-contract=off -Iplatform/x86 \
-  -isystem "$simde" -D_DARWIN_C_SOURCE -I. -Isrc -Iinclude/quickwebp
+  -isystem "$simde" -D_DARWIN_C_SOURCE -I. -Isrc -Iinclude/quickwebp -Iinclude
 clang -arch x86_64 -march=x86-64 "$@" -dynamiclib bindings/python/bridge.c @src/sources.txt \
   -o "$out/x86_64.dylib"
 for stage in embedding boundaries; do
