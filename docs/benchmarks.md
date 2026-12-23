@@ -76,6 +76,19 @@ The second run interleaved the same QuickWebP binary and inputs with [WLL](https
 | QuickWebP decode, one worker | 16.537 | 16.540 |
 | WPD decode, auto | 19.517 | 25.938 |
 
+#### Focused lossless checks after the full run
+
+[The preview packages](https://github.com/Hafaux/quickwebp/tree/04394d21b971543b59d173ac85d6c6df2466dfe3) include subsequent changes to VP8L prefix tables, palette lookup and the Compact color cache. The full results above remain tied to [cac44e4](https://github.com/Hafaux/quickwebp/tree/cac44e46298a5cf0920101405428cb9bc6f5a9f1). We retimed the affected paths on the same machine. The selection includes known slow cases, so the percentages describe these inputs only.
+
+| Operation | 0.4.0 ms | cac44e4 ms | 04394d2 ms | Change since cac44e4 |
+| --- | ---: | ---: | ---: | ---: |
+| Decode nine large level 6 files, auto | 204.55 | 361.09 | 198.91 | −44.9% |
+| Decode 1,735 files up to 4,096 pixels, one worker | 25.18 | 28.19 | 22.98 | −18.5% |
+| Compact encode 13 web screenshots, one worker | 166.06 | 224.78 | 180.31 | −19.8% |
+| Compact encode two indexed cutouts, one worker | 13.99 | 36.09 | 29.11 | −19.3% |
+
+For each input we warmed up once, shuffled the three builds over five rounds and summed the per-input medians. Small inputs used up to 16 calls per sample. All decoded pixels were checked. Compact output was byte-identical between the two 0.5 builds on all 15 inputs. The screenshots still took 8.6% longer than 0.4.0 and the cutouts took 2.08 times as long. No other full-corpus timing is implied for this build.
+
 ### Reproduce the preview
 
 Use the [Apple Silicon prerequisites](../workbench/vp8/README.md#build-the-controls) and a Git checkout containing the `v0.4.0` tag. The script fetches pinned reference sources, builds the controls and a separate 0.4.0 baseline, and creates the input cache. Use an empty results directory with ample free space. The full run can take over an hour.

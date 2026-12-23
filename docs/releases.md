@@ -1,6 +1,14 @@
 # Release downloads
 
-This page describes the published 0.4.0 packages. The [0.5 source build](build.md) uses the new codec implementations, supports static libraries and includes a [Rust crate](../rust/README.md). Existing downloads retain their original code, dependencies and measurements. Reproduce the packages below with the corresponding Git tag.
+## Version 0.5 preview
+
+The [development build](build.md) uses the new codecs and includes a [Rust crate](../rust/README.md). The preview remains a private draft. Existing published downloads retain their original code and dependencies.
+
+The preview bundle for [04394d2](https://github.com/Hafaux/quickwebp/tree/04394d21b971543b59d173ac85d6c6df2466dfe3) includes the four desktop distributions, the M6 build, four CPython wheels, Python and Rust source packages, and four static packages. Check `SHA256SUMS.txt` after unpacking. The [benchmark notes](benchmarks.md#version-05-preview) describe the separate archive of timing records.
+
+For static linking on Windows x64 and Linux musl x64, choose the full library or the [lossy encoder only](build.md#static-embedding). Both archives select SIMD kernels at runtime. The Windows archives target LLVM-MinGW. Use clang-cl to build for the MSVC ABI. The x64 verification used emulation and Wine. Native Windows SDK testing and physical x64 timings are outstanding. These builds are unsigned or ad hoc signed, without notarization. Use [trusted inputs](../SECURITY.md).
+
+## Version 0.4.0
 
 Get the [v0.4.0 release](https://github.com/Hafaux/quickwebp/releases/tag/v0.4.0) while signed in to GitHub. All packages are experimental. Use [trusted still images](../SECURITY.md). The [download table](../README.md#get-started) links to the binaries for each platform.
 
