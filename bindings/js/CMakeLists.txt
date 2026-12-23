@@ -54,11 +54,12 @@ elseif(WIN32)
     target_link_options(quickwebp_js PRIVATE /DELAYLOAD:node.exe)
   else()
     target_link_options(quickwebp_js PRIVATE -static LINKER:--no-insert-timestamp
-      LINKER:--delayload=node.exe)
+      LINKER:--delayload=node.exe "$<$<CONFIG:Release>:-s>")
   endif()
 else()
   set(platform linux)
-  target_link_options(quickwebp_js PRIVATE LINKER:--gc-sections LINKER:--exclude-libs,ALL)
+  target_link_options(quickwebp_js PRIVATE LINKER:--gc-sections LINKER:--exclude-libs,ALL
+    "$<$<CONFIG:Release>:-s>")
   # The worker pool has process lifetime, even when a JS worker exits.
   if(NOT QUICKWEBP_NO_THREADS)
     target_link_options(quickwebp_js PRIVATE LINKER:-z,nodelete)
