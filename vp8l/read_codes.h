@@ -4,6 +4,7 @@
 #define QUICKWEBP_READ_CODES_H
 
 enum { ROOT = 9, MAX_ALPHABET = 280 + 2048 };
+_Static_assert(MAX_ALPHABET <= 4096, "A packed code has twelve symbol bits");
 
 typedef struct {
   const uint8_t *src;
@@ -73,13 +74,11 @@ static inline unsigned reverse_code(unsigned code, unsigned len) {
 
 /* Count the occupied intervals in the full 15-bit code space first.
  * Only after the partition has been verified can it define table sizes. */
-static wll_status compile_code(wll_mem *m, Code *c, const uint8_t *lens, unsigned count,
-                               uint32_t *local) {
-  unsigned hist[16] = {0}, start[16] = {0}, depth = 0;
-  for (unsigned i = 0; i < count; ++i) hist[lens[i]]++;
-  if (hist[1] == 1 && hist[0] + 1 == count) {
-    unsigned i = 0;
-    while (!lens[i]) ++i;
+static wll_status compile_code(wll_mem *m, Code *c, const uint16_t *symbols, unsigned count,
+                               uint32_t *local, const unsigned hist[16]) {
+  unsigned start[16] = {0}, depth = 0;
+  if (hist[1] == 1 && count == 1) {
+    unsigned i = symbols[0] >> 4;
     short_code(c, i, i);
     return WLL_OK;
   }
@@ -99,28 +98,27 @@ static wll_status compile_code(wll_mem *m, Code *c, const uint8_t *lens, unsigne
    * In canonical order a length occupies one consecutive interval. */
   uint8_t extra[1 << ROOT];
   if (depth > ROOT) {
-    memset(extra, 0, sizeof(extra));
+    /* The complete canonical tree covers every remaining root slot
+     * from the first longer prefix to the end of the root table. */
     for (unsigned n = 1; n <= depth - ROOT; ++n) {
       unsigned a = start[ROOT + n], b = a + hist[ROOT + n];
       if (a < b) memset(extra + (a >> n), n, ((b - 1) >> n) + 1 - (a >> n));
     }
-    for (unsigned i = 0; i <= c->mask; ++i)
-      if (extra[i]) size += 1u << extra[i];
+    for (unsigned i = start[ROOT + 1] >> 1; i <= c->mask; ++i)
+      size += 1u << extra[i];
   }
   /* local is the 128 slots for code-length symbols (depth <= 7). */
   c->table = local ? local : size <= 2 ? c->tiny : wll_mem_alloc(m, size * sizeof(uint32_t));
   if (!c->table) return WLL_ERR_OUT_OF_MEMORY;
   if (depth > ROOT) {
     unsigned off = 1u << ROOT;
-    for (unsigned i = 0; i <= c->mask; ++i) {
-      if (!extra[i]) continue;
+    for (unsigned i = start[ROOT + 1] >> 1; i <= c->mask; ++i) {
       c->table[reverse_code(i, ROOT)] = (off << 8) | 128 | extra[i];
       off += 1u << extra[i];
     }
   }
-  for (unsigned i = 0; i < count; ++i) {
-    unsigned len = lens[i];
-    if (!len) continue;
+  for (unsigned j = 0; j < count; ++j) {
+    unsigned len = symbols[j] & 15, i = symbols[j] >> 4;
     unsigned index = reverse_code(start[len]++, len);
     unsigned step = 1u << len, slots = 1u << head;
     uint32_t *table = c->table;
@@ -137,48 +135,96 @@ static wll_status compile_code(wll_mem *m, Code *c, const uint8_t *lens, unsigne
 }
 
 static wll_status read_code(Bits *b, wll_mem *m, Code *code, unsigned alphabet) {
-  if (take(b, 1)) {
-    unsigned pair = take(b, 1);
-    unsigned a = take(b, take(b, 1) ? 8 : 1);
-    unsigned z = pair ? take(b, 8) : a;
+  uint64_t header = look(b, b->bit);
+  if (header & 1) {
+    const unsigned pair = (header >> 1) & 1;
+    const unsigned bits = (header & 4) ? 8 : 1;
+    const unsigned a = (header >> 3) & ((1u << bits) - 1);
+    const unsigned z = pair ? (header >> (3 + bits)) & 255 : a;
+    b->bit += 3 + bits + pair * 8;
     if (a >= alphabet || z >= alphabet || b->bit > b->end) return WLL_ERR_INVALID_DATA;
     short_code(code, a, z);
     return WLL_OK;
   }
 
+  /* Even an unaligned lookahead includes all 19 three-bit lengths. */
+  static const uint8_t order[19] = {
+      17, 18, 0, 1, 2, 3, 4, 5, 16, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
   uint8_t rank[19] = {0};
-  const unsigned n = 4 + take(b, 4);
+  const unsigned n = 4 + ((header >> 1) & 15);
+  uint64_t packed = look(b, b->bit + 5);
   for (unsigned i = 0; i < n; ++i) {
-    unsigned k = i < 2 ? i + 17 : i < 8 ? i - 2 : i == 8 ? 16 : i - 3;
-    rank[k] = (uint8_t)take(b, 3);
+    rank[order[i]] = packed & 7;
+    packed >>= 3;
   }
+  b->bit += 5 + n * 3;
   unsigned limit = alphabet;
-  if (take(b, 1)) limit = 2 + take(b, 2 + 2 * take(b, 3));
+  unsigned sizes = (unsigned)look(b, b->bit);
+  if (sizes & 1) {
+    unsigned bits = 2 + 2 * ((sizes >> 1) & 7);
+    limit = 2 + ((sizes >> 4) & ((1u << bits) - 1));
+    b->bit += 4 + bits;
+  } else {
+    ++b->bit;
+  }
   if (b->bit > b->end || limit > alphabet) return WLL_ERR_INVALID_DATA;
   uint32_t pool[128];
   Code meta;
-  if (compile_code(m, &meta, rank, 19, pool) != WLL_OK) return WLL_ERR_INVALID_DATA;
+  unsigned hist[16] = {0};
+  /* Store only used symbols in canonical order within each length.
+   * Four low bits hold the length. Zero runs need no writes. */
+  uint16_t symbols[MAX_ALPHABET];
+  unsigned count = 0;
+  for (unsigned i = 0; i < 19; ++i) {
+    hist[rank[i]]++;
+    if (rank[i]) symbols[count++] = (uint16_t)((i << 4) | rank[i]);
+  }
+  if (compile_code(m, &meta, symbols, count, pool, hist) != WLL_OK)
+    return WLL_ERR_INVALID_DATA;
+  count = 0;
+  memset(hist, 0, sizeof(hist));
 
   /* The limit counts length instructions, including repetitions, while
    * the alphabet bounds the total number of lengths they expand into. */
-  uint8_t lens[MAX_ALPHABET];
   unsigned used = 0, prior = 8;
+  size_t at = b->bit;
+  size_t checkpoint = at;
+  uint64_t buffer = look(b, at);
   while (limit-- && used < alphabet) {
-    uint32_t instr = lookup(&meta, look(b, b->bit));
-    b->bit += instr & 255;
-    unsigned op = instr >> 8;
+    /* A refill supplies at least 57 bits, including zero extension
+     * at the end. An instruction uses at most 7 + 7 bits. */
+    if (at - checkpoint > 43) {
+      buffer = look(b, at);
+      checkpoint = at;
+    }
+    uint64_t word = buffer >> (at - checkpoint);
+    /* The code-length tree has at most seven bits and no subtables. */
+    unsigned instr = meta.table[word & meta.mask];
+    unsigned bits = instr & 255, op = instr >> 8;
+    at += bits;
     if (op < 16) {
-      if (op) prior = op;
-      lens[used++] = (uint8_t)op;
+      if (op) {
+        hist[op]++;
+        prior = op;
+        symbols[count++] = (uint16_t)((used << 4) | op);
+      }
+      ++used;
     } else {
-      unsigned times = op == 18 ? 11 + take(b, 7) : 3 + take(b, op - 14);
+      unsigned extra = op == 18 ? 7 : op - 14;
+      unsigned times = (op == 18 ? 11 : 3) + ((word >> bits) & ((1u << extra) - 1));
+      at += extra;
       if (times > alphabet - used) return WLL_ERR_INVALID_DATA;
-      memset(lens + used, op == 16 ? prior : 0, times);
+      if (op == 16) {
+        hist[prior] += times;
+        for (unsigned i = 0; i < times; ++i)
+          symbols[count++] = (uint16_t)(((used + i) << 4) | prior);
+      }
       used += times;
     }
   }
+  b->bit = at;
   if (b->bit > b->end) return WLL_ERR_INVALID_DATA;
-  return compile_code(m, code, lens, used, NULL);
+  return compile_code(m, code, symbols, count, NULL, hist);
 }
 
 #endif

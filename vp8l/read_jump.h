@@ -118,7 +118,7 @@ static void prepare_groups(void *opaque, size_t worker) {
 }
 
 static void prepare(Stream *s, wll_mem *m, int workers, size_t remaining) {
-  if ((m && m->skip_optional) || s->width * s->height < 4096 * s->count) return;
+  if ((m && m->skip_optional) || s->width * s->height < 512 * s->count) return;
   s->mono = !s->cache;
   for (int i = 0; i < s->count && s->mono; ++i) {
     const Code *c = s->groups[i].tree;
@@ -146,10 +146,12 @@ static void prepare(Stream *s, wll_mem *m, int workers, size_t remaining) {
    * image switches groups frequently. Bound the total to 4 MiB so
    * parallel prediction can still run on images with many groups. */
   if (s->count > 64) depth = qw_min(11, depth);
+  /* A 512-entry table pays for itself even on small sprite tiles. */
+  if (samples < 4096) depth = 9;
   const size_t entry = s->mono ? sizeof(Entry) : sizeof(uint32_t);
   size_t slots = (size_t)s->count << depth;
   while (slots > (4u << 20) / entry) {
-    if (depth == 10) return;
+    if (depth <= 10) return;
     --depth;
     slots >>= 1;
   }

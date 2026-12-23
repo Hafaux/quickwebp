@@ -126,6 +126,53 @@ static void normal(const uint8_t *lengths, int n) {
     for (int j = 3; j >= 0; --j) put(lengths[i] >> j, 1);
 }
 
+/* Read all nineteen three-bit lengths at every bit offset. Repeat a
+ * nonzero length across a zero run and reject every truncated input. */
+static void packed_lengths(void) {
+  unsigned offsets = 0;
+  for (int extra = 0; extra < 8; ++extra) {
+    begin(8, 1);
+    put(0, 3);
+    /* Green is 0 or 1. Vary the number of unused code lengths. */
+    put(0, 1);
+    put(extra, 4);
+    for (int i = 0; i < 4 + extra; ++i) put(i == 3, 3);
+    put(1, 1);
+    put(0, 5);
+    /* Red has eight three-bit codes for 138..141 and 152..155. */
+    put(0, 1);
+    put(15, 4);
+    offsets |= 1u << (position & 7);
+    for (int i = 0; i < 19; ++i) put(i < 2 || i == 8 || i == 18 ? 3 : i == 5, 3);
+    put(1, 1);
+    put(7, 3);
+    put(4, 16);  /* Six instructions, longest limit field. */
+    put(7, 3);   /* 18 */
+    put(127, 7); /* 138 zeros */
+    put(0, 1);   /* 3 */
+    put(5, 3);   /* 16 */
+    put(0, 2);   /* Repeat three times. */
+    put(3, 3);   /* 17 */
+    put(7, 3);   /* Ten zeros */
+    put(5, 3);   /* 16 */
+    put(1, 2);   /* Repeat four times. */
+    put(7, 3);   /* 18 */
+    put(89, 7);  /* 100 zeros */
+    simple(34, -1);
+    simple(255, -1);
+    simple(0, -1);
+    for (int i = 0; i < 8; ++i) {
+      put(i, 1);
+      for (int bit = 2; bit >= 0; --bit) put(i >> bit, 1);
+      uint8_t rgba[] = {(uint8_t)(138 + i + (i >= 4 ? 10 : 0)), (uint8_t)(i & 1), 34, 255};
+      memcpy(pixel(i, 0), rgba, 4);
+    }
+    check();
+    while (--frame.size > 5) reject();
+  }
+  assert(offsets == 255);
+}
+
 static void byte_codes(void) {
   uint8_t lengths[256];
   memset(lengths, 8, sizeof(lengths));
@@ -792,6 +839,7 @@ int main(void) {
   mem.budget = WLL_DEFAULT_MAX_WORKSPACE_BYTES;
   cutout();
   deep_trees();
+  packed_lengths();
   byte_codes();
   almost_bytes();
   green_copies();
