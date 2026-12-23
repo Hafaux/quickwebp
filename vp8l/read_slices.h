@@ -111,7 +111,7 @@ typedef struct {
   const Bits *bits;
   const Stream *stream;
   Slice *parts;
-  uint32_t *storage;
+  uint32_t *storage, *output;
   size_t span;
   int cap, jobs;
 } SliceJob;
@@ -120,15 +120,19 @@ static void read_range(void *opaque, size_t j) {
   const SliceJob *task = opaque;
   const Bits *b = task->bits;
   Slice *part = task->parts + j;
-  part->pixels = task->storage + j * task->cap;
+  /* The first range starts at a known instruction boundary. Use the
+   * actual image buffer, so a highly compressible leading region can
+   * expand without hitting the capacity of a speculative range. */
+  int cap = j ? task->cap : task->stream->width * task->stream->height;
+  part->pixels = j ? task->storage + (j - 1) * task->cap : task->output;
   size_t from = b->bit + task->span * j / task->jobs;
   size_t end = b->bit + task->span * (j + 1) / task->jobs;
   /* Specialize once per range. Monochrome groups use the multi-
    * literal table. RGB groups consume one packed action at a time. */
   if (task->stream->mono)
-    read_slice(b, task->stream, part, task->cap, from, end, 1);
+    read_slice(b, task->stream, part, cap, from, end, 1);
   else
-    read_slice(b, task->stream, part, task->cap, from, end, 0);
+    read_slice(b, task->stream, part, cap, from, end, 0);
 }
 
 static int split_stream(Bits *b, const Stream *s, uint32_t *pixels, wll_mem *m, int workers) {
@@ -140,19 +144,30 @@ static int split_stream(Bits *b, const Stream *s, uint32_t *pixels, wll_mem *m, 
    * Each instruction takes no more than 60 bits. */
   const size_t span = b->end - b->bit - 128;
   const int jobs = qw_min(workers, qw_max(2, total / 16384));
-  const int cap = 3 * (total / jobs) + 128;
-  size_t bytes = (size_t)jobs * cap * sizeof(uint32_t);
+  /* Allow uneven ranges, with less slack for large images so the
+   * residuals and scratch can share the decoder's reusable blocks. */
+  const int mean = total / jobs;
+  const int cap = (total > (1 << 24) ? 5 * mean / 2 : 3 * mean) + 128;
+  size_t bytes = (size_t)(jobs - 1) * cap * sizeof(uint32_t);
   if (bytes > ((size_t)256 << 20)) return 0;
   uint32_t *storage = accelerator(m, bytes);
   if (!storage) return 0;
   Slice parts[WLL_MAX_WORKERS];
-  SliceJob task = {b, s, parts, storage, span, cap, jobs};
+  SliceJob task = {b, s, parts, storage, pixels, span, cap, jobs};
   qw_parallel(jobs, &task, read_range);
   size_t next = b->bit;
   int start = 0;
   for (int j = 0; j < jobs; ++j) {
     const Slice *p = parts + j;
     if (p->count < 0 || p->first != next || p->count > total - start) break;
+    if (!j) {
+      /* A deferred copy here would reference before the first pixel.
+       * Leave the definitive error check to the ordinary decoder. */
+      if (p->events != total) break;
+      start = p->count;
+      next = p->end;
+      continue;
+    }
     int pos = 0;
     for (int cursor = cap; cursor > p->events;) {
       int here = (int)p->pixels[--cursor];

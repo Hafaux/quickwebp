@@ -29,7 +29,8 @@ enum { GRAY_SELECT = 14 };
 static inline uint8x8_t predict(unsigned mode, uint8x8_t l, const uint32_t *above) {
   uint8x8_t t = channels(*above);
   uint8x8_t corner = channels(above[-1]);
-  uint8x8_t tr = channels(above[1]);
+  /* The next column can still be in progress during tiled Select. */
+  uint8x8_t tr = channels(above[mode == 11 ? 0 : 1]);
   switch (mode) {
     case 0:
       return channels(0xff000000);

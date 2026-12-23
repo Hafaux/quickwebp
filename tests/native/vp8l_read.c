@@ -11,7 +11,9 @@
 
 #include "native/frame.h"
 
-enum { W = 257, H = 257, STRIDE = 4 * W + 7 };
+/* Cross multiple Select tiles with an odd width, a short final tile
+ * and a nonintegral number of SIMD row bands. */
+enum { W = 769, H = 257, STRIDE = 4 * W + 7 };
 static uint8_t input[1 << 20], expected[STRIDE * H];
 #ifndef QUICKWEBP_NO_LOSSLESS
 static uint8_t actual[STRIDE * H];
@@ -212,6 +214,7 @@ static void green_copies(void) {
   simple(21, -1);
   simple(11, -1);
   simple(1, 20);
+  size_t events = position;
   for (int i = 0; i < W * H;) {
     if (i == 2056 || i == 2059) {
       int far = i == 2059, n = far ? 4096 : 3, d = far ? 1100 : 1;
@@ -232,6 +235,11 @@ static void green_copies(void) {
   check();
   bounded_mask();
   --frame.size;
+  reject();
+  ++frame.size;
+  /* The first parallel range must not publish a deferred copy that
+   * points before the image, even when later ranges decode cleanly. */
+  input[events >> 3] |= 1u << (events & 7);
   reject();
 }
 
@@ -682,6 +690,9 @@ int main(void) {
     predict(i, 67, 37, 1, 10);
   }
   predict(11, W, H, 0, 0);
+  /* A color cache forces the two-stage pipeline. This row width
+   * would underfill a diagonal group with a fixed pixel budget. */
+  predict(11, W, 77, 1, 1);
   predict(-1, W, H, 0, 0);
   predict(-1, W, H, 1, 0);
   predict(-1, W, H, 1, 3);

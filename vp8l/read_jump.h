@@ -106,6 +106,14 @@ static void prepare(Stream *s, wll_mem *m, int workers, size_t remaining) {
                    : samples < 65536 && s->count > 5                   ? 12
                    : remaining > (size_t)area * 13 && samples >= 98304 ? WIDEST
                                                                        : 13;
+  /* For several groups the density of the image as a whole poorly
+   * predicts the length of literals in an individual tile. */
+  if (workers > 1 && s->count > 1 && !s->mono) {
+    if (samples >= (1 << 20))
+      depth = WIDEST;
+    else if (samples < (1 << 19) && !s->groups->tree[ALPHA].depth)
+      depth = qw_min(13, depth);
+  }
   const unsigned slots = 1u << depth;
   s->storage =
       accelerator(m, (size_t)s->count * slots * (s->mono ? sizeof(Entry) : sizeof(uint32_t)));
