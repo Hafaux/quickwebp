@@ -54,6 +54,17 @@ static void fill(uint8_t *rgba, int width, int height, int kind) {
         rgba[1] = (uint8_t)(x / 5);
         rgba[2] = (uint8_t)(y / 5);
         rgba[3] = 255;
+      } else if (kind == -6) {
+        /* Dense tiles alternate between opaque and mixed alpha, with
+         * blank margins long enough to cross the 4096-pixel copy limit. */
+        if (y % 80 >= 48) {
+          memset(rgba, 0, 4);
+        } else {
+          rgba[0] = (uint8_t)(value >> 24);
+          rgba[1] = (uint8_t)(x / 8);
+          rgba[2] = (uint8_t)(value >> 16);
+          rgba[3] = x & 32 ? 255 : (uint8_t)(x + y);
+        }
       } else {
         /* Correlated channels plus short, repeated prediction errors. */
         int v = (x ^ y) / 3 + (int)(value >> 29);
@@ -239,6 +250,7 @@ int main(void) {
   check_frame(&mem, 779, 521, -3);
   check_frame(&mem, 513, 419, -4);
   check_frame(&mem, 513, 419, -5);
+  check_frame(&mem, 512, 259, -6);
   check_frame(&mem, 521, 281, 0);
   check_frame(&mem, 541, 293, -1);
   check_frame(&mem, 581, 219, 251);

@@ -101,6 +101,25 @@ static inline int same_four(const uint32_t *p) {
   return a == b && (uint32_t)a == (uint32_t)(a >> 32);
 }
 
+/* A run is known to have three matching pixels already. Long stretches
+ * of zero residuals dominate the margins of cutouts and icons. */
+static inline int long_run(const uint32_t *p, int max) {
+  int n = 3;
+  const uint32_t word = p[0];
+  const uint32x4_t ref = vdupq_n_u32(word);
+  if (!word) {
+    while (n + 16 <= max) {
+      uint32x4_t a = vorrq_u32(vld1q_u32(p + n), vld1q_u32(p + n + 4));
+      uint32x4_t b = vorrq_u32(vld1q_u32(p + n + 8), vld1q_u32(p + n + 12));
+      if (vmaxvq_u32(vorrq_u32(a, b))) break;
+      n += 16;
+    }
+  }
+  while (n + 4 <= max && !vmaxvq_u32(veorq_u32(vld1q_u32(p + n), ref))) n += 4;
+  while (n < max && p[n] == word) n++;
+  return n;
+}
+
 static inline int repeat_length(const uint32_t *p, const uint32_t *q, int max) {
   int n = 0;
   while (n + 4 <= max) {
@@ -144,7 +163,7 @@ WRITE_INLINE void tokenize(Strip *strip, const uint32_t *p, int rgb, int alpha) 
     while (i < stop) {
       if (i + 2 < end && same_four(p + i - 1) &&
           (rgb || (i + 4 < end && p[i + 3] == p[i] && p[i + 4] == p[i]))) {
-        int n = repeat_length(p + i, p + i - 1, qw_min(end - i, 4096));
+        int n = long_run(p + i, qw_min(end - i, 4096));
         copy_pixels(strip, h, i, n, 2);
         i += n;
         break;
@@ -236,7 +255,10 @@ WRITE_INLINE void literals(Sink *s, const uint32_t *p, int n, const Code *table,
         v = table[RED + q[4]];
         w = table[BLUE + q[6]];
       }
-      uint64_t first = triple(g, r, b), second = triple(u, v, w);
+      /* Pack red and blue before shifting past green. The shifts for the
+       * two pixels are independent of their total code lengths. */
+      uint64_t first = (g >> 8) | ((r >> 8) | ((uint64_t)(b >> 8) << (r & 63))) << (g & 63);
+      uint64_t second = (u >> 8) | ((v >> 8) | ((uint64_t)(w >> 8) << (v & 63))) << (u & 63);
       int a = (g + r + b) & 255, d = (u + v + w) & 255;
       if (a + d > 63) {
         put(s, first, a);
@@ -446,7 +468,7 @@ static void fast_strips(void *opaque, size_t task) {
         filter_pixels(ctx->rgba, ctx->width, ctx->stride, first, last, ctx->p, ctx->mode);
     if ((st->mask >> 24) && ctx->split) {
       alpha_regions(ctx->layout, ctx->p, first, last, ctx->regions);
-      regional_counts(ctx->layout, st, ctx->p, 1, 1);
+      regional_counts(ctx->layout, st, ctx->p, 1, 1, 1);
     } else if (st->mask >> 24)
       tokenize(st, ctx->p, 1, 1);
     else if (st->mask & 0x00ff00ffu)

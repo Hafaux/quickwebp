@@ -239,7 +239,12 @@ done:
 }
 
 WRITE_INLINE void regional_counts(const Layout *fmt, Strip *st, const uint32_t *p, int rgb,
-                                  int alpha) {
+                                  int alpha, int fast) {
+  /* Fast has two groups, selected solely by alpha activity. In dense
+   * spans, alternate histograms keep consecutive identical residuals
+   * from waiting on the same counter. */
+  uint32_t alternate[2][CACHE];
+  if (fast) memset(alternate, 0, sizeof(alternate));
   int w = fmt->pitch, block = 1 << fmt->tile_bits;
   int pos = st->start;
   int size_one = CACHE + slots(fmt);
@@ -251,14 +256,15 @@ WRITE_INLINE void regional_counts(const Layout *fmt, Strip *st, const uint32_t *
       int end = y * w + span_end(fmt, region, &x, block);
       if (pos >= end) continue;
       int active = alpha && (fmt->modes || h != st->hist);
+      uint32_t *other = fast ? alternate[active] : h;
       while (pos + 8 <= end && p[pos] != p[pos + 1]) {
         WRITE_FOUR
-        for (int j = 0; j < 8; j++) count_pixel(h, p[pos + j], rgb, active);
+        for (int j = 0; j < 8; j++) count_pixel(j & 1 ? other : h, p[pos + j], rgb, active);
         pos += 8;
       }
       while (pos < end) {
         if (pos > st->start && pos + 2 < st->end && same_four(p + pos - 1)) {
-          int n = repeat_length(p + pos, p + pos - 1, qw_min(st->end - pos, 4096));
+          int n = long_run(p + pos, qw_min(st->end - pos, 4096));
           copy_pixels(st, h, pos, n, 2);
           pos += n;
         } else {
@@ -267,6 +273,9 @@ WRITE_INLINE void regional_counts(const Layout *fmt, Strip *st, const uint32_t *
       }
     }
   }
+  if (fast)
+    for (int group = 0; group < 2; group++)
+      for (int i = 0; i < CACHE; i++) st->hist[group * CACHE + i] += alternate[group][i];
 }
 
 /* Three symbol indices fit into the 32-bit residual buffer. Keep the
@@ -445,11 +454,11 @@ static void count_strips(void *opaque, size_t task) {
       else
         packed_counts(ctx->layout, st, ctx->p, 0);
     } else if (ctx->seen >> 24)
-      regional_counts(ctx->layout, st, ctx->p, 1, 1);
+      regional_counts(ctx->layout, st, ctx->p, 1, 1, 0);
     else if (ctx->seen & 0x00ff00ffu)
-      regional_counts(ctx->layout, st, ctx->p, 1, 0);
+      regional_counts(ctx->layout, st, ctx->p, 1, 0, 0);
     else
-      regional_counts(ctx->layout, st, ctx->p, 0, 0);
+      regional_counts(ctx->layout, st, ctx->p, 0, 0, 0);
   }
 }
 
