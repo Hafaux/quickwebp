@@ -10,7 +10,7 @@ use std::path::Path;
 const SOURCES: &[&str] = &[
     "CMakeLists.txt",
     "cmake",
-    "include/quickwebp/wll.h",
+    "include/quickwebp/quickwebp.h",
     "platform",
     "bindings/rust/build.rs",
     "src/sources.txt",

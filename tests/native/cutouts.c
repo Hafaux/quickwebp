@@ -6,11 +6,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "wll.h"
+#include "quickwebp.h"
 
 enum { W = 81, H = 79, N = W * H * 4 };
 
-static void square(wll_encoder *e, int left, int top, const uint8_t rgb[3],
+static void square(qw_encoder *e, int left, int top, const uint8_t rgb[3],
                    int quality) {
   uint8_t src[N], *data = NULL;
   size_t size = 0;
@@ -29,14 +29,14 @@ static void square(wll_encoder *e, int left, int top, const uint8_t rgb[3],
         }
       }
     }
-    assert(!wll_encoder_set_threads(e, pass));
+    assert(!qw_encoder_set_threads(e, pass));
     uint8_t *out;
     size_t n;
-    assert(!wll_encoder_encode_lossy_compact(e, src, W, H, 4 * W, quality, &out, &n));
+    assert(!qw_encoder_encode(e, src, W, H, 4 * W, &(qw_encode_options){0, quality, 1}, &out, &n));
     if (pass) {
       /* RGB under A=0 and the thread count must not affect this preset. */
       assert(n == size && !memcmp(data, out, n));
-      wll_free(out);
+      qw_free(out);
     } else {
       data = out;
       size = n;
@@ -44,7 +44,7 @@ static void square(wll_encoder *e, int left, int top, const uint8_t rgb[3],
   }
   int w, h;
   uint8_t *pixels;
-  assert(!wll_decode_rgba(data, size, &pixels, &w, &h));
+  assert(!qw_decode_rgba(data, size, &pixels, &w, &h));
   assert(w == W && h == H);
   for (int i = 0; i < N; i += 4) {
     assert(pixels[i + 3] == src[i + 3]);
@@ -55,8 +55,8 @@ static void square(wll_encoder *e, int left, int top, const uint8_t rgb[3],
       }
     }
   }
-  wll_free(pixels);
-  wll_free(data);
+  qw_free(pixels);
+  qw_free(data);
 }
 
 static void set_size(uint8_t *p, size_t n) {
@@ -66,7 +66,7 @@ static void set_size(uint8_t *p, size_t n) {
 /* Force color bands and alpha reconstruction to share a tight budget.
  * A raw, unfiltered plane also has to work with less than a full mask
  * worth of workspace. The output has guard bytes before and after each row. */
-static void alpha_workspace(wll_encoder *e, int w, int h, size_t small) {
+static void alpha_workspace(qw_encoder *e, int w, int h, size_t small) {
   const int n = w * h, row = 4 * w, stride = row + 11;
   const size_t guarded = h * stride + 2;
   uint8_t *input = malloc(4 * n), *baseline = malloc(4 * n), *dst = malloc(guarded);
@@ -79,7 +79,7 @@ static void alpha_workspace(wll_encoder *e, int w, int h, size_t small) {
   }
   uint8_t *file;
   size_t size;
-  assert(!wll_encoder_encode_lossy(e, input, w, h, row, 80, &file, &size));
+  assert(!qw_encoder_encode(e, input, w, h, row, &(qw_encode_options){0, 80, 0}, &file, &size));
   assert(size > 40 && !memcmp(file + 30, "ALPH", 4) && (file[38] & 3) == 1);
   size_t bytes = 0;
   for (int i = 0; i < 4; ++i) bytes |= (size_t)file[34 + i] << (8 * i);
@@ -95,21 +95,21 @@ static void alpha_workspace(wll_encoder *e, int w, int h, size_t small) {
   for (int i = 0; i < n; ++i) raw[39 + i] = input[i * 4 + 3];
   memcpy(raw + 39 + n, file + start, size - start);
 
-  wll_decoder *d = wll_decoder_new();
-  assert(d && !wll_decoder_set_threads(d, 1));
-  assert(!wll_decoder_decode(d, file, size, baseline, w, h, row));
+  qw_decoder *d = qw_decoder_new();
+  assert(d && !qw_decoder_set_threads(d, 1));
+  assert(!qw_decoder_decode(d, file, size, baseline, w, h, row));
   for (int i = 3; i < 4 * n; i += 4) assert(baseline[i] == input[i]);
   const int workers[] = {1, 2, 4, 0, 3, 0};
   for (size_t k = 0; k < sizeof(workers) / sizeof(*workers); ++k) {
-    assert(!wll_decoder_set_threads(d, workers[k]));
+    assert(!qw_decoder_set_threads(d, workers[k]));
     for (int j = 0; j < 3; ++j) {
       const uint8_t *p = j ? file : raw;
       const size_t len = j ? size : raw_size;
       const size_t budget = j == 0 ? 32 << 10
-                            : j == 1 ? small : WLL_DEFAULT_MAX_WORKSPACE_BYTES;
-      assert(!wll_decoder_set_limits(d, n, len, budget));
+                            : j == 1 ? small : QW_DEFAULT_MAX_WORKSPACE_BYTES;
+      assert(!qw_decoder_set_limits(d, n, len, budget));
       memset(dst, 0x7b, guarded);
-      assert(!wll_decoder_decode(d, p, len, dst + 1, w, h, stride));
+      assert(!qw_decoder_decode(d, p, len, dst + 1, w, h, stride));
       assert(dst[0] == 0x7b && dst[guarded - 1] == 0x7b);
       for (int y = 0; y < h; ++y) {
         const uint8_t *r = dst + 1 + y * stride;
@@ -121,13 +121,13 @@ static void alpha_workspace(wll_encoder *e, int w, int h, size_t small) {
      * The next call reuses the same decoder, buffers and worker pool. */
     uint8_t old = file[38];
     file[38] |= 0x20;
-    assert(wll_decoder_decode(d, file, size, dst + 1, w, h, stride)
-           == WLL_ERR_INVALID_DATA);
+    assert(qw_decoder_decode(d, file, size, dst + 1, w, h, stride)
+           == QW_ERR_INVALID_DATA);
     file[38] = old;
-    assert(!wll_decoder_set_limits(d, n, raw_size, WLL_DEFAULT_MAX_WORKSPACE_BYTES));
+    assert(!qw_decoder_set_limits(d, n, raw_size, QW_DEFAULT_MAX_WORKSPACE_BYTES));
     set_size(raw + 34, n); /* One byte short, same padded chunk length. */
-    assert(wll_decoder_decode(d, raw, raw_size, dst + 1, w, h, stride)
-           == WLL_ERR_INVALID_DATA);
+    assert(qw_decoder_decode(d, raw, raw_size, dst + 1, w, h, stride)
+           == QW_ERR_INVALID_DATA);
     set_size(raw + 34, n + 1);
   }
   /* A compressed ALPH header with no bitstream must fail independently
@@ -136,11 +136,11 @@ static void alpha_workspace(wll_encoder *e, int w, int h, size_t small) {
   set_size(raw + 34, 1);
   memcpy(raw + 40, file + start, size - start);
   set_size(raw + 4, size - start + 32);
-  assert(wll_decoder_decode(d, raw, size - start + 40, dst + 1, w, h, stride)
-         == WLL_ERR_INVALID_DATA);
-  assert(!wll_decoder_decode(d, file, size, baseline, w, h, row));
-  wll_decoder_free(d);
-  wll_free(file);
+  assert(qw_decoder_decode(d, raw, size - start + 40, dst + 1, w, h, stride)
+         == QW_ERR_INVALID_DATA);
+  assert(!qw_decoder_decode(d, file, size, baseline, w, h, row));
+  qw_decoder_free(d);
+  qw_free(file);
   free(raw);
   free(dst);
   free(baseline);
@@ -148,7 +148,7 @@ static void alpha_workspace(wll_encoder *e, int w, int h, size_t small) {
 }
 
 int main(void) {
-  wll_encoder *e = wll_encoder_new();
+  qw_encoder *e = qw_encoder_new();
   assert(e);
   static const uint8_t colors[][3] = {{230, 20, 20}, {90, 177, 243}};
   for (int start = 8; start < 24; ++start) {
@@ -161,7 +161,7 @@ int main(void) {
   square(e, W - 32, H - 32, colors[1], 90);
   alpha_workspace(e, 81, 79, 32 << 10);     /* Shared color and mask workers. */
   alpha_workspace(e, 259, 261, 128 << 10); /* Independent mask queue. */
-  wll_encoder_free(e);
+  qw_encoder_free(e);
   puts("VP8 cutout edges, hidden RGB and bounded alpha decoding passed.");
   return 0;
 }

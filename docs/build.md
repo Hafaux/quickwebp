@@ -24,11 +24,11 @@ On x86-64, set `SIMDE_ROOT` to the directory containing `simde/arm/neon.h` or in
 Set `CMAKE_PREFIX_PATH` to the install prefix. The same target is available through `add_subdirectory(path/to/quickwebp)`.
 
 ```cmake
-find_package(QuickWebP 0.5 CONFIG REQUIRED)
+find_package(QuickWebP CONFIG REQUIRED)
 target_link_libraries(app PRIVATE QuickWebP::quickwebp)
 ```
 
-Include `<quickwebp/wll.h>`. The CMake target also supports `<wll.h>`.
+Include `<quickwebp/quickwebp.h>`. The CMake target also supports `<quickwebp.h>`.
 
 ## Static embedding
 

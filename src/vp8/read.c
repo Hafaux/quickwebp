@@ -40,7 +40,7 @@ typedef struct {
 #endif
   Table *tables;
   qw_alpha *alpha;
-  wll_status alpha_status;
+  qw_status alpha_status;
   atomic_int alpha_ready, pending;
   int width, height, pitch, cols, capacity;
   int start, rows, fused, paired;
@@ -432,15 +432,15 @@ static int decode_band(Band *b, int workers) {
 static void alpha_done(void *unused) { (void)unused; }
 #endif
 
-wll_status qw_vp8_read(wll_mem *mem, int workers, const qw_frame *frame,
+qw_status qw_vp8_read(qw_workspace *mem, int workers, const qw_frame *frame,
                        uint8_t *rgba, size_t stride, qw_alpha *alpha) {
   Band band;
   Band *b = &band;
   b->width = frame->width;
   b->height = frame->height;
-  if (b->width < 1 || b->width > WLL_LOSSY_MAX_DIMENSION || b->height < 1 ||
-      b->height > WLL_LOSSY_MAX_DIMENSION || !partition_header(&b->fmt, frame))
-    return WLL_ERR_INVALID_DATA;
+  if (b->width < 1 || b->width > QW_LOSSY_MAX_DIMENSION || b->height < 1 ||
+      b->height > QW_LOSSY_MAX_DIMENSION || !partition_header(&b->fmt, frame))
+    return QW_ERR_INVALID_DATA;
   b->out = rgba;
   b->stride = stride;
 #ifdef QUICKWEBP_X86_DISPATCH
@@ -478,8 +478,8 @@ wll_status qw_vp8_read(wll_mem *mem, int workers, const qw_frame *frame,
   }
   if (b->paired) jobs = 2;
   if (b->capacity == 1 || (mem && mem->skip_optional)) jobs = 1;
-  void *memory = wll_mem_alloc(mem, space_needed(b));
-  if (!memory) return mem && mem->exceeded ? WLL_ERR_LIMIT : WLL_ERR_OUT_OF_MEMORY;
+  void *memory = qw_scratch(mem, space_needed(b));
+  if (!memory) return mem && mem->exceeded ? QW_ERR_LIMIT : QW_ERR_OUT_OF_MEMORY;
   setup(b, memory);
   Table *accelerator = NULL;
   const size_t extra = 32 * sizeof(Table);
@@ -487,7 +487,7 @@ wll_status qw_vp8_read(wll_mem *mem, int workers, const qw_frame *frame,
       (!mem ||
        (!mem->skip_optional &&
         (!mem->budget || extra <= mem->budget - mem->allocated + mem->cached))))
-    accelerator = wll_mem_alloc(mem, extra);
+    accelerator = qw_scratch(mem, extra);
   b->tables = accelerator;
   if (!accelerator) memset(b->fmt.fast, 0, sizeof(b->fmt.fast));
   atomic_init(&b->prepare, 0);
@@ -495,7 +495,7 @@ wll_status qw_vp8_read(wll_mem *mem, int workers, const qw_frame *frame,
   /* Color now owns all of its scratch. Until the join below only the
    * alpha job may use mem, so the two planes share a single budget. */
   b->alpha = alpha;
-  b->alpha_status = WLL_OK;
+  b->alpha_status = QW_OK;
   atomic_init(&b->alpha_ready, alpha && !alpha->load);
   atomic_init(&b->pending, 0);
 #ifndef QUICKWEBP_NO_THREADS
@@ -508,11 +508,11 @@ wll_status qw_vp8_read(wll_mem *mem, int workers, const qw_frame *frame,
     else prepare_alpha(b);
   }
 #endif
-  wll_status status = WLL_OK;
+  qw_status status = QW_OK;
   for (b->start = 0; b->start < rows; b->start += b->rows) {
     b->rows = qw_min(b->capacity, rows - b->start);
     if (!decode_band(b, qw_min(jobs, b->rows + 1))) {
-      status = WLL_ERR_INVALID_DATA;
+      status = QW_ERR_INVALID_DATA;
       break;
     }
     if (b->start + b->rows < rows) carry(b);
@@ -526,7 +526,7 @@ wll_status qw_vp8_read(wll_mem *mem, int workers, const qw_frame *frame,
 #endif
   if (alpha)
     alpha->pending = atomic_load_explicit(&b->pending, memory_order_relaxed);
-  wll_mem_free(mem, accelerator);
-  wll_mem_free(mem, memory);
+  qw_drop(mem, accelerator);
+  qw_drop(mem, memory);
   return status;
 }

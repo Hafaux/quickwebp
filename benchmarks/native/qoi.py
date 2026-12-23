@@ -97,7 +97,7 @@ def members():
 
 
 def source_file(entry):
-    return folder / "streams" / f"{entry['id']:05}.bin"
+    return folder / "reference-streams" / f"{entry['id']:05}.bin"
 
 
 def source_data(entry):
@@ -119,7 +119,6 @@ def encode_sample(entry):
     entry["rgba"] = sha256(img[2]).hexdigest()
     if not hasattr(thread, "enc"):
         thread.enc = {
-            "fast": bench.Codec(bench.stock, 0),
             "z0": bench.Codec(bench.stock, 1),
             "z6": bench.Codec(bench.stock, 7),
             "zen": bench.Codec(bench.challengers, 0),
@@ -158,7 +157,7 @@ def safe_encode(entry):
 def prepare():
     started = time.perf_counter()
     check_archive()
-    (folder / "streams").mkdir(exist_ok=True)
+    (folder / "reference-streams").mkdir(exist_ok=True)
     inputs = list(members())
     known = {}
     for pool, paths in pools.items():

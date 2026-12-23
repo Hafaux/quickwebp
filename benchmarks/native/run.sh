@@ -10,7 +10,7 @@ cd "$(dirname "$0")/../.."
 "$python" benchmarks/native/vp8l/verify.py
 "$python" benchmarks/native/vp8l/transform_cases.py
 "$python" benchmarks/native/vp8l/group_cases.py
-"$python" benchmarks/native/vp8l/default_compat.py
+"$python" benchmarks/native/vp8l/api_checks.py
 "$python" benchmarks/native/vp8l/large.py
 "$python" benchmarks/native/vp8l/periods.py
 "$python" benchmarks/native/vp8l/noise.py

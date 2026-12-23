@@ -276,23 +276,23 @@ static void configure(const tally *total, uint64_t blocks, int quality,
   s->uvdc = -4 * SHAPING / 100;
 }
 
-wll_status qw_analyze(wll_mem *mem, int workers, const uint8_t *y,
+qw_status qw_analyze(qw_workspace *mem, int workers, const uint8_t *y,
                       const uint8_t *u, const uint8_t *v, int width, int height,
                       int quality, qw_settings *settings, qw_choice *blocks) {
   if (!y || !u || !v || !settings || !blocks || width < 1 || height < 1 ||
-      width > WLL_LOSSY_MAX_DIMENSION || height > WLL_LOSSY_MAX_DIMENSION ||
+      width > QW_LOSSY_MAX_DIMENSION || height > QW_LOSSY_MAX_DIMENSION ||
       quality < 0 || quality > 100)
-    return WLL_ERR_INVALID_ARG;
+    return QW_ERR_INVALID_ARG;
   const int columns = (width + 15) / 16, rows = (height + 15) / 16;
   const picture p = {y, u, v, width, height, columns, rows,
                      quality < 89 || quality > 99 ? 8 + 9 * quality / 100 : 0,
                      blocks};
   const int count = columns * rows;
-  int jobs = qw_min(qw_workers(workers, count, UNIT), WLL_MAX_WORKERS);
+  int jobs = qw_min(qw_workers(workers, count, UNIT), QW_MAX_WORKERS);
   jobs = qw_min(jobs, (rows + ROWS - 1) / ROWS);
 
-  tally *parts = wll_mem_calloc(mem, jobs, sizeof *parts);
-  if (!parts) return WLL_ERR_OUT_OF_MEMORY;
+  tally *parts = qw_scratch_zero(mem, jobs, sizeof *parts);
+  if (!parts) return QW_ERR_OUT_OF_MEMORY;
   crew c = {&p, parts, 0};
   qw_parallel(jobs, &c, work);
   for (int i = 1; i < jobs; ++i) {
@@ -301,7 +301,7 @@ wll_status qw_analyze(wll_mem *mem, int workers, const uint8_t *y,
   }
   uint8_t group[256] = {0};
   configure(parts, count, quality, settings, group);
-  wll_mem_free(mem, parts);
+  qw_drop(mem, parts);
   for (int i = 0; i < count; ++i) blocks[i].seg = group[blocks[i].seg];
-  return WLL_OK;
+  return QW_OK;
 }

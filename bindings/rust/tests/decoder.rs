@@ -13,9 +13,16 @@ fn sample() -> (Vec<u8>, Vec<u8>) {
     let mut enc = Encoder::new().unwrap();
     let mut bytes = vec![];
     let format = if cfg!(feature = "lossy") {
-        Format::LossyCompact { quality: 80 }
+        EncodeOptions {
+            quality: 80,
+            effort: 1,
+            ..Default::default()
+        }
     } else {
-        Format::Lossless
+        EncodeOptions {
+            lossless: true,
+            ..Default::default()
+        }
     };
     enc.encode_into(&source, W, H, format, &mut bytes).unwrap();
     (source, bytes)
@@ -61,7 +68,7 @@ fn decode_appends_and_respects_the_last_unpadded_row() {
     for pitch in [0, ROW - 1, stride, usize::MAX] {
         assert_eq!(
             dec.decode_strided(&webp, W, H, pitch, &mut output[7..end - 1]),
-            Err(WebpError(WLL_ERR_INVALID_ARG))
+            Err(WebpError(QW_ERR_INVALID_ARG))
         );
     }
     assert!(dec
@@ -83,21 +90,21 @@ fn limits_precede_reservation_and_errors_leave_output_intact() {
         dec.set_limits(pixels, bytes, usize::MAX).unwrap();
         assert_eq!(
             dec.set_limits(0, usize::MAX, usize::MAX),
-            Err(WebpError(WLL_ERR_INVALID_ARG))
+            Err(WebpError(QW_ERR_INVALID_ARG))
         );
         assert_eq!(
             dec.decode_into(&webp, &mut out),
-            Err(WebpError(WLL_ERR_LIMIT))
+            Err(WebpError(QW_ERR_LIMIT))
         );
         assert_eq!(out.capacity(), capacity);
     }
     dec.set_limits(N, webp.len(), 1).unwrap();
     assert_eq!(
         dec.decode_into(&webp, &mut out),
-        Err(WebpError(WLL_ERR_LIMIT))
+        Err(WebpError(QW_ERR_LIMIT))
     );
     assert_eq!(out, [22]);
-    dec.set_limits(N, webp.len(), WLL_DEFAULT_MAX_WORKSPACE_BYTES)
+    dec.set_limits(N, webp.len(), QW_DEFAULT_MAX_WORKSPACE_BYTES)
         .unwrap();
     assert!(dec.decode_into(&webp[..20], &mut out).is_err());
     assert_eq!(out, [22]);

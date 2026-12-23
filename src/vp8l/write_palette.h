@@ -25,7 +25,7 @@ static int one_colour(const uint8_t *rgba, int width, int height, size_t stride,
 
 #endif
 
-static uint8_t *solid(wll_mem *mem, int w, int h, uint32_t x, int mask, size_t *size) {
+static uint8_t *solid(qw_workspace *mem, int w, int h, uint32_t x, int mask, size_t *size) {
   /* All five trees are singletons. No body bits are necessary. */
   uint8_t header[16];
   Sink s = {header, 0, 0, NULL};
@@ -41,7 +41,7 @@ static uint8_t *solid(wll_mem *mem, int w, int h, uint32_t x, int mask, size_t *
   memcpy(s.dst, &s.bits, n);
   size_t total = mask ? n + 1 : (26 + n) & ~(size_t)1;
   if (mask && n >= (size_t)w * h) return NULL;
-  uint8_t *file = mask ? malloc(total) : wll_mem_output(mem, total);
+  uint8_t *file = mask ? malloc(total) : qw_output(mem, total);
   if (!file) return NULL;
   if (mask) file[0] = 1;
 #ifndef QUICKWEBP_NO_LOSSLESS

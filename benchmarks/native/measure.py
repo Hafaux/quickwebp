@@ -31,7 +31,7 @@ RUNTIME = [
         for tree in ("src/core", "src/vp8", "src/vp8l")
         for p in sorted(Path(tree).rglob("*.[ch]"))
     ),
-    Path("include/quickwebp/wll.h"),
+    Path("include/quickwebp/quickwebp.h"),
     Path("src/sources.txt"),
     Path("platform/windows/quickwebp.def"),
     Path("bindings/python/bridge.c"),
@@ -54,7 +54,6 @@ FILES = [
             "pins/inputs.sha256",
             "pins/misc.sha256",
             "pins/references.sha256",
-            "patches/apple.patch",
             "measure.py",
             "analyze.py",
             "corpus.py",
@@ -67,7 +66,7 @@ FILES = [
     ],
 ]
 LIBS = [
-    Path(".cache", n + ".dylib") for n in ("stock", "tuned", "previous", "timer")
+    Path(".cache", n + ".dylib") for n in ("stock", "tuned", "timer")
 ] + [Path("benchmarks/native/challengers/target/release/libchallengers.dylib")]
 
 
@@ -175,7 +174,8 @@ def api_encode(c, key, img):
             img[2],
             img[0],
             img[1],
-            mode="compact" if key.startswith("Compact") else "fast",
+            lossless=True,
+            effort=int(key.startswith("Compact")),
         )
     return c.encode(img, True)
 
@@ -225,9 +225,6 @@ def check_encodes(img, files, enc, api, rng):
                 verification(own, img, data, out)
             elif data != files[src]:
                 raise ValueError(f"Different worker output for {k}")
-        elif src == "fast":
-            if data != files["fast"]:
-                raise ValueError(f"{k} differs from the frozen WLL Fast fixture")
         elif data != files.get("z0" if src == "z0mt" else src):
             variants[k] = digest(data)
         verification(ref, img, data, out)

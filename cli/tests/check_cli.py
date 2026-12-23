@@ -15,8 +15,8 @@ import zlib
 from pathlib import Path
 
 TOOL = ""
-LOSSLESS = ("fast", "compact")
-LOSSY = ("lossy", "lossy-compact")
+LOSSLESS = (0, 1, 2)
+LOSSY = (0, 1)
 
 
 def run(*args, stdin=b"", code=0):
@@ -141,44 +141,44 @@ class CliTest(unittest.TestCase):
         if b"PNG enabled" not in run("--version").stdout:
             self.skipTest("this build has no PNG support")
 
-    def to_rgba(self, data, *args):
-        """Send one image through a lossless WebP using only pipes."""
+    def to_rgba(self, data, *args, lossless=True):
+        """Send one image through WebP using only pipes."""
+        if lossless:
+            args = ("--lossless", *args)
         webp = run("encode", *args, "-", "-", stdin=data).stdout
         return run("decode", "-", "-", "--format", "rgba", stdin=webp).stdout
 
     # Pixels
 
-    def test_lossless_modes_keep_every_byte(self):
+    def test_lossless_efforts_keep_every_byte(self):
         for width, height in ((1, 1), (3, 2), (1, 97), (131, 67), (640, 481)):
             data = pixels(width, height)
-            for mode in LOSSLESS:
+            for effort in LOSSLESS:
                 for threads in (0, 1, 16):
-                    with self.subTest(size=(width, height), mode=mode, threads=threads):
+                    with self.subTest(
+                        size=(width, height), effort=effort, threads=threads
+                    ):
                         size = f"{width}x{height}"
-                        args = ("--raw", size, "-m", mode, "-t", threads)
+                        args = ("--raw", size, "-e", effort, "-t", threads)
                         self.assertEqual(self.to_rgba(data, *args), data)
 
-    def test_lossy_modes_keep_alpha(self):
+    def test_lossy_efforts_keep_alpha(self):
         data = pixels(131, 67)
-        for mode in LOSSY:
+        for effort in LOSSY:
             for quality in (0, 75, 100):
-                args = ("--raw", "131x67", "--mode", mode, f"--quality={quality}")
-                out = self.to_rgba(data, *args)
+                args = ("--raw", "131x67", "--effort", effort, f"--quality={quality}")
+                out = self.to_rgba(data, *args, lossless=False)
                 self.assertEqual(out[3::4], data[3::4])
                 self.assertNotEqual(out, data)
 
-    def test_available_modes(self):
+    def test_available_formats(self):
         help_text = run("--help").stdout
-        for mode in LOSSLESS + LOSSY:
-            if mode.encode() + b" " in help_text:
-                continue
-            rejected = run(
-                "encode", "-m", mode, "--raw", "1x1", "-", "-", stdin=b"RGBA", code=2
-            )
+        args = ("--raw", "1x1", "-", "-")
+        if b"--lossless" not in help_text:
+            rejected = run("encode", "-l", *args, stdin=b"RGBA", code=2)
             self.assertIn(b"disabled", rejected.stderr)
-        if b"lossy-only" in help_text:
-            # Never silently change the lossless default to a lossy encode.
-            self.assertIn(b"--mode", run("encode", "-", "-", code=2).stderr)
+        encoded = run("encode", *args, stdin=b"RGBA").stdout
+        self.assertIn(b"VP8 " if b"--quality" in help_text else b"VP8L", encoded)
 
     def test_defaults(self):
         data = pixels(300, 200)
@@ -187,11 +187,15 @@ class CliTest(unittest.TestCase):
         def encode(*args):
             return run("encode", *args, *sizes, stdin=data).stdout
 
-        self.assertEqual(encode(), encode("-m", "fast", "-t", 0))
-        self.assertNotEqual(encode(), encode("-m", "compact"))
-        for mode in LOSSY:
-            self.assertEqual(encode("-m", mode), encode("-m", mode, "-q", 75))
-            self.assertNotEqual(encode("-m", mode), encode("-m", mode, "-q", 76))
+        self.assertEqual(encode(), encode("-q", 75, "-e", 0, "-t", 0))
+        self.assertIn(b"VP8 ", encode("-q", 100))
+        self.assertIn(b"VP8L", encode("-l"))
+        self.assertEqual(encode("-l"), encode("--lossless", "-q", 100))
+        for effort in LOSSY:
+            self.assertEqual(encode("-e", effort), encode("-e", effort, "-q", 75))
+            self.assertNotEqual(encode("-e", effort), encode("-e", effort, "-q", 76))
+
+    # Netpbm
 
     def test_netpbm_input(self):
         data = pixels(5, 3, opaque=True)
@@ -216,7 +220,7 @@ class CliTest(unittest.TestCase):
 
     def test_netpbm_output(self):
         data = pixels(5, 3)
-        webp = run("encode", "--raw", "5x3", "-", "-", stdin=data).stdout
+        webp = run("encode", "--lossless", "--raw", "5x3", "-", "-", stdin=data).stdout
         out = run("decode", "-", "-", "-o", "pam", stdin=webp).stdout
         self.assertEqual(out[-60:], data)
         self.assertEqual(self.to_rgba(out), data)
@@ -227,7 +231,7 @@ class CliTest(unittest.TestCase):
         )
         self.assertFalse(path.exists())
         data = pixels(5, 3, opaque=True)
-        webp = run("encode", "--raw", "5x3", "-", "-", stdin=data).stdout
+        webp = run("encode", "--lossless", "--raw", "5x3", "-", "-", stdin=data).stdout
         run("decode", "-", path, stdin=webp)
         self.assertEqual(path.read_bytes(), b"P6\n5 3\n255\n" + rgb(data))
 
@@ -240,7 +244,7 @@ class CliTest(unittest.TestCase):
             for interlace in (False, True):
                 source = self.write("in.png", rgba_png(width, height, data, interlace))
                 webp, back = self.dir / "a.webp", self.dir / "BACK.PNG"
-                run("encode", "-f", source, webp)
+                run("encode", "-l", "-f", source, webp)
                 run("decode", "-f", webp, back)
                 self.assertEqual(read_png(back.read_bytes()), (width, height, data))
 
@@ -280,7 +284,7 @@ class CliTest(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(self.to_rgba(file), expected)
         deep = make_png(1, 1, 6, 16, [struct.pack(">4H", 0, 257 * 9, 65535, 257 * 77)])
-        result = run("encode", "-", "-", stdin=deep)
+        result = run("encode", "-l", "-", "-", stdin=deep)
         self.assertIn(b"16-bit", result.stderr)
         out = run("decode", "-o", "rgba", "-", "-", stdin=result.stdout).stdout
         self.assertEqual(out, bytes([0, 9, 255, 77]))
@@ -317,7 +321,7 @@ class CliTest(unittest.TestCase):
         data = pixels(5, 3)
         source = self.write("a.rgba", data)
         target = self.write("a.webp", b"keep")
-        args = ("encode", "--raw", "5x3", source, target)
+        args = ("encode", "--lossless", "--raw", "5x3", source, target)
         self.assertIn(b"--force", run(*args, code=1).stderr)
         self.assertEqual(target.read_bytes(), b"keep")
         run(*args, "--force")
@@ -332,8 +336,8 @@ class CliTest(unittest.TestCase):
         source = self.write("проба 🖌.rgba", data)
         compressed = self.dir / "緑の葉.webp"
         output = self.dir / "κουτί.rgba"
-        run("encode", "--raw", "3x5", source, compressed)
-        run("encode", "--raw", "3x5", source, compressed, "--force")
+        run("encode", "--lossless", "--raw", "3x5", source, compressed)
+        run("encode", "--lossless", "--raw", "3x5", source, compressed, "--force")
         self.assertIn(b"3x5", run("info", compressed).stdout)
         run("decode", compressed, output)
         self.assertEqual(output.read_bytes(), data)
@@ -427,10 +431,10 @@ class CliTest(unittest.TestCase):
             ("encode", "--bogus", "a", "b"),
             ("encode", "--format", "pam", "a", "b"),
             ("encode", "--force=1", "a", "b"),
-            ("encode", "a", "b", "--mode"),
-            ("encode", "-m", "Fast", "a", "b"),
-            ("encode", "-q", "80", "a", "b"),
-            ("encode", "-q", "80", "-m", "compact", "a", "b"),
+            ("encode", "a", "b", "--effort"),
+            ("encode", "-e", "fast", "a", "b"),
+            ("encode", "--effort=2", "a", "b"),
+            ("encode", "--lossless", "-e", "3", "a", "b"),
             ("decode", "-q", "80", "a", "b.pam"),
             ("decode", "a", "b"),
             ("decode", "a", "b.jpg"),
@@ -438,13 +442,13 @@ class CliTest(unittest.TestCase):
             ("decode", "-o", "gif", "a", "-"),
         ]
         for value in ("", "-1", "+1", " 1", "1 ", "1.5", "0x1", "1e1", "9" * 40):
-            cases.append(("encode", "-m", "lossy", "-q", value, "a", "b"))
+            cases.append(("encode", "-q", value, "a", "b"))
             cases.append((*good, "-t", value))
             cases.append((*good, "-p", value))
             cases.append(("encode", "-r", value + "x1", "a", "b"))
             cases.append(("encode", "-r", "1x" + value, "a", "b"))
         cases += [
-            ("encode", "-m", "lossy", "-q", "101", "a", "b"),
+            ("encode", "-q", "101", "a", "b"),
             (*good, "-t", "17"),
             (*good, "-p", "0"),
             (*good, "-p", str(16384 * 16384 + 1)),
@@ -497,26 +501,26 @@ class CliTest(unittest.TestCase):
             b"--max-pixels", run("encode", "-r", size, "-", "-", code=1).stderr
         )
         limit = ("-p", 40_000_000)
-        for mode in ("fast", "lossy"):
-            args = ("encode", *limit, "-m", mode, "-r", size, "-", "-")
+        for flags in [("--lossless",), ()]:
+            args = ("encode", *limit, *flags, "-r", size, "-", "-")
             webp = run(*args, stdin=data).stdout
             run("decode", "-o", "rgba", "-", "-", stdin=webp, code=1)
             out = run("decode", *limit, "-o", "rgba", "-", "-", stdin=webp).stdout
             self.assertEqual(len(out), len(data))
             self.assertEqual(out[3::4], data[3::4])
-            self.assertEqual(out == data, mode == "fast")
+            self.assertEqual(out == data, bool(flags))
 
     def test_dimension_limits(self):
         for width, height in ((16384, 1), (1, 16384)):
             data = pixels(width, height)
             size = f"{width}x{height}"
             self.assertEqual(self.to_rgba(data, "-r", size), data)
-            for mode in LOSSY:
-                args = ("encode", "-m", mode, "-r", size, "-", "-")
+            for effort in LOSSY:
+                args = ("encode", "-e", effort, "-r", size, "-", "-")
                 self.assertIn(b"16383", run(*args, stdin=data, code=1).stderr)
         data = pixels(16383, 1)
-        for mode in LOSSY:
-            out = self.to_rgba(data, "-r", "16383x1", "-m", mode)
+        for effort in LOSSY:
+            out = self.to_rgba(data, "-r", "16383x1", "-e", effort, lossless=False)
             self.assertEqual(out[3::4], data[3::4])
 
     def test_bad_images(self):
@@ -567,14 +571,13 @@ class CliTest(unittest.TestCase):
     def test_info(self):
         data = pixels(131, 67)
         opaque = pixels(131, 67, opaque=True)
-        for mode in LOSSLESS + LOSSY:
+        for kind, flags in [("lossless", ("--lossless",)), ("lossy", ())]:
             for file, alpha in ((data, "alpha"), (opaque, "opaque")):
                 path = self.dir / "a.webp"
-                args = ("-f", "-r", "131x67", "-m", mode, "-v", "-", path)
+                args = ("-f", "-r", "131x67", *flags, "-v", "-", path)
                 summary = run("encode", *args, stdin=file).stderr.decode()
                 size = path.stat().st_size
-                self.assertIn(f"131x67, {mode}, {size} bytes", summary)
-                kind = "lossless" if mode in LOSSLESS else "lossy"
+                self.assertIn(f"131x67, {kind}, {size} bytes", summary)
                 expected = f"{path}: 131x67, {kind}, {alpha}, {size} bytes"
                 self.assertEqual(run("info", path).stdout.decode().rstrip(), expected)
         # One bad file does not stop the others.

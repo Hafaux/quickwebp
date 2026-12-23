@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0
  * PNG input and output through libpng, when the build has it. */
 #include "cli.h"
+#include "quickwebp.h"
 
 #include <string.h>
 
@@ -119,6 +120,11 @@ int read_png(const char* path, const Buffer* file, uint64_t max_pixels,
     png_destroy_read_struct(&png, &info, NULL);
     return 0;
   }
+#ifdef PNG_SET_USER_LIMITS_SUPPORTED
+  png_set_user_limits(png, QW_MAX_DIMENSION, QW_MAX_DIMENSION);
+  png_set_chunk_cache_max(png, 16);
+  png_set_chunk_malloc_max(png, 1u << 20);
+#endif
   png_set_read_fn(png, &context, read_bytes);
   const int ok = read_pixels(png, info, path, max_pixels, image);
   png_destroy_read_struct(&png, &info, NULL);

@@ -23,7 +23,7 @@ def package(prefix: Path, png: Path, platform: str, dest: Path) -> Path:
     expected = [
         "bin/quickwebp",
         f"lib/libquickwebp.{suffix}",
-        "include/quickwebp/wll.h",
+        "include/quickwebp/quickwebp.h",
         "lib/cmake/QuickWebP/QuickWebPConfig.cmake",
         "lib/cmake/QuickWebP/QuickWebPConfigVersion.cmake",
         "lib/cmake/QuickWebP/QuickWebPTargets.cmake",
@@ -91,19 +91,19 @@ bin/quickwebp encode input.png image.webp
 bin/quickwebp decode image.webp output.png
 ```
 
-See [command options](CLI.md) for all formats, presets and limits.
+See [command options](CLI.md) for formats, quality, effort and limits.
 
 ## C and CMake
 
 Point `CMAKE_PREFIX_PATH` at this directory and use
 `find_package(QuickWebP CONFIG REQUIRED)`. Link `QuickWebP::quickwebp`. See
-[the example](tests/check_link.c) and the [header](include/quickwebp/wll.h).
+[the example](tests/check_link.c) and the [header](include/quickwebp/quickwebp.h).
 
 ## Python
 
-Use Python 3.10 or later from this directory. The separate wheel supports
-installation into a virtual environment. Run the included checks here with
-no extra Python packages.
+Run the included checks from this directory with Python 3.10 or later.
+They require no extra packages. To install QuickWebP in a virtual environment,
+download the separate Python package for your system.
 
 ```sh
 python3 tests/check_codec.py

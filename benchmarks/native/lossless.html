@@ -51,7 +51,6 @@ summary {cursor:pointer;width:fit-content;color:var(--ink)}
 <option value="Fast">Encode · Fast</option>
 <option value="Compact">Encode · Compact</option>
 <option value="Decode">Decode · All five sources</option>
-<option value="fast">Decode · WLL Fast</option>
 <option value="z0">Decode · libwebp level 0</option>
 <option value="z6">Decode · libwebp level 6</option>
 <option value="zen">Decode · zenwebp</option>
@@ -107,22 +106,21 @@ function draw(){
     const files=controls.bytes, level=op==="Fast"?0:6;
     add("Working tree",op,a.after_bytes,true);
     add("Baseline",op,a.before_bytes);
-    add("WLL","Fast",files.fast);
     add("libwebp","Level "+level,files["z"+level]);
     finding="Compared with the baseline, the total for "+op+" was "+change(a.after_bytes,a.before_bytes)+".";
     note="Compared with libwebp level "+level+", the total was "+change(a.after_bytes,files["z"+level])+". One MB is 1,000,000 bytes.";
   }else{
     const values=saving?controls.encode:controls.external_decode;
     const prefix=saving?op:"Quick", field=view===cpu?"cpu_ms":"wall_ms";
-    const name=saving?"WLL Fast":"WPD", ref=values[saving?name:"WPD 1"][field];
+    const name=saving?"libwebp z0":"WPD", ref=values[saving?name:"WPD 1"][field];
     const serial=values[prefix+" 1"][field];
     add("Working tree","One worker",serial,true);
     add(name,"One worker",ref);
     const unit=view===cpu?"CPU time":"elapsed time";
     finding="With one worker each, QuickWebP "+unit+" was "+change(serial,ref)+" compared with "+name+".";
-    note=saving?"File sizes vary by preset.":"Both decoders opened identical files from five encoders.";
+    note=saving?"File sizes vary by preset.":"Both decoders opened identical files from four encoders.";
   }
-  id("count").textContent=op==="Decode"?"14,105 files":saving?"2,821 originals":"2,821 files";
+  id("count").textContent=op==="Decode"?"11,284 files":saving?"2,821 originals":"2,821 files";
   id("unit").textContent=view===size?"File size":view===cpu?"CPU time":"Elapsed time";
   const max=Math.max(...rows.map(r=>r.value));
   id("bars").replaceChildren(...rows.map(row=>{

@@ -20,12 +20,12 @@ WRITE = (
     "Fast auto",
     "Compact 1",
     "Compact auto",
-    "WLL Fast",
+    "libwebp z0",
     "image-webp",
 )
 READ = ("Quick 1", "Quick 2", "Quick auto", "WPD 1", "WPD 2", "WPD auto", "libwebp")
 # The full run includes matched single-worker controls for both operations.
-FULL_WRITE = ("Fast 1", "Fast auto", "Compact 1", "Compact auto", "WLL Fast")
+FULL_WRITE = ("Fast 1", "Fast auto", "Compact 1", "Compact auto", "libwebp z0")
 FULL_READ = ("Quick 1", "Quick auto", "WPD 1", "WPD auto")
 vp, i, n, u64 = C.c_void_p, C.c_int, C.c_size_t, C.c_uint64
 
@@ -229,7 +229,7 @@ if __name__ == "__main__":
     p.add_argument(
         "--full",
         action="store_true",
-        help="Compare with WLL Fast and WPD on all 2,821 originals",
+        help="Compare with libwebp z0 and WPD on all 2,821 originals",
     )
     args = p.parse_args()
     run(args.smoke, args.full)

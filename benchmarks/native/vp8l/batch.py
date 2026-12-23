@@ -20,8 +20,6 @@ ENCODE = (
     "Fast auto",
     "Compact 1",
     "Compact auto",
-    "Previous",
-    "WLL Fast",
     "libwebp z0",
     "libwebp z0 MT",
     "libwebp z6",
@@ -32,12 +30,10 @@ DECODE = (
     "Quick 1",
     "Quick 2",
     "Quick auto",
-    "Previous",
     "WPD 1",
     "WPD 2",
     "WPD auto",
     "ImageIO",
-    "WLL",
     "libwebp",
     "zenwebp",
     "image-webp",
@@ -185,7 +181,7 @@ def summarize(rows, folder):
             rivals = [
                 k
                 for k in med
-                if k not in ours and not k.startswith("Compact ") and k != "Previous"
+                if k not in ours and not k.startswith("Compact ")
             ]
             quickest = min(ours, key=med.get)
             best = min(rivals, key=med.get)

@@ -27,7 +27,7 @@ int qw_import_mapped(const uint8_t *rgba, size_t stride, int width, int height,
                                                 y, u, v, a, table);
 }
 
-wll_status qw_analyze(wll_mem *mem, int workers, const uint8_t *y,
+qw_status qw_analyze(qw_workspace *mem, int workers, const uint8_t *y,
                       const uint8_t *u, const uint8_t *v, int width, int height,
                       int quality, qw_settings *settings, qw_choice *blocks) {
   return qw_analyze_impl[qw_x86_level()](mem, workers, y, u, v, width, height,

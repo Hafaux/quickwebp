@@ -23,7 +23,7 @@ static uint8_t mask[W * H];
 #endif
 static size_t position;
 static qw_frame frame;
-static wll_mem mem;
+static qw_workspace mem;
 
 static void put(unsigned value, int bits) {
   for (int i = 0; i < bits; ++i, ++position) {
@@ -68,13 +68,13 @@ static void check(void) {
     mem.skip_optional = path == 2;
 #ifndef QUICKWEBP_NO_LOSSLESS
     memset(actual, 0xd7, sizeof(actual));
-    assert(qw_vp8l_read(&mem, workers, &frame, actual, STRIDE) == WLL_OK);
+    assert(qw_vp8l_read(&mem, workers, &frame, actual, STRIDE) == QW_OK);
     assert(!memcmp(expected, actual, sizeof(actual)));
 #endif
 #ifndef QUICKWEBP_NO_LOSSY
     memset(mask, 0xc3, sizeof(mask));
     assert(qw_vp8l_mask(&mem, workers, input + 5, frame.size - 5, mask, frame.width,
-                        frame.height) == WLL_OK);
+                        frame.height) == QW_OK);
     for (int y = 0; y < frame.height; ++y)
       for (int x = 0; x < frame.width; ++x)
         assert(mask[y * frame.width + x] == pixel(x, y)[1]);
@@ -88,12 +88,12 @@ static void check(void) {
  * optional lookup table must leave the required decoder operational. */
 static void bounded_mask(void) {
 #ifndef QUICKWEBP_NO_LOSSY
-  wll_mem small;
-  wll_mem_init(&small, 0);
+  qw_workspace small;
+  qw_workspace_init(&small, 0);
   small.budget = 8192;
   memset(mask, 0x4f, sizeof(mask));
   assert(qw_vp8l_mask(&small, 3, input + 5, frame.size - 5, mask, frame.width,
-                      frame.height) == WLL_OK);
+                      frame.height) == QW_OK);
   assert(!small.allocated && !small.exceeded);
   for (int y = 0; y < frame.height; ++y)
     for (int x = 0; x < frame.width; ++x)
@@ -101,7 +101,7 @@ static void bounded_mask(void) {
 #endif
 }
 
-static void expect_error(wll_status status) {
+static void expect_error(qw_status status) {
 #ifndef QUICKWEBP_NO_LOSSLESS
   assert(qw_vp8l_read(&mem, 16, &frame, actual, STRIDE) == status);
 #endif
@@ -112,7 +112,7 @@ static void expect_error(wll_status status) {
   assert(mem.cached == mem.allocated);
 }
 
-static void reject(void) { expect_error(WLL_ERR_INVALID_DATA); }
+static void reject(void) { expect_error(QW_ERR_INVALID_DATA); }
 
 /* Simple four-bit prefix tree for the lengths 0 to 15. */
 static void normal(const uint8_t *lengths, int n) {
@@ -475,15 +475,15 @@ static void deep_trees(void) {
   frame.size--;
   reject();
   frame.size++;
-  wll_mem_release(&mem);
+  qw_workspace_clear(&mem);
   mem.budget = 1;
-  expect_error(WLL_ERR_LIMIT);
+  expect_error(QW_ERR_LIMIT);
   assert(mem.exceeded && !mem.allocated);
   mem.exceeded = 0;
   mem.budget = sizeof(expected) + 16384; /* Enough for mandatory buffers only. */
   check();
-  wll_mem_release(&mem);
-  mem.budget = WLL_DEFAULT_MAX_WORKSPACE_BYTES;
+  qw_workspace_clear(&mem);
+  mem.budget = QW_DEFAULT_MAX_WORKSPACE_BYTES;
 }
 
 static void palette(void) {
@@ -565,7 +565,7 @@ static void many_groups(void) {
     int workers = path ? 16 : 1;
     mem.skip_optional = path == 2;
 #ifndef QUICKWEBP_NO_LOSSLESS
-    assert(qw_vp8l_read(&mem, workers, &frame, out, WIDTH * 4) == WLL_OK);
+    assert(qw_vp8l_read(&mem, workers, &frame, out, WIDTH * 4) == QW_OK);
 #endif
     for (int y = 0; y < HEIGHT; ++y) {
       for (int x = 0; x < WIDTH; ++x) {
@@ -583,7 +583,7 @@ static void many_groups(void) {
 #ifndef QUICKWEBP_NO_LOSSY
     uint8_t *alpha = out + WIDTH * HEIGHT;
     assert(qw_vp8l_mask(&mem, workers, input + 5, frame.size - 5, alpha, WIDTH, HEIGHT) ==
-           WLL_OK);
+           QW_OK);
     assert(!memcmp(out, alpha, WIDTH * HEIGHT));
 #endif
     assert(mem.cached == mem.allocated);
@@ -591,11 +591,11 @@ static void many_groups(void) {
   mem.skip_optional = 0;
   --frame.size;
 #ifndef QUICKWEBP_NO_LOSSLESS
-  assert(qw_vp8l_read(&mem, 16, &frame, out, WIDTH * 4) == WLL_ERR_INVALID_DATA);
+  assert(qw_vp8l_read(&mem, 16, &frame, out, WIDTH * 4) == QW_ERR_INVALID_DATA);
 #endif
 #ifndef QUICKWEBP_NO_LOSSY
   assert(qw_vp8l_mask(&mem, 16, input + 5, frame.size - 5, out, WIDTH, HEIGHT) ==
-         WLL_ERR_INVALID_DATA);
+         QW_ERR_INVALID_DATA);
 #endif
   free(out);
 }
@@ -835,8 +835,8 @@ static void malformed(void) {
 }
 
 int main(void) {
-  wll_mem_init(&mem, 4 << 20);
-  mem.budget = WLL_DEFAULT_MAX_WORKSPACE_BYTES;
+  qw_workspace_init(&mem, 4 << 20);
+  mem.budget = QW_DEFAULT_MAX_WORKSPACE_BYTES;
   cutout();
   deep_trees();
   packed_lengths();
@@ -869,7 +869,7 @@ int main(void) {
   predict(-1, W, H, 1, 0);
   predict(-1, W, H, 1, 3);
   malformed();
-  wll_mem_release(&mem);
+  qw_workspace_clear(&mem);
   assert(!mem.allocated);
   puts("Verified VP8L syntax, reconstruction and memory limits.");
   return 0;

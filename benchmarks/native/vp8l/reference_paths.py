@@ -30,7 +30,7 @@ def manifest(output):
     if len(records) != 64 * 7:
         raise ValueError("Incomplete development corpus")
     memory.prepare()
-    for kind in ["fast", "z6"]:
+    for kind in ["z0", "z6"]:
         records.append(
             (memory.w, memory.h, memory.folder / "rgba", memory.folder / kind)
         )

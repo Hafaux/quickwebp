@@ -9,7 +9,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-import default_compat
+import api_checks
 import group_cases
 import noise
 import periods
@@ -46,10 +46,9 @@ def fixtures(seed, with_diagnostics):
 
 def sample(lib, seed, with_diagnostics):
     instrumented = bench.library(str(lib.resolve().with_suffix("")))
-    print(seed, "legacy", default_compat.check(instrumented, seed), flush=True)
+    print(seed, "lossless", api_checks.check(instrumented, seed), flush=True)
     print(seed, "transforms", transform_cases.check(instrumented)[0], flush=True)
     print(seed, "groups", group_cases.check(instrumented)[0], flush=True)
-    fast = bench.Codec(bench.stock, 0)
     quick = bench.Codec(bench.tuned, 0, 1)
     reference = bench.Codec(bench.stock, 1)
     workers = (1, 2, 0)
@@ -63,8 +62,8 @@ def sample(lib, seed, with_diagnostics):
     for i, (name, img, streams) in enumerate(fixtures(seed, with_diagnostics)):
         key = workers[(i + seed) % 3]
         out = ctypes.create_string_buffer(len(img[2]))
-        if "fast" not in streams:
-            streams["fast"] = fast.encode(img, True)
+        if "z0" not in streams and max(img[:2]) < 16384:
+            streams["z0"] = reference.encode(img, True)
         streams["quick_fast"] = quick.encode(img, True)
         if codecs[0, key].encode(img, True) != streams["quick_fast"]:
             raise ValueError(f"{name} bitstream")
@@ -105,7 +104,7 @@ def summarize(lib, data, seeds, with_diagnostics):
     item = dict(
         seeds=seeds,
         diagnostics=with_diagnostics,
-        legacy=True,
+        lossless_api=True,
         transform_orders=65,
         totals=report["totals"],
         files=files,

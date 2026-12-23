@@ -478,17 +478,17 @@ static void fast_strips(void *opaque, size_t task) {
   }
 }
 
-wll_status qw_vp8l_write(wll_mem *mem, int workers, int level, const uint8_t *rgba, int width,
+qw_status qw_vp8l_write(qw_workspace *mem, int workers, int level, const uint8_t *rgba, int width,
                          int height, size_t stride, uint8_t **out, size_t *out_size) {
   uint32_t first_pixel = read_pixel(rgba);
   if (one_colour(rgba, width, height, stride, first_pixel)) {
     *out = solid(mem, width, height, first_pixel, 0, out_size);
-    return *out ? WLL_OK : WLL_ERR_OUT_OF_MEMORY;
+    return *out ? QW_OK : QW_ERR_OUT_OF_MEMORY;
   }
-  if (level != WLL_LEVEL_FAST) {
-    int success = compact(mem, workers, level == WLL_LEVEL_HIGH, rgba, width, height, stride,
+  if (level != 0) {
+    int success = compact(mem, workers, level == 2, rgba, width, height, stride,
                           out, out_size);
-    return success ? WLL_OK : WLL_ERR_OUT_OF_MEMORY;
+    return success ? QW_OK : QW_ERR_OUT_OF_MEMORY;
   }
   int pixels = width * height;
   int bits = 4;
@@ -496,7 +496,7 @@ wll_status qw_vp8l_write(wll_mem *mem, int workers, int level, const uint8_t *rg
   int rows = (height + block - 1) >> bits, cols = (width + block - 1) >> bits;
   int count = qw_min(rows, qw_min(MAX_STRIPS, qw_max(1, pixels / 40000)));
   int split = pixels >= 32768;
-  uint8_t *regions = split ? wll_mem_calloc(mem, (size_t)rows * cols, 1) : NULL;
+  uint8_t *regions = split ? qw_scratch_zero(mem, (size_t)rows * cols, 1) : NULL;
   int symbols = split ? CACHE * 2 : CACHE;
   int mode = fast_mode(rgba, width, height, stride);
   Layout fmt = {.width = width,
@@ -510,10 +510,10 @@ wll_status qw_vp8l_write(wll_mem *mem, int workers, int level, const uint8_t *rg
                 .blocks = rows * cols,
                 .regions = regions};
   int jobs = qw_workers(workers, count, 1);
-  Strip *strips = wll_mem_calloc(mem, count, sizeof(Strip));
-  uint32_t *hist = wll_mem_calloc(mem, (size_t)count * symbols, sizeof(*hist));
-  uint32_t *p = wll_mem_alloc(mem, (size_t)pixels * sizeof(*p));
-  Command *events = wll_mem_alloc(mem, (size_t)(pixels / 3 + count) * sizeof(*events));
+  Strip *strips = qw_scratch_zero(mem, count, sizeof(Strip));
+  uint32_t *hist = qw_scratch_zero(mem, (size_t)count * symbols, sizeof(*hist));
+  uint32_t *p = qw_scratch(mem, (size_t)pixels * sizeof(*p));
+  Command *events = qw_scratch(mem, (size_t)(pixels / 3 + count) * sizeof(*events));
   int ok = 0;
   if (!strips || !hist || !p || !events || (split && !regions)) goto done;
   FastWork work = {.count = count,
@@ -543,12 +543,12 @@ wll_status qw_vp8l_write(wll_mem *mem, int workers, int level, const uint8_t *rg
   }
   ok = emit(mem, &fmt, p, strips, count, jobs, out, out_size);
 done:
-  wll_mem_free(mem, regions);
-  wll_mem_free(mem, events);
-  wll_mem_free(mem, p);
-  wll_mem_free(mem, hist);
-  wll_mem_free(mem, strips);
-  return ok ? WLL_OK : WLL_ERR_OUT_OF_MEMORY;
+  qw_drop(mem, regions);
+  qw_drop(mem, events);
+  qw_drop(mem, p);
+  qw_drop(mem, hist);
+  qw_drop(mem, strips);
+  return ok ? QW_OK : QW_ERR_OUT_OF_MEMORY;
 }
 
 #endif

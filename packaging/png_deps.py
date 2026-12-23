@@ -67,6 +67,8 @@ def main() -> None:
         cc = toolchain / "x86_64-w64-mingw32-clang"
         flags += [
             "-DCMAKE_SYSTEM_NAME=Windows",
+            "-DCMAKE_C_FLAGS=-fstack-protector-strong -mguard=cf",
+            "-DCMAKE_CXX_FLAGS=-fstack-protector-strong -mguard=cf",
             "-DCMAKE_SYSTEM_PROCESSOR=x86_64",
             f"-DCMAKE_C_COMPILER={cc}",
             f"-DCMAKE_CXX_COMPILER={cc}++",

@@ -6,7 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "wll.h"
+#include "quickwebp.h"
 #ifdef WITH_REFERENCE
 #include <webp/decode.h>
 #endif
@@ -56,28 +56,20 @@ int LLVMFuzzerTestOneInput(const uint8_t* recipe, size_t size) {
     }
   }
 
-  wll_encoder* enc = wll_encoder_new();
-  wll_decoder* dec = wll_decoder_new();
+  qw_encoder* enc = qw_encoder_new();
+  qw_decoder* dec = qw_decoder_new();
   assert(enc && dec);
   const int threads = (control[8] & 4) ? 1 : 0;
-  assert(wll_encoder_set_threads(enc, threads) == WLL_OK);
-  assert(wll_decoder_set_threads(dec, threads) == WLL_OK);
+  assert(qw_encoder_set_threads(enc, threads) == QW_OK);
+  assert(qw_decoder_set_threads(dec, threads) == QW_OK);
   uint8_t* data = NULL;
   size_t n = 0;
-  if (mode < 2) {
-    assert(wll_encoder_set_level(enc, mode ? WLL_LEVEL_COMPACT : WLL_LEVEL_FAST)
-           == WLL_OK);
-    assert(wll_encoder_encode(enc, src, w, h, pitch, &data, &n) == WLL_OK);
-  } else {
-    const wll_status status =
-        (mode == 2 ? wll_encoder_encode_lossy : wll_encoder_encode_lossy_compact)(
-            enc, src, w, h, pitch, quality, &data, &n);
-    assert(status == WLL_OK);
-  }
+  const qw_encode_options options = {mode < 2, quality, mode & 1};
+  assert(qw_encoder_encode(enc, src, w, h, pitch, &options, &data, &n) == QW_OK);
   int width, height;
-  assert(wll_get_info(data, n, &width, &height) == WLL_OK);
+  assert(qw_get_info(data, n, &width, &height) == QW_OK);
   assert(w == width && h == height);
-  assert(wll_decoder_decode(dec, data, n, dst, w, h, stride) == WLL_OK);
+  assert(qw_decoder_decode(dec, data, n, dst, w, h, stride) == QW_OK);
   for (size_t i = 0; i < start; ++i) assert(output[i] == 0x33);
   for (int y = 0; y < h; ++y) {
     if (mode < 2) assert(!memcmp(src + y * pitch, dst + y * stride, row));
@@ -92,9 +84,9 @@ int LLVMFuzzerTestOneInput(const uint8_t* recipe, size_t size) {
     assert(!memcmp(dst + stride * y, ref + row * y, row));
   WebPFree(ref);
 #endif
-  wll_free(data);
-  wll_decoder_free(dec);
-  wll_encoder_free(enc);
+  qw_free(data);
+  qw_decoder_free(dec);
+  qw_encoder_free(enc);
   free(output);
   free(input);
   return 0;

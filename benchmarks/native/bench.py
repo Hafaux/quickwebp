@@ -7,8 +7,6 @@ from pathlib import Path
 from PIL import Image
 
 ptr, integer, size = C.c_void_p, C.c_int, C.c_size_t
-# The frozen .fast files belong to WLL. Keep independent Fast output in
-# its own slot alongside Compact, even if a particular image happens to match.
 QUICK_MODES = {"quick_fast": 0, "compact": 1}
 WORKERS = (1, 2, 0)
 
@@ -102,12 +100,10 @@ def checked_encode(image, workers, label):
 def codecs(extra=False):
     enc, dec = (
         {
-            "WLL Fast": Codec(stock, 0),
             **quick_encoders(),
             "libwebp z0": Codec(stock, 1),
         },
         {
-            "WLL": Codec(stock, 0),
             "WPD 1": Codec(stock, 2),
             "WPD auto": Codec(stock, 2, 0),
             "WPD 2": Codec(stock, 2, 2),

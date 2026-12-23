@@ -28,7 +28,7 @@ static int repeated_rows(const uint8_t *rgba, int width, int height, size_t stri
   }
   if (k > limit) return height;
 
-  uint16_t prefix[WLL_MAX_DIMENSION];
+  uint16_t prefix[QW_MAX_DIMENSION];
   prefix[0] = 0;
   int matched = 0;
   size_t row = (size_t)width * 4, centre = (width / 2) * 4;
@@ -152,7 +152,7 @@ static void fixed_strips(void *opaque, size_t task) {
 
 /* A fixed transform suffices for indexed images and repeating textures.
  * For a period, materialize just its first copy and the seam pixel. */
-static int fixed_image(wll_mem *mem, int workers, const uint8_t *rgba, int width, int height,
+static int fixed_image(qw_workspace *mem, int workers, const uint8_t *rgba, int width, int height,
                        int seed_rows, size_t stride, const Palette *pal, uint8_t **out,
                        size_t *size) {
   int pitch = pal ? (width * pal->bits + 7) >> 3 : width;
@@ -177,7 +177,7 @@ static int fixed_image(wll_mem *mem, int workers, const uint8_t *rgba, int width
     fmt.columns = (pitch + 7) >> 3;
     fmt.blocks = bands * fmt.columns;
     fmt.groups = 16;
-    map = wll_mem_alloc(mem, fmt.blocks);
+    map = qw_scratch(mem, fmt.blocks);
     if (!map) return 0;
     fmt.regions = map;
   }
@@ -185,12 +185,12 @@ static int fixed_image(wll_mem *mem, int workers, const uint8_t *rgba, int width
       qw_min(bands, qw_min(MAX_STRIPS, qw_max(1, pixels / (dense ? 50000 : 32000))));
   int jobs = qw_workers(workers, count, 1);
   int bits = pixels < 8192 ? 10 : 14;
-  Strip *strips = wll_mem_calloc(mem, count, sizeof(Strip));
-  uint32_t *hist = wll_mem_calloc(mem, (size_t)count * CACHE * fmt.groups, sizeof(*hist));
-  uint32_t *dict = dense ? NULL : wll_mem_alloc(mem, ((size_t)jobs * sizeof(*dict)) << bits);
-  uint32_t *p = wll_mem_alloc(mem, (size_t)(pixels + !pal) * sizeof(*p));
+  Strip *strips = qw_scratch_zero(mem, count, sizeof(Strip));
+  uint32_t *hist = qw_scratch_zero(mem, (size_t)count * CACHE * fmt.groups, sizeof(*hist));
+  uint32_t *dict = dense ? NULL : qw_scratch(mem, ((size_t)jobs * sizeof(*dict)) << bits);
+  uint32_t *p = qw_scratch(mem, (size_t)(pixels + !pal) * sizeof(*p));
   int tail = ((height - seed_rows) * pitch + 4095) / 4096;
-  Command *events = wll_mem_alloc(mem, (size_t)(pixels / 3 + count + tail) * sizeof(*events));
+  Command *events = qw_scratch(mem, (size_t)(pixels / 3 + count + tail) * sizeof(*events));
   int ok = 0;
   if (!strips || !hist || !p || !events || (!dense && !dict)) goto done;
   FixedWork work = {.count = count,
@@ -229,12 +229,12 @@ static int fixed_image(wll_mem *mem, int workers, const uint8_t *rgba, int width
   trim_groups(&fmt);
   ok = emit(mem, &fmt, p, strips, count, jobs, out, size);
 done:
-  wll_mem_free(mem, map);
-  wll_mem_free(mem, dict);
-  wll_mem_free(mem, events);
-  wll_mem_free(mem, p);
-  wll_mem_free(mem, hist);
-  wll_mem_free(mem, strips);
+  qw_drop(mem, map);
+  qw_drop(mem, dict);
+  qw_drop(mem, events);
+  qw_drop(mem, p);
+  qw_drop(mem, hist);
+  qw_drop(mem, strips);
   return ok;
 }
 
@@ -460,7 +460,7 @@ static void source_strips(void *opaque, size_t task) {
   }
 }
 
-static int adaptive(wll_mem *mem, int workers, Survey options, const uint8_t *rgba, int w,
+static int adaptive(qw_workspace *mem, int workers, Survey options, const uint8_t *rgba, int w,
                     int h, size_t stride, uint8_t **out, size_t *size) {
   int pixels = w * h;
   uint16_t *alpha_symbols = NULL;
@@ -477,13 +477,13 @@ static int adaptive(wll_mem *mem, int workers, Survey options, const uint8_t *rg
   int jobs = qw_workers(workers, count, 1);
   int step = 1;
   int target = qw_min(high ? 11 : 8, 1 + pixels / 24000);
-  Strip *strips = wll_mem_calloc(mem, count, sizeof(Strip));
-  uint32_t *p = wll_mem_alloc(mem, (size_t)pixels * sizeof(*p));
+  Strip *strips = qw_scratch_zero(mem, count, sizeof(Strip));
+  uint32_t *p = qw_scratch(mem, (size_t)pixels * sizeof(*p));
   Command *events = NULL;
   uint32_t *dict = NULL;
-  Feature *features = raw ? NULL : wll_mem_alloc(mem, (size_t)n * sizeof(Feature));
-  uint8_t *modes = raw ? NULL : wll_mem_alloc(mem, (size_t)n * 2);
-  uint32_t *coeff = local ? wll_mem_calloc(mem, n, sizeof(*coeff)) : NULL;
+  Feature *features = raw ? NULL : qw_scratch(mem, (size_t)n * sizeof(Feature));
+  uint8_t *modes = raw ? NULL : qw_scratch(mem, (size_t)n * 2);
+  uint32_t *coeff = local ? qw_scratch_zero(mem, n, sizeof(*coeff)) : NULL;
   uint32_t *hist = NULL;
   int ok = 0;
   if (!strips || !p || (!raw && (!features || !modes)) || (local && !coeff)) goto done;
@@ -540,7 +540,7 @@ static int adaptive(wll_mem *mem, int workers, Survey options, const uint8_t *rg
     fmt.packed = !raw;
     if (fmt.packed && (seen >> 24)) {
       fmt.alpha_symbols = alpha_symbols =
-          wll_mem_alloc(mem, (size_t)pixels * sizeof(*alpha_symbols));
+          qw_scratch(mem, (size_t)pixels * sizeof(*alpha_symbols));
       if (!alpha_symbols) goto done;
     }
   }
@@ -551,11 +551,11 @@ static int adaptive(wll_mem *mem, int workers, Survey options, const uint8_t *rg
    * least three pixels. A cache hit now fits in a literal symbol. */
   size_t records = (size_t)(pixels / divisor + count);
   size_t additional = fmt.packed && search ? (size_t)pixels * sizeof(*p) : 0;
-  events = wll_mem_alloc(mem, records * sizeof(*events) + additional);
-  if (search) dict = wll_mem_alloc(mem, ((size_t)jobs * sizeof(*dict)) << hash_bits);
+  events = qw_scratch(mem, records * sizeof(*events) + additional);
+  if (search) dict = qw_scratch(mem, ((size_t)jobs * sizeof(*dict)) << hash_bits);
   if (!events || (search && !dict)) goto done;
   int symbols = (CACHE + slots(&fmt)) * fmt.groups;
-  hist = wll_mem_calloc(mem, (size_t)count * symbols, sizeof(*hist));
+  hist = qw_scratch_zero(mem, (size_t)count * symbols, sizeof(*hist));
   if (!hist) goto done;
   uint32_t *symbols_out = additional ? (uint32_t *)(events + records) : NULL;
   CounterWork counts = {.count = count,
@@ -581,22 +581,22 @@ static int adaptive(wll_mem *mem, int workers, Survey options, const uint8_t *rg
   trim_groups(&fmt);
   ok = emit(mem, &fmt, symbols_out ? symbols_out : p, strips, count, jobs, out, size);
 done:
-  wll_mem_free(mem, dict);
-  wll_mem_free(mem, hist);
-  wll_mem_free(mem, alpha_symbols);
-  wll_mem_free(mem, coeff);
-  wll_mem_free(mem, modes);
-  wll_mem_free(mem, features);
-  wll_mem_free(mem, events);
-  wll_mem_free(mem, p);
-  wll_mem_free(mem, strips);
+  qw_drop(mem, dict);
+  qw_drop(mem, hist);
+  qw_drop(mem, alpha_symbols);
+  qw_drop(mem, coeff);
+  qw_drop(mem, modes);
+  qw_drop(mem, features);
+  qw_drop(mem, events);
+  qw_drop(mem, p);
+  qw_drop(mem, strips);
   return ok;
 }
 
 /* High effort compares actual bit counts, including every map and prefix
  * table. Only the final parse writes pixels. Its output can therefore go
  * straight into a caller-owned buffer of exactly the requested size. */
-static int compact(wll_mem *mem, int workers, int high, const uint8_t *rgba, int width,
+static int compact(qw_workspace *mem, int workers, int high, const uint8_t *rgba, int width,
                    int height, size_t stride, uint8_t **out, size_t *size) {
   int rows = repeated_rows(rgba, width, height, stride, width);
   Palette pal;

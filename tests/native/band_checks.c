@@ -1,14 +1,13 @@
 /* Force copies to cross the boundaries between independently encoded bands.
  * Generate valid input by undoing the Fast predictor on a chosen sequence
- * of residuals. The one-worker encoder is the unpartitioned byte oracle.
- * A separate check against WLL Fast covers the external corpus. */
+ * of residuals. The one-worker encoder is the unpartitioned byte oracle. */
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#include "wll.h"
+#include "quickwebp.h"
 
 static uint32_t mix32(uint32_t x) {
   x ^= x >> 16;
@@ -96,7 +95,7 @@ static void build(uint8_t* image, size_t stride, int w, int h, unsigned kind,
 }
 
 static unsigned checks, images;
-static void check(wll_encoder* enc, wll_decoder* dec, int w, int h,
+static void check(qw_encoder* enc, qw_decoder* dec, int w, int h,
                   unsigned kind, unsigned offset) {
   const size_t row = 4u * w, stride = row + offset % 31, lead = offset % 13 + 1;
   uint8_t* scratch = malloc(lead + (h - 1) * stride + row);
@@ -110,8 +109,8 @@ static void check(wll_encoder* enc, wll_decoder* dec, int w, int h,
   for (unsigned i = 0; i < sizeof(threads) / sizeof(threads[0]); ++i) {
     uint8_t* file = NULL;
     size_t size = 0;
-    assert(!wll_encoder_set_threads(enc, threads[i]));
-    assert(!wll_encoder_encode(enc, input, w, h, stride, &file, &size));
+    assert(!qw_encoder_set_threads(enc, threads[i]));
+    assert(!qw_encoder_encode(enc, input, w, h, stride, &(qw_encode_options){1, 75, 0}, &file, &size));
     if (!i) {
       first = file;
       len = size;
@@ -121,24 +120,23 @@ static void check(wll_encoder* enc, wll_decoder* dec, int w, int h,
                 w, h, kind, offset, threads[i]);
         abort();
       }
-      wll_free(file);
+      qw_free(file);
       ++checks;
     }
   }
-  assert(!wll_decoder_decode(dec, first, len, pixels, w, h, row));
+  assert(!qw_decoder_decode(dec, first, len, pixels, w, h, row));
   for (int y = 0; y < h; ++y)
     assert(!memcmp(input + stride * y, pixels + row * y, row));
-  wll_free(first);
+  qw_free(first);
   free(scratch);
   free(pixels);
   ++images;
 }
 
 int main(void) {
-  wll_encoder* enc = wll_encoder_new();
-  wll_decoder* dec = wll_decoder_new();
+  qw_encoder* enc = qw_encoder_new();
+  qw_decoder* dec = qw_decoder_new();
   assert(enc && dec);
-  assert(!wll_encoder_set_level(enc, WLL_LEVEL_FAST));
   for (unsigned offset = 0; offset < 64; ++offset) {
     check(enc, dec, 256, 511 + offset % 3, offset % 12, offset);
     check(enc, dec, 257, 383 + offset % 3, (offset + 4) % 12, offset);
@@ -158,7 +156,7 @@ int main(void) {
       "Verified %u constructed residual images and %u multi-worker byte "
       "comparisons.\n",
       images, checks);
-  wll_decoder_free(dec);
-  wll_encoder_free(enc);
+  qw_decoder_free(dec);
+  qw_encoder_free(enc);
   return 0;
 }

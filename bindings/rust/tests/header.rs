@@ -1,10 +1,10 @@
-//! Compares the names and constants in `wll.h` with the bindings.
+//! Compares the public declarations and constants in `quickwebp.h` with the bindings.
 
 use std::collections::BTreeSet;
 
 use quickwebp_sys::*;
 
-const HEADER: &str = include_str!("../../../include/quickwebp/wll.h");
+const HEADER: &str = include_str!("../../../include/quickwebp/quickwebp.h");
 const BINDINGS: &str = include_str!("../lib.rs");
 
 /// Collects each identifier that directly follows `before` and precedes `after`.
@@ -15,7 +15,7 @@ fn names<'a>(text: &'a str, before: &str, after: char) -> BTreeSet<&'a str> {
             let start = head
                 .rfind(|c: char| !c.is_ascii_alphanumeric() && c != '_')
                 .map_or(0, |i| i + 1);
-            (head[start..].starts_with("wll_") && head[..start].ends_with(before))
+            (head[start..].starts_with("qw_") && head[..start].ends_with(before))
                 .then_some(&head[start..])
         })
         .collect()
@@ -35,8 +35,58 @@ fn header_without_comments() -> String {
 fn declares_every_function() {
     let header = header_without_comments();
     let expected = names(&header, "", '(');
-    assert!(expected.contains("wll_encoder_encode_to"));
+    assert!(expected.contains("qw_encoder_encode_to"));
     assert_eq!(names(BINDINGS, "pub fn ", '('), expected);
+    for name in expected {
+        let start = format!("{name}(");
+        let (before, tail) = header.split_once(&start).unwrap();
+        let c_result = before.lines().last().unwrap().replace(' ', "");
+        let c_args = tail
+            .split_once(')')
+            .unwrap()
+            .0
+            .split(',')
+            .map(str::trim)
+            .filter(|s| *s != "void")
+            .map(|s| {
+                s.trim_end_matches(|c: char| c.is_alphanumeric() || c == '_')
+                    .split_whitespace()
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>();
+        let decl = BINDINGS.split_once(&format!("pub fn {start}")).unwrap().1;
+        let (args, tail) = decl.split_once(')').unwrap();
+        let result = tail.split_once(';').unwrap().0.trim();
+        let rust_result = result.strip_prefix("->").map_or("void".to_owned(), c_type);
+        let rust_args = args
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| c_type(s.split_once(':').unwrap().1))
+            .collect::<Vec<_>>();
+        assert_eq!(c_args, rust_args, "parameters of {name}");
+        assert_eq!(c_result, rust_result, "return type of {name}");
+    }
+}
+
+// The ABI uses only integer types, named handles, a callback and pointers.
+fn c_type(rust: &str) -> String {
+    let parts: Vec<_> = rust.split_whitespace().collect();
+    let (base, pointers) = parts.split_last().unwrap();
+    let scalar = match *base {
+        "c_int" => "int",
+        "usize" => "size_t",
+        "c_char" => "char",
+        "c_void" => "void",
+        "u8" => "uint8_t",
+        ty => ty,
+    };
+    let prefix = if pointers.contains(&"*const") {
+        "const"
+    } else {
+        ""
+    };
+    format!("{prefix}{scalar}{}", "*".repeat(pointers.len()))
 }
 
 #[test]
@@ -47,9 +97,9 @@ fn constants_match() {
     assert_eq!(env!("CARGO_PKG_VERSION"), QUICKWEBP_VERSION);
 
     for (name, value) in [
-        ("WLL_MAX_WORKERS", WLL_MAX_WORKERS),
-        ("WLL_MAX_DIMENSION", WLL_MAX_DIMENSION),
-        ("WLL_LOSSY_MAX_DIMENSION", WLL_LOSSY_MAX_DIMENSION),
+        ("QW_MAX_WORKERS", QW_MAX_WORKERS),
+        ("QW_MAX_DIMENSION", QW_MAX_DIMENSION),
+        ("QW_LOSSY_MAX_DIMENSION", QW_LOSSY_MAX_DIMENSION),
     ] {
         assert!(
             header.contains(&format!("#define {name} {value}\n")),
@@ -58,51 +108,71 @@ fn constants_match() {
     }
     for (name, mebibytes) in [
         (
-            "WLL_DEFAULT_MAX_INPUT_BYTES",
-            WLL_DEFAULT_MAX_INPUT_BYTES >> 20,
+            "QW_DEFAULT_MAX_INPUT_BYTES",
+            QW_DEFAULT_MAX_INPUT_BYTES >> 20,
         ),
         (
-            "WLL_DEFAULT_MAX_WORKSPACE_BYTES",
-            WLL_DEFAULT_MAX_WORKSPACE_BYTES >> 20,
+            "QW_DEFAULT_MAX_WORKSPACE_BYTES",
+            QW_DEFAULT_MAX_WORKSPACE_BYTES >> 20,
         ),
-        ("WLL_DEFAULT_CACHE_LIMIT", WLL_DEFAULT_CACHE_LIMIT >> 20),
+        ("QW_DEFAULT_CACHE_LIMIT", QW_DEFAULT_CACHE_LIMIT >> 20),
     ] {
-        let line = format!("#define {name} ((size_t){mebibytes} << 20)\n");
+        let line = format!("#define {name} ((size_t){mebibytes} * 1024 * 1024)\n");
         assert!(header.contains(&line), "{name}");
     }
-    let pixels = format!("#define WLL_DEFAULT_MAX_PIXELS ((size_t){WLL_DEFAULT_MAX_PIXELS})\n");
+    let pixels = format!("#define QW_DEFAULT_MAX_PIXELS ((size_t){QW_DEFAULT_MAX_PIXELS})\n");
     assert!(header.contains(&pixels));
 
     let statuses = [
-        ("WLL_OK", WLL_OK),
-        ("WLL_ERR_INVALID_ARG", WLL_ERR_INVALID_ARG),
-        ("WLL_ERR_OUT_OF_MEMORY", WLL_ERR_OUT_OF_MEMORY),
-        ("WLL_ERR_INVALID_DATA", WLL_ERR_INVALID_DATA),
-        ("WLL_ERR_UNSUPPORTED", WLL_ERR_UNSUPPORTED),
-        ("WLL_ERR_LIMIT", WLL_ERR_LIMIT),
-        ("WLL_ERR_DIMENSIONS", WLL_ERR_DIMENSIONS),
-        ("WLL_ERR_PARTITION", WLL_ERR_PARTITION),
-        ("WLL_ERR_OUTPUT", WLL_ERR_OUTPUT),
+        ("QW_OK", QW_OK),
+        ("QW_ERR_INVALID_ARG", QW_ERR_INVALID_ARG),
+        ("QW_ERR_OUT_OF_MEMORY", QW_ERR_OUT_OF_MEMORY),
+        ("QW_ERR_INVALID_DATA", QW_ERR_INVALID_DATA),
+        ("QW_ERR_UNSUPPORTED", QW_ERR_UNSUPPORTED),
+        ("QW_ERR_LIMIT", QW_ERR_LIMIT),
+        ("QW_ERR_DIMENSIONS", QW_ERR_DIMENSIONS),
+        ("QW_ERR_PARTITION", QW_ERR_PARTITION),
+        ("QW_ERR_OUTPUT", QW_ERR_OUTPUT),
     ];
-    let levels = [
-        ("WLL_LEVEL_FAST", WLL_LEVEL_FAST),
-        ("WLL_LEVEL_HIGH", WLL_LEVEL_HIGH),
-        ("WLL_LEVEL_DEFAULT", WLL_LEVEL_DEFAULT),
-        ("WLL_LEVEL_COMPACT", WLL_LEVEL_COMPACT),
-    ];
-    let modes = [
-        ("WLL_MODE_LOSSLESS", WLL_MODE_LOSSLESS),
-        ("WLL_MODE_LOSSY", WLL_MODE_LOSSY),
-        ("WLL_MODE_LOSSY_COMPACT", WLL_MODE_LOSSY_COMPACT),
-    ];
-    let expected = [&statuses[..], &levels, &modes].map(<[_]>::to_vec);
-    assert_eq!(enums(&header), expected);
+    assert_eq!(enums(&header), [statuses.to_vec()]);
+    let opts = qw_encode_options::default();
+    let init = format!(
+        "#define QW_ENCODE_OPTIONS_INIT {{ {}, {}, {} }}",
+        opts.lossless, opts.quality, opts.effort
+    );
+    assert!(header.contains(&init));
+    #[cfg(feature = "alloc")]
+    assert_eq!(opts, EncodeOptions::default().into());
+}
+
+#[test]
+fn encode_contract_matches() {
+    let c = header_without_comments()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        c.contains("typedef struct qw_encode_options { int lossless; int quality; int effort; } qw_encode_options;")
+    );
+    assert_eq!(
+        std::mem::size_of::<qw_encode_options>(),
+        3 * std::mem::size_of::<std::ffi::c_int>()
+    );
+    assert_eq!(std::mem::offset_of!(qw_encode_options, lossless), 0);
+    assert_eq!(
+        std::mem::offset_of!(qw_encode_options, quality),
+        std::mem::size_of::<std::ffi::c_int>()
+    );
+    assert_eq!(
+        std::mem::offset_of!(qw_encode_options, effort),
+        2 * std::mem::size_of::<std::ffi::c_int>()
+    );
 }
 
 /// Evaluates the members of each enum as C does.
 fn enums(header: &str) -> Vec<Vec<(&str, i32)>> {
     header
-        .split("enum {")
+        .split("enum qw_status {")
         .skip(1)
         .map(|text| {
             let (body, _) = text.split_once('}').expect("unterminated enum");

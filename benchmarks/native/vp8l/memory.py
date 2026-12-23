@@ -22,7 +22,7 @@ def prepare():
     assert tw == 768 and th == 512
     raw = b"".join(raw[4 * tw * (y % th) : 4 * tw * (y % th + 1)] * 5 for y in range(h))
     (folder / "rgba").write_bytes(raw)
-    for kind, name in [("fast", "WLL Fast"), ("z6", "libwebp z6")]:
+    for kind, name in [("z0", "libwebp z0"), ("z6", "libwebp z6")]:
         (folder / kind).write_bytes(codec(name, True).encode((w, h, raw), True))
 
 
@@ -81,11 +81,9 @@ def run_one(key, source):
 def collect():
     prepare()
     results = []
-    for src in ("encode", "fast", "z6"):
+    for src in ("encode", "z0", "z6"):
         names = (
             [
-                "WLL Fast",
-                "Previous",
                 "Fast 1",
                 "Fast 2",
                 "Fast auto",
@@ -106,9 +104,7 @@ def collect():
                 "ImageIO",
                 "zenwebp",
                 "image-webp",
-                "WLL",
                 "libwebp",
-                "Previous",
                 "Quick 1",
                 "Quick 2",
                 "Quick auto",

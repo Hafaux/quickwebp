@@ -128,20 +128,20 @@ static void chunk_header(uint8_t *p, const char tag[4], uint32_t size) {
   memcpy(p + 4, &size, 4);
 }
 
-static wll_status wrap_webp(wll_mem *mem, int w, int h, const Interval *modes, const Interval *part,
+static qw_status wrap_webp(qw_workspace *mem, int w, int h, const Interval *modes, const Interval *part,
                             int count, const uint8_t *alpha, uint32_t alpha_bytes,
                             uint8_t **out, size_t *bytes) {
   size_t vp8 = 10 + modes->used + 3 * (count - 1);
-  if (modes->used >= (1u << 19)) return WLL_ERR_PARTITION;
+  if (modes->used >= (1u << 19)) return QW_ERR_PARTITION;
   for (int i = 0; i < count; ++i) {
-    if (i + 1 < count && part[i].used >= (1u << 24)) return WLL_ERR_PARTITION;
+    if (i + 1 < count && part[i].used >= (1u << 24)) return QW_ERR_PARTITION;
     vp8 += part[i].used;
   }
   size_t size = 20 + vp8 + (vp8 & 1);
   if (alpha) size += 26 + (size_t)alpha_bytes + (alpha_bytes & 1);
-  if (size > UINT32_MAX) return WLL_ERR_LIMIT;
-  uint8_t *data = wll_mem_output(mem, size);
-  if (!data) return WLL_ERR_OUT_OF_MEMORY;
+  if (size > UINT32_MAX) return QW_ERR_LIMIT;
+  uint8_t *data = qw_output(mem, size);
+  if (!data) return QW_ERR_OUT_OF_MEMORY;
   chunk_header(data, "RIFF", (uint32_t)size - 8);
   memcpy(data + 8, "WEBP", 4);
   uint8_t *p = data + 12;
@@ -177,6 +177,6 @@ static wll_status wrap_webp(wll_mem *mem, int w, int h, const Interval *modes, c
   if (vp8 & 1) *p = 0;
   *out = data;
   *bytes = size;
-  return WLL_OK;
+  return QW_OK;
 }
 #endif

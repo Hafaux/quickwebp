@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0
  * Use only public headers and functions, just as a client application would. */
-#include "wll.h"
+#include "quickwebp.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -11,37 +11,31 @@ static const uint8_t input[] = {
     79, 10, 11, 1, 49, 45, 37, 254, 44, 31, 2, 0,
 };
 
-static int round_trip(wll_mode mode) {
+static int round_trip(int lossless, int effort) {
   uint8_t *file = NULL, *pixels = NULL;
   size_t size = 0;
   int w = 0, h = 0;
-  wll_status status;
-  if (mode == WLL_MODE_LOSSLESS)
-    status = wll_encode_rgba(input, 3, 2, 12, &file, &size);
-  else if (mode == WLL_MODE_LOSSY)
-    status = wll_encode_lossy_rgba(input, 3, 2, 12, 75, &file, &size);
-  else
-    status = wll_encode_lossy_compact_rgba(input, 3, 2, 12, 75, &file, &size);
-  if (status == WLL_OK)
-    status = wll_decode_rgba(file, size, &pixels, &w, &h);
-  wll_free(file);
-  if (status != WLL_OK) {
-    fprintf(stderr, "%s\n", wll_status_str(status));
+  const qw_encode_options options = {lossless, 100, effort};
+  qw_status status = qw_encode_rgba(input, 3, 2, 12, &options, &file, &size);
+  if (status == QW_OK)
+    status = qw_decode_rgba(file, size, &pixels, &w, &h);
+  qw_free(file);
+  if (status != QW_OK) {
+    fprintf(stderr, "%s\n", qw_status_str(status));
     return 0;
   }
   int ok = w == 3 && h == 2;
-  if (ok && mode == WLL_MODE_LOSSLESS)
-    ok = memcmp(input, pixels, sizeof(input)) == 0;
+  if (ok && lossless) ok = memcmp(input, pixels, sizeof(input)) == 0;
   for (size_t i = 3; ok && i < sizeof(input); i += 4)
     ok = pixels[i] == input[i];
-  wll_free(pixels);
+  qw_free(pixels);
   return ok;
 }
 
 int main(void) {
-  if (!round_trip(WLL_MODE_LOSSLESS) || !round_trip(WLL_MODE_LOSSY) ||
-      !round_trip(WLL_MODE_LOSSY_COMPACT))
-    return 1;
-  puts("Verified C linkage, lossless RGBA and exact alpha in both lossy modes.");
+  for (int lossless = 0; lossless <= 1; ++lossless)
+    for (int effort = 0; effort <= 1 + lossless; ++effort)
+      if (!round_trip(lossless, effort)) return 1;
+  puts("Verified C linkage, lossless RGBA and exact lossy alpha.");
   return 0;
 }

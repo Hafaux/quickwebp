@@ -28,7 +28,7 @@ def gradient_masks(codec):
         return tag + length + payload + b"\0" * (len(payload) & 1)
 
     w, h = 135, 66
-    color = codec.encode(b"\x33\x55\x77\xff" * (w * h), w, h, mode="lossy")
+    color = codec.encode(b"\x33\x55\x77\xff" * (w * h), w, h)
     assert color[12:16] == b"VP8 "
     header = (
         b"\x10\0\0\0" + (w - 1).to_bytes(3, "little") + (h - 1).to_bytes(3, "little")
@@ -49,7 +49,7 @@ def gradient_masks(codec):
             residual[i] = (alpha[i] - min(255, max(0, pred))) & 255
     plane = bytearray(b"\0\0\0\xff" * (w * h))
     plane[1::4] = residual
-    vp8l = codec.encode(bytes(plane), w, h)
+    vp8l = codec.encode(bytes(plane), w, h, lossless=True)
     assert vp8l[12:16] == b"VP8L" and vp8l[20] == 0x2F
     # ALPH already has dimensions, so omit the five-byte VP8L header.
     compressed = vp8l[25 : 20 + int.from_bytes(vp8l[16:20], "little")]
@@ -68,8 +68,8 @@ def alpha_mapping(codec):
     source[3::4] = bytes(range(256))
     before = bytes(source)
     table = bytes(255 - i if i != 127 else 0 for i in range(256))
-    for mode in ("lossy", "lossy-compact"):
-        exact = codec.encode(source, 16, 16, mode=mode, quality=100)
+    for effort in (0, 1):
+        exact = codec.encode(source, 16, 16, effort=effort, quality=100)
         for settings, expected in (
             (dict(alpha_lut=memoryview(table)), table),
             (
@@ -79,12 +79,14 @@ def alpha_mapping(codec):
             (dict(alpha_levels=256), bytes(range(256))),
             (dict(alpha_lut=b"\xff" * 256), b"\xff" * 256),
         ):
-            mapped = codec.encode(source, 16, 16, mode=mode, quality=100, **settings)
+            mapped = codec.encode(
+                source, 16, 16, effort=effort, quality=100, **settings
+            )
             manual = bytearray(source)
             manual[3::4] = expected
-            assert mapped == codec.encode(manual, 16, 16, mode=mode, quality=100)
+            assert mapped == codec.encode(manual, 16, 16, effort=effort, quality=100)
             assert codec.decode(mapped)[2][3::4] == expected
-            assert exact == codec.encode(before, 16, 16, mode=mode, quality=100)
+            assert exact == codec.encode(before, 16, 16, effort=effort, quality=100)
             assert source == before
     for settings in (
         dict(alpha_lut=table[:255]),
@@ -94,16 +96,16 @@ def alpha_mapping(codec):
         dict(alpha_lut=table, alpha_levels=4),
     ):
         with unittest.TestCase().assertRaises(ValueError):
-            codec.encode(source, 16, 16, mode="lossy", **settings)
+            codec.encode(source, 16, 16, **settings)
     for settings in (
         dict(alpha_levels=True),
         dict(alpha_lut=1024),
         dict(alpha_lut=memoryview(before)[::4]),
     ):
         with unittest.TestCase().assertRaises(TypeError):
-            codec.encode(source, 16, 16, mode="lossy", **settings)
+            codec.encode(source, 16, 16, **settings)
     with unittest.TestCase().assertRaises(ValueError):
-        codec.encode(source, 16, 16, alpha_lut=table)
+        codec.encode(source, 16, 16, lossless=True, alpha_lut=table)
 
 
 def lossy(codec):
@@ -167,9 +169,9 @@ def lossy(codec):
             raw[3::4] = b"\xff" * (w * h)
             index = w * h - (2 if j == 6 else w + 1)
             raw[index * 4 + 3] = 0 if j == 6 else 254
-        data = codec.encode(bytes(raw), w, h, mode="lossy", quality=quality)
+        data = codec.encode(bytes(raw), w, h, quality=quality)
         if quality == 75:
-            assert data == codec.encode(bytes(raw), w, h, mode="lossy")
+            assert data == codec.encode(bytes(raw), w, h)
         assert data[:4] == b"RIFF" and data[8:12] == b"WEBP" and b"VP8 " in data
         assert len(data) == int.from_bytes(data[4:8], "little") + 8
         out = bytearray(len(raw)) + b"\xc3" * 7
@@ -181,10 +183,10 @@ def lossy(codec):
         with unittest.TestCase().assertRaises(ValueError):
             codec.decode(data, max_pixels=w * h - 1)
         results.append(data)
-        # Also verify lossy-compact: valid VP8, exact alpha, deterministic across threads.
-        cdata = codec.encode(bytes(raw), w, h, mode="lossy-compact", quality=quality)
+        # Also verify higher effort: valid VP8, exact alpha, deterministic across threads.
+        cdata = codec.encode(bytes(raw), w, h, effort=1, quality=quality)
         if quality == 75:
-            assert cdata == codec.encode(bytes(raw), w, h, mode="lossy-compact")
+            assert cdata == codec.encode(bytes(raw), w, h, effort=1)
         assert cdata[:4] == b"RIFF" and cdata[8:12] == b"WEBP" and b"VP8 " in cdata
         assert len(cdata) == int.from_bytes(cdata[4:8], "little") + 8
         out[:] = b"\x00" * (len(raw)) + b"\xc3" * 7
@@ -195,31 +197,41 @@ def lossy(codec):
         results.append(cdata)
     results.extend(gradient_masks(codec))
     alpha_mapping(codec)
-    for lmode in ("lossy", "lossy-compact"):
+    for effort in (0, 1):
         for quality in (-1, 101, 2**40):
             with unittest.TestCase().assertRaises(ValueError):
-                codec.encode(b"RGBA", 1, 1, mode=lmode, quality=quality)
+                codec.encode(b"RGBA", 1, 1, effort=effort, quality=quality)
         for quality in (False, 50.0, "75"):
             with unittest.TestCase().assertRaises(TypeError):
-                codec.encode(b"RGBA", 1, 1, mode=lmode, quality=quality)
+                codec.encode(b"RGBA", 1, 1, effort=effort, quality=quality)
         with unittest.TestCase().assertRaises(ValueError):
-            codec.encode(b"RGBA" * 16384, 1, 16384, mode=lmode)
-    for mode in ("fast", "compact"):
+            codec.encode(b"RGBA" * 16384, 1, 16384, effort=effort)
+    for settings in (dict(effort=-1), dict(effort=2), dict(lossless=True, effort=3)):
         with unittest.TestCase().assertRaises(ValueError):
-            codec.encode(b"RGBA", 1, 1, mode=mode, quality=75)
+            codec.encode(b"RGBA", 1, 1, **settings)
+    for settings in (
+        dict(lossless=1),
+        dict(effort=False),
+        dict(effort=1.0),
+        dict(quality=None),
+    ):
+        with unittest.TestCase().assertRaises(TypeError):
+            codec.encode(b"RGBA", 1, 1, **settings)
+    assert b"VP8 " in codec.encode(b"RGBA", 1, 1, quality=100)
+    assert b"VP8L" in codec.encode(b"RGBA", 1, 1, lossless=True, quality=0)
     return results
 
 
 def roundtrip(codec, rgba, w, h):
     modes = {}
     out = bytearray(len(rgba) + 37)
-    for mode in ("fast", "compact"):
-        webp = codec.encode(rgba, w, h, mode=mode)
+    for effort in range(3):
+        webp = codec.encode(rgba, w, h, lossless=True, effort=effort)
         assert codec.decode(webp) == (w, h, rgba)
         out[:] = b"\x95" * len(out)
         assert codec.decode_into(webp, out) == (w, h)
         assert out[:-37] == rgba and out[-37:] == b"\x95" * 37
-        modes[mode] = webp
+        modes[effort] = webp
     return modes
 
 
@@ -246,14 +258,14 @@ def test(threads, lossy_only=False):
             pixels = row * h
             cases.append(roundtrip(codec, pixels, w, h))
         with unittest.TestCase().assertRaises(ValueError):
-            codec.decode_into(cases[-1]["fast"], bytearray(3))
+            codec.decode_into(cases[-1][0], bytearray(3))
         with unittest.TestCase().assertRaises(ValueError):
-            codec.decode(cases[-1]["compact"], max_pixels=64)
+            codec.decode(cases[-1][1], max_pixels=64)
         with unittest.TestCase().assertRaises(RuntimeError):
             with ThreadPoolExecutor(1) as pool:
                 pool.submit(codec.encode, b"ABCD", 1, 1).result()
     with unittest.TestCase().assertRaises(RuntimeError):
-        codec.decode(cases[-1]["fast"])
+        codec.decode(cases[-1][0])
     return cases
 
 
@@ -264,8 +276,8 @@ def interchange(path):
             w, h, src, fast, compact = line.split()
             modes = roundtrip(codec, Path(src).read_bytes(), int(w), int(h))
             if (
-                modes["fast"] != Path(fast).read_bytes()
-                or modes["compact"] != Path(compact).read_bytes()
+                modes[0] != Path(fast).read_bytes()
+                or modes[1] != Path(compact).read_bytes()
             ):
                 raise ValueError(f"Different bitstream for {src}")
             checked += 1
@@ -320,7 +332,7 @@ def main():
         print(f"Fixture files SHA-256  {fingerprint.hexdigest()}")
         return
     print(
-        "Verified four modes, libwebp pixel hashes, parallel callers, output padding "
+        "Verified five encoding settings, libwebp pixel hashes, parallel callers, output padding "
         "and ownership in five worker configurations.",
         flush=True,
     )

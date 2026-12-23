@@ -1,6 +1,6 @@
 src/core/api.c
 src/core/frame.c
-src/core/mem.c
+src/core/workspace.c
 src/vp8/analyze.c
 src/vp8/convert.c
 src/vp8/opacity.c

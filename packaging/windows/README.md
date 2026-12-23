@@ -4,13 +4,13 @@ Extract the complete ZIP. Use [trusted still images](../../SECURITY.md). Run the
 
 ```powershell
 .\quickwebp.exe --version
-.\quickwebp.exe encode -m lossy-compact -q 85 picture.png image.webp
+.\quickwebp.exe encode -q 85 -e 1 picture.png image.webp
 .\quickwebp.exe decode image.webp result.png
 ```
 
 The [CLI](../../cli/README.md) lists all formats.
 
-Python 3.10+ uses `_qw_cpu.dll` to select a compatible DLL from the root, `ssse3` or `avx2`. Keep the three folders together. The root executables use the baseline build. For C, include `wll.h` and link `libquickwebp.dll.a` with MinGW. For MSVC applications, build with ClangCL.
+Python 3.10+ uses `_qw_cpu.dll` to select a compatible DLL from the root, `ssse3` or `avx2`. Keep the three folders together. The root executables use the baseline build. For C, include `quickwebp.h` and link `libquickwebp.dll.a` with MinGW. For MSVC applications, build with ClangCL.
 
 ## Check the archive
 

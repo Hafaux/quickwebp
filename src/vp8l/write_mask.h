@@ -162,7 +162,7 @@ static uint8_t *binary_mask(const uint8_t *p, int w, int h) {
     unsigned v = p[i * ((w * h) / 32)];
     if (v != 0 && v != 255) return NULL;
   }
-  uint8_t *out = wll_mem_alloc(NULL, (size_t)pitch * h);
+  uint8_t *out = qw_scratch(NULL, (size_t)pitch * h);
   if (!out) return NULL;
   for (int y = 0; y < h; y++, p += w) {
     uint8_t *row = out + y * pitch;
@@ -185,7 +185,7 @@ static uint8_t *binary_mask(const uint8_t *p, int w, int h) {
   }
   return out;
 discard:
-  wll_mem_free(NULL, out);
+  qw_drop(NULL, out);
   return NULL;
 }
 
@@ -207,10 +207,10 @@ uint8_t *qw_encode_mask(uint8_t *alpha, int w, int h, int workers, qw_mask_searc
   int count = qw_min(h, qw_min(MAX_STRIPS, qw_max(1, n / 32000)));
   int jobs = qw_workers(workers, count, 1);
   int bits = search == QW_MASK_DICT ? 14 : 0;
-  Strip *strips = wll_mem_calloc(NULL, count, sizeof(Strip));
-  uint32_t *hist = wll_mem_calloc(NULL, (size_t)count * CACHE, sizeof(*hist));
-  int *dict = bits ? wll_mem_alloc(NULL, ((size_t)jobs * sizeof(*dict)) << bits) : NULL;
-  Command *events = wll_mem_alloc(NULL, (size_t)(n / 3 + count) * sizeof(*events));
+  Strip *strips = qw_scratch_zero(NULL, count, sizeof(Strip));
+  uint32_t *hist = qw_scratch_zero(NULL, (size_t)count * CACHE, sizeof(*hist));
+  int *dict = bits ? qw_scratch(NULL, ((size_t)jobs * sizeof(*dict)) << bits) : NULL;
+  Command *events = qw_scratch(NULL, (size_t)(n / 3 + count) * sizeof(*events));
   uint8_t *out = NULL;
   size_t size = 0;
   if (!strips || !hist || !events || (bits && !dict)) goto done;
@@ -230,11 +230,11 @@ uint8_t *qw_encode_mask(uint8_t *alpha, int w, int h, int workers, qw_mask_searc
       .width = w, .height = h, .pitch = pitch, .mask = alpha, .predictor = -1, .groups = 1};
   if (emit(NULL, &fmt, NULL, strips, count, jobs, &out, &size)) *bytes = (uint32_t)size;
 done:
-  wll_mem_free(NULL, indices);
-  wll_mem_free(NULL, dict);
-  wll_mem_free(NULL, events);
-  wll_mem_free(NULL, hist);
-  wll_mem_free(NULL, strips);
+  qw_drop(NULL, indices);
+  qw_drop(NULL, dict);
+  qw_drop(NULL, events);
+  qw_drop(NULL, hist);
+  qw_drop(NULL, strips);
   return out;
 }
 

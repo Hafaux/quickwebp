@@ -38,7 +38,7 @@ if(DEFINED SKBUILD_PROJECT_VERSION AND NOT SKBUILD_PROJECT_VERSION VERSION_EQUAL
   message(FATAL_ERROR "QuickWebP and pyproject versions must agree")
 endif()
 
-# Wheels contain real files, so they don't depend on preservation of symlinks.
+# Install real files so the package works without symlinks.
 function(wheel_library target folder)
   set_property(TARGET ${target} PROPERTY VERSION)
   set_property(TARGET ${target} PROPERTY SOVERSION)
@@ -55,6 +55,6 @@ if(simde)
   if(EXISTS "${simde}/COPYING")
     install(FILES "${simde}/COPYING" RENAME SIMDe-LICENSE.txt DESTINATION _quickwebp/licenses)
   else()
-    message(FATAL_ERROR "Use a SIMDE_ROOT checkout with a COPYING file when packaging a wheel")
+    message(FATAL_ERROR "Use a SIMDE_ROOT checkout with a COPYING file when building a Python package")
   endif()
 endif()

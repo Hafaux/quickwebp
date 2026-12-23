@@ -7,7 +7,7 @@ use core::ptr::NonNull;
 /// Reusable decoder for a still WebP image. The default limits apply
 /// until changed with [`set_limits`](Self::set_limits).
 pub struct Decoder {
-    handle: NonNull<wll_decoder>,
+    handle: NonNull<qw_decoder>,
     max_pixels: usize,
     max_input: usize,
 }
@@ -20,24 +20,24 @@ impl Decoder {
     pub fn new() -> Result<Self, WebpError> {
         // SAFETY: Construction has no preconditions.
         let handle =
-            NonNull::new(unsafe { wll_decoder_new() }).ok_or(WebpError(WLL_ERR_OUT_OF_MEMORY))?;
+            NonNull::new(unsafe { qw_decoder_new() }).ok_or(WebpError(QW_ERR_OUT_OF_MEMORY))?;
         Ok(Self {
             handle,
-            max_pixels: WLL_DEFAULT_MAX_PIXELS,
-            max_input: WLL_DEFAULT_MAX_INPUT_BYTES,
+            max_pixels: QW_DEFAULT_MAX_PIXELS,
+            max_input: QW_DEFAULT_MAX_INPUT_BYTES,
         })
     }
 
     /// Zero selects automatic scheduling. One uses only the calling thread.
     pub fn set_threads(&mut self, workers: u8) -> Result<(), WebpError> {
         // SAFETY: This decoder is live and exclusively borrowed.
-        check(unsafe { wll_decoder_set_threads(self.handle.as_ptr(), workers.into()) })
+        check(unsafe { qw_decoder_set_threads(self.handle.as_ptr(), workers.into()) })
     }
 
     /// Maximum idle workspace retained between calls.
     pub fn set_cache_limit(&mut self, bytes: usize) -> Result<(), WebpError> {
         // SAFETY: This decoder is live and exclusively borrowed.
-        check(unsafe { wll_decoder_set_cache_limit(self.handle.as_ptr(), bytes) })
+        check(unsafe { qw_decoder_set_cache_limit(self.handle.as_ptr(), bytes) })
     }
 
     /// Set positive limits for each image. Workspace excludes the input
@@ -50,7 +50,7 @@ impl Decoder {
     ) -> Result<(), WebpError> {
         // SAFETY: This decoder is live and exclusively borrowed.
         check(unsafe {
-            wll_decoder_set_limits(
+            qw_decoder_set_limits(
                 self.handle.as_ptr(),
                 max_pixels,
                 max_input_bytes,
@@ -67,14 +67,14 @@ impl Decoder {
     /// checks the headers only. A complete decode can still fail.
     pub fn dimensions(&self, data: &[u8]) -> Result<(u32, u32), WebpError> {
         if data.len() > self.max_input {
-            return Err(WebpError(WLL_ERR_LIMIT));
+            return Err(WebpError(QW_ERR_LIMIT));
         }
         let (mut width, mut height) = (0, 0);
         // SAFETY: The input and both result pointers are valid through return.
-        check(unsafe { wll_get_info(data.as_ptr(), data.len(), &mut width, &mut height) })?;
+        check(unsafe { qw_get_info(data.as_ptr(), data.len(), &mut width, &mut height) })?;
         // The C header parser returns dimensions in 1..=16384.
         if (width as usize) * (height as usize) > self.max_pixels {
-            return Err(WebpError(WLL_ERR_LIMIT));
+            return Err(WebpError(QW_ERR_LIMIT));
         }
         Ok((width as u32, height as u32))
     }
@@ -90,12 +90,12 @@ impl Decoder {
         let stride = width as usize * 4;
         let size = stride * height as usize;
         rgba.try_reserve_exact(size)
-            .map_err(|_| WebpError(WLL_ERR_OUT_OF_MEMORY))?;
+            .map_err(|_| WebpError(QW_ERR_OUT_OF_MEMORY))?;
         let dst = rgba.spare_capacity_mut().as_mut_ptr().cast();
         // SAFETY: The output has room for all rows, does not overlap the
         // input, and is exclusively borrowed for the synchronous decode.
         check(unsafe {
-            wll_decoder_decode(
+            qw_decoder_decode(
                 self.handle.as_ptr(),
                 data.as_ptr(),
                 data.len(),
@@ -121,20 +121,20 @@ impl Decoder {
         stride: usize,
         rgba: &mut [u8],
     ) -> Result<(), WebpError> {
-        if width == 0 || height == 0 || width.max(height) > WLL_MAX_DIMENSION as u32 {
-            return Err(WebpError(WLL_ERR_DIMENSIONS));
+        if width == 0 || height == 0 || width.max(height) > QW_MAX_DIMENSION as u32 {
+            return Err(WebpError(QW_ERR_DIMENSIONS));
         }
         let row = width as usize * 4;
         let bytes = stride
             .checked_mul(height as usize - 1)
             .and_then(|n| n.checked_add(row));
         if stride < row || !matches!(bytes, Some(n) if n <= rgba.len()) {
-            return Err(WebpError(WLL_ERR_INVALID_ARG));
+            return Err(WebpError(QW_ERR_INVALID_ARG));
         }
         // SAFETY: Every row fits even when the last one has no trailing
         // padding. The native call checks the image dimensions before writing.
         check(unsafe {
-            wll_decoder_decode(
+            qw_decoder_decode(
                 self.handle.as_ptr(),
                 data.as_ptr(),
                 data.len(),
@@ -149,7 +149,7 @@ impl Decoder {
 
 impl Drop for Decoder {
     fn drop(&mut self) {
-        // SAFETY: The handle came from wll_decoder_new and is freed once.
-        unsafe { wll_decoder_free(self.handle.as_ptr()) }
+        // SAFETY: The handle came from qw_decoder_new and is freed once.
+        unsafe { qw_decoder_free(self.handle.as_ptr()) }
     }
 }

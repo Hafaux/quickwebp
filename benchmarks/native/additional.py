@@ -108,9 +108,8 @@ def prepare(folder=FOLDER, files=None, previous=()):
     manifest = folder / "inputs.json"
     if files is None:
         files = png_files()
-    # Match the five test streams from the main comparison.
+    # Match the four test streams from the main comparison.
     enc = {
-        "fast": bench.Codec(bench.stock, 0),
         "z0": bench.Codec(bench.stock, 1),
         "z6": bench.Codec(bench.stock, 7),
         "zen": bench.Codec(bench.challengers, 0),

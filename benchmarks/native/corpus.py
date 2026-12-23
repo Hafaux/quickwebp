@@ -15,10 +15,8 @@ if (clt / "usr" / "bin" / "clang").exists():
 import bench  # noqa: E402 - apply the toolchain before loading the native adapters
 
 cache = root / ".work" / "corpus"
-# Order is part of the packed QOI fixture format. These are external
-# controls only. The .fast extension always means stock WLL Fast.
+# The order determines the length fields in packed QOI fixtures.
 sources = {
-    "fast": "WLL Fast",
     "z0": "libwebp z0",
     "z6": "libwebp z6",
     "zen": "zenwebp",
@@ -64,11 +62,7 @@ def prepare(group, paths):
             if pixels.raw != raw:
                 raise ValueError((path, kind, "libwebp pixel mismatch"))
             target = base.with_suffix("." + kind)
-            if kind == "fast" and target.exists():
-                if target.read_bytes() != f:
-                    raise ValueError(f"{target} differs from stock WLL Fast")
-            else:
-                target.write_bytes(f)
+            target.write_bytes(f)
         base.with_suffix(".rgba").write_bytes(raw)
     (out / "index.json").write_text(json.dumps(records, indent=2) + "\n")
     print(

@@ -8,7 +8,7 @@ from collections import Counter
 from pathlib import Path
 from statistics import median
 
-EXTERNAL = ("fast", "z0", "z6", "zen", "rust")
+EXTERNAL = ("z0", "z6", "zen", "rust")
 QUICK_KINDS = ("quick_fast", "compact")
 KINDS = (*EXTERNAL, *QUICK_KINDS)
 ENC = ("Fast 1", "Fast 2", "Fast auto", "Compact 1", "Compact 2", "Compact auto")
@@ -16,8 +16,6 @@ DEC = ("Quick 1", "Quick 2", "Quick auto")
 # Explicit controls only. Opaque platform APIs and unknown worker settings
 # can contribute raw measurements without entering a speed comparison.
 SINGLE = {
-    "WLL Fast",
-    "WLL",
     "WPD 1",
     "libwebp",
     "libwebp z0",
@@ -63,7 +61,7 @@ def load(folder, label):
                 for kind in tests:
                     candidates = ENC if kind == "encode" else DEC
                     values = r["times"][kind]
-                    if any(k not in values for k in (*candidates, "Previous")):
+                    if any(k not in values for k in candidates):
                         raise ValueError((name, kind, "missing result"))
                     if kind != "encode" and "libwebp" not in values:
                         raise ValueError((name, kind, "missing libwebp check"))
@@ -75,7 +73,6 @@ def load(folder, label):
                 if r["errors"]:
                     issues.append(dict(run=run, name=name, errors=r["errors"]))
                 for kind, names in (
-                    ("fast", ("WLL Fast", "Previous")),
                     ("quick_fast", ("Fast 1", "Fast 2", "Fast auto")),
                     ("compact", ("Compact 1", "Compact 2", "Compact auto")),
                 ):
@@ -223,7 +220,6 @@ def write_csv(rows, path):
                 "input_bytes",
                 "best_single",
                 "best_single_ms",
-                "previous_ms",
                 "one_ms",
                 "two_ms",
                 "auto_ms",
@@ -232,7 +228,6 @@ def write_csv(rows, path):
                 "compact_bytes",
                 "fast_bytes",
                 "z6_bytes",
-                "wll_fast_bytes",
             ]
         )
         for r in rows:
@@ -252,14 +247,12 @@ def write_csv(rows, path):
                         n,
                         fastest,
                         round(d[fastest], 7),
-                        round(d["Previous"], 7),
                         *(round(d[k], 7) for k in own[:3]),
                         round(d[fastest] / d[own[0]], 6),
                         round(d["Compact auto"], 7) if kind == "encode" else "",
                         r["bytes"]["compact"],
                         r["sizes"]["Fast auto"],
                         r["bytes"]["z6"],
-                        r["bytes"]["fast"],
                     ]
                 )
 

@@ -138,7 +138,7 @@ static void pipeline_run(void *opaque, size_t job) {
 
 #endif
 
-static wll_status decode_accel(Bits *b, const Stream *s, uint32_t *p, View *view, wll_mem *m,
+static qw_status decode_accel(Bits *b, const Stream *s, uint32_t *p, View *view, qw_workspace *m,
                                int workers) {
   const int w = s->width, h = s->height, total = w * h;
 #ifdef QUICKWEBP_NO_THREADS
@@ -171,7 +171,7 @@ static wll_status decode_accel(Bits *b, const Stream *s, uint32_t *p, View *view
       i = atomic_load_explicit(&task.ready, memory_order_relaxed) == h ? total : -1;
       view->emitted = 1;
     }
-    wll_mem_free(m, buf);
+    qw_drop(m, buf);
   }
 #endif
   if (!view->emitted) i = decode_span(b, s, p, i, total);
@@ -182,6 +182,6 @@ static wll_status decode_accel(Bits *b, const Stream *s, uint32_t *p, View *view
       h > 6 * SELECT_ROWS && !alpha_only(view))
     parallel_predict(p, view, w, h, workers);
 #endif
-  return i == total ? WLL_OK : WLL_ERR_INVALID_DATA;
+  return i == total ? QW_OK : QW_ERR_INVALID_DATA;
 }
 #endif

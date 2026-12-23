@@ -4,7 +4,7 @@
  * against answers recorded from libwebp 1.6.0 through its public API:
  *
  *   clang -std=c11 -O2 -D_DARWIN_C_SOURCE -I. -Isrc -Iinclude/quickwebp \
- *     tests/native/analyze.c src/vp8/analyze.c src/core/mem.c -o check-analyze
+ *     tests/native/analyze.c src/vp8/analyze.c src/core/workspace.c -o check-analyze
  *
  * Add -DQW_REFERENCE and a separately installed libwebp (-lwebp) to compare
  * live. That build takes a number of random images and a first seed. Called
@@ -251,14 +251,14 @@ static view look(const image *im, int workers) {
   qw_settings s;
   view out = {.blocks = malloc(sizeof(qw_choice) * blocks_in(im))};
   CHECK(out.blocks, "out of memory");
-  wll_mem mem;
-  wll_mem_init(&mem, 1 << 20);
+  qw_workspace mem;
+  qw_workspace_init(&mem, 1 << 20);
   memset(&s, 0x55, sizeof s);
   memset(out.blocks, 0x55, sizeof(qw_choice) * blocks_in(im));
   CHECK(qw_analyze(&mem, workers, im->y, im->u, im->v, im->width, im->height,
-                   im->quality, &s, out.blocks) == WLL_OK,
+                   im->quality, &s, out.blocks) == QW_OK,
         "analysis failed");
-  wll_mem_release(&mem);
+  qw_workspace_clear(&mem);
   CHECK(s.groups >= 1 && s.groups <= 4, "%d groups", s.groups);
   CHECK(!s.simple && !s.sharpness && !s.i4_delta, "unexpected filter settings");
   out.split = s.groups > 1;
@@ -560,10 +560,10 @@ int main(int argc, char **argv) {
   }
   qw_settings s;
 #define REFUSE(...) \
-  CHECK(qw_analyze(NULL, 1, __VA_ARGS__) == WLL_ERR_INVALID_ARG, "accepted")
+  CHECK(qw_analyze(NULL, 1, __VA_ARGS__) == QW_ERR_INVALID_ARG, "accepted")
   REFUSE(NULL, big.u, big.v, 16, 16, 75, &s, one.blocks);
   REFUSE(big.y, big.u, big.v, 0, 16, 75, &s, one.blocks);
-  REFUSE(big.y, big.u, big.v, 16, WLL_LOSSY_MAX_DIMENSION + 1, 75, &s,
+  REFUSE(big.y, big.u, big.v, 16, QW_LOSSY_MAX_DIMENSION + 1, 75, &s,
          one.blocks);
   REFUSE(big.y, big.u, big.v, 16, 16, -1, &s, one.blocks);
   REFUSE(big.y, big.u, big.v, 16, 16, 101, &s, one.blocks);

@@ -45,8 +45,8 @@ static inline uint32_t lookup(const Code *c, uint64_t word) {
   return entry;
 }
 
-static void code_free(wll_mem *m, Code *c) {
-  if (c->table != c->tiny) wll_mem_free(m, c->table);
+static void code_free(qw_workspace *m, Code *c) {
+  if (c->table != c->tiny) qw_drop(m, c->table);
 }
 
 static void short_code(Code *c, unsigned a, unsigned b) {
@@ -74,22 +74,22 @@ static inline unsigned reverse_code(unsigned code, unsigned len) {
 
 /* Count the occupied intervals in the full 15-bit code space first.
  * Only after the partition has been verified can it define table sizes. */
-static wll_status compile_code(wll_mem *m, Code *c, const uint16_t *symbols, unsigned count,
+static qw_status compile_code(qw_workspace *m, Code *c, const uint16_t *symbols, unsigned count,
                                uint32_t *local, const unsigned hist[16]) {
   unsigned start[16] = {0}, depth = 0;
   if (hist[1] == 1 && count == 1) {
     unsigned i = symbols[0] >> 4;
     short_code(c, i, i);
-    return WLL_OK;
+    return QW_OK;
   }
   unsigned end = 0;
   for (unsigned len = 1; len <= 15; ++len) {
     start[len] = end * 2;
     end = start[len] + hist[len];
-    if (end > (1u << len)) return WLL_ERR_INVALID_DATA;
+    if (end > (1u << len)) return QW_ERR_INVALID_DATA;
     if (hist[len]) depth = len;
   }
-  if (end != 32768) return WLL_ERR_INVALID_DATA;
+  if (end != 32768) return QW_ERR_INVALID_DATA;
   const unsigned head = depth > ROOT ? ROOT : depth;
   unsigned size = 1u << head;
   c->depth = depth;
@@ -108,8 +108,8 @@ static wll_status compile_code(wll_mem *m, Code *c, const uint16_t *symbols, uns
       size += 1u << extra[i];
   }
   /* local is the 128 slots for code-length symbols (depth <= 7). */
-  c->table = local ? local : size <= 2 ? c->tiny : wll_mem_alloc(m, size * sizeof(uint32_t));
-  if (!c->table) return WLL_ERR_OUT_OF_MEMORY;
+  c->table = local ? local : size <= 2 ? c->tiny : qw_scratch(m, size * sizeof(uint32_t));
+  if (!c->table) return QW_ERR_OUT_OF_MEMORY;
   if (depth > ROOT) {
     unsigned off = 1u << ROOT;
     for (unsigned i = start[ROOT + 1] >> 1; i <= c->mask; ++i) {
@@ -131,10 +131,10 @@ static wll_status compile_code(wll_mem *m, Code *c, const uint16_t *symbols, uns
     }
     for (; index < slots; index += step) table[index] = (i << 8) | len;
   }
-  return WLL_OK;
+  return QW_OK;
 }
 
-static wll_status read_code(Bits *b, wll_mem *m, Code *code, unsigned alphabet) {
+static qw_status read_code(Bits *b, qw_workspace *m, Code *code, unsigned alphabet) {
   uint64_t header = look(b, b->bit);
   if (header & 1) {
     const unsigned pair = (header >> 1) & 1;
@@ -142,9 +142,9 @@ static wll_status read_code(Bits *b, wll_mem *m, Code *code, unsigned alphabet) 
     const unsigned a = (header >> 3) & ((1u << bits) - 1);
     const unsigned z = pair ? (header >> (3 + bits)) & 255 : a;
     b->bit += 3 + bits + pair * 8;
-    if (a >= alphabet || z >= alphabet || b->bit > b->end) return WLL_ERR_INVALID_DATA;
+    if (a >= alphabet || z >= alphabet || b->bit > b->end) return QW_ERR_INVALID_DATA;
     short_code(code, a, z);
-    return WLL_OK;
+    return QW_OK;
   }
 
   /* Even an unaligned lookahead includes all 19 three-bit lengths. */
@@ -167,7 +167,7 @@ static wll_status read_code(Bits *b, wll_mem *m, Code *code, unsigned alphabet) 
   } else {
     ++b->bit;
   }
-  if (b->bit > b->end || limit > alphabet) return WLL_ERR_INVALID_DATA;
+  if (b->bit > b->end || limit > alphabet) return QW_ERR_INVALID_DATA;
   uint32_t pool[128];
   Code meta;
   unsigned hist[16] = {0};
@@ -179,8 +179,8 @@ static wll_status read_code(Bits *b, wll_mem *m, Code *code, unsigned alphabet) 
     hist[rank[i]]++;
     if (rank[i]) symbols[count++] = (uint16_t)((i << 4) | rank[i]);
   }
-  if (compile_code(m, &meta, symbols, count, pool, hist) != WLL_OK)
-    return WLL_ERR_INVALID_DATA;
+  if (compile_code(m, &meta, symbols, count, pool, hist) != QW_OK)
+    return QW_ERR_INVALID_DATA;
   count = 0;
   memset(hist, 0, sizeof(hist));
 
@@ -213,7 +213,7 @@ static wll_status read_code(Bits *b, wll_mem *m, Code *code, unsigned alphabet) 
       unsigned extra = op == 18 ? 7 : op - 14;
       unsigned times = (op == 18 ? 11 : 3) + ((word >> bits) & ((1u << extra) - 1));
       at += extra;
-      if (times > alphabet - used) return WLL_ERR_INVALID_DATA;
+      if (times > alphabet - used) return QW_ERR_INVALID_DATA;
       if (op == 16) {
         hist[prior] += times;
         for (unsigned i = 0; i < times; ++i)
@@ -223,7 +223,7 @@ static wll_status read_code(Bits *b, wll_mem *m, Code *code, unsigned alphabet) 
     }
   }
   b->bit = at;
-  if (b->bit > b->end) return WLL_ERR_INVALID_DATA;
+  if (b->bit > b->end) return QW_ERR_INVALID_DATA;
   return compile_code(m, code, symbols, count, NULL, hist);
 }
 

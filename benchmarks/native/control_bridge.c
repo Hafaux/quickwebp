@@ -4,43 +4,27 @@
 #include <stdint.h>
 #include <stdlib.h>
 
-#include "wll.h"
-#ifndef PATCH_ONLY
 #include "webp/decode.h"
 #include "webp/encode.h"
 #include "wpd.h"
 #ifdef WITH_IMAGEIO
 int imageio_decode(const uint8_t*, size_t, int, int, uint8_t*);
 #endif
-#endif
 
 typedef struct {
-  wll_encoder* enc;
-  wll_decoder* dec;
-#ifndef PATCH_ONLY
   WPDDecoder* wpd;
   int threads;
-#endif
 } Session;
 
 void destroy(Session* s) {
   if (!s) return;
-  if (s->enc) wll_encoder_free(s->enc);
-  if (s->dec) wll_decoder_free(s->dec);
-#ifndef PATCH_ONLY
   if (s->wpd) wpd_decoder_free(s->wpd);
-#endif
   free(s);
 }
 
 Session* create(int threads) {
   Session* s = calloc(1, sizeof(*s));
   if (!s) return NULL;
-  s->enc = wll_encoder_new();
-  s->dec = wll_decoder_new();
-  if (!s->enc || !s->dec || wll_encoder_set_level(s->enc, WLL_LEVEL_FAST))
-    goto fail;
-#ifndef PATCH_ONLY
   s->threads = threads;
   s->wpd = wpd_decoder_create();
   WPDDecoderOptions opts = WPD_DECODER_OPTIONS_INIT;
@@ -48,11 +32,6 @@ Session* create(int threads) {
   if (!s->wpd || wpd_decoder_set_options(s->wpd, &opts) ||
       wpd_decoder_set_output_format(s->wpd, WPD_PIX_FMT_RGBA))
     goto fail;
-#endif
-#ifdef PATCH_ONLY
-  extern void wll_pipeline(wll_decoder*, int);
-  wll_pipeline(s->dec, threads != 1);
-#endif
   return s;
 fail:
   destroy(s);
@@ -63,62 +42,45 @@ fail:
 size_t encode_image(Session* s, int mode, const uint8_t* rgba, int w, int h,
                     uint8_t** out) {
   *out = NULL;
-#ifndef PATCH_ONLY
-  if (mode > 0) {
-    WebPConfig c;
-    WebPPicture pic;
-    WebPMemoryWriter wr;
-    if (!WebPConfigInit(&c) || !WebPPictureInit(&pic)) return 0;
-    if (mode >= 256) {
-      // The control DLL uses 256 + quality for the fastest preset and
-      // 512 + quality for the default preset.
-      if (mode >= 768 || (mode & 255) > 100) return 0;
-      c.method = mode >= 512 ? 4 : 0;
-      c.quality = (float)(mode & 255);
-    } else {
-      if (!WebPConfigLosslessPreset(&c, mode - 1)) return 0;
-      c.exact = 1;
-      pic.use_argb = 1;
-    }
-    c.thread_level = s->threads > 1;
-    pic.width = w;
-    pic.height = h;
-    WebPMemoryWriterInit(&wr);
-    pic.writer = WebPMemoryWrite;
-    pic.custom_ptr = &wr;
-    int ok = WebPPictureImportRGBA(&pic, rgba, w * 4) && WebPEncode(&c, &pic);
-    WebPPictureFree(&pic);
-    if (!ok) {
-      WebPMemoryWriterClear(&wr);
-      return 0;
-    }
-    *out = wr.mem;
-    return wr.size;
+  if (mode <= 0) return 0;
+  WebPConfig c;
+  WebPPicture pic;
+  WebPMemoryWriter wr;
+  if (!WebPConfigInit(&c) || !WebPPictureInit(&pic)) return 0;
+  if (mode >= 256) {
+    // The control DLL uses 256 + quality for the fastest preset and
+    // 512 + quality for the default preset.
+    if (mode >= 768 || (mode & 255) > 100) return 0;
+    c.method = mode >= 512 ? 4 : 0;
+    c.quality = (float)(mode & 255);
+  } else {
+    if (!WebPConfigLosslessPreset(&c, mode - 1)) return 0;
+    c.exact = 1;
+    pic.use_argb = 1;
   }
-#endif
-  size_t n = 0;
-  if (wll_encoder_encode(s->enc, rgba, w, h, w * 4, out, &n) != WLL_OK)
+  c.thread_level = s->threads > 1;
+  pic.width = w;
+  pic.height = h;
+  WebPMemoryWriterInit(&wr);
+  pic.writer = WebPMemoryWrite;
+  pic.custom_ptr = &wr;
+  int ok = WebPPictureImportRGBA(&pic, rgba, w * 4) && WebPEncode(&c, &pic);
+  WebPPictureFree(&pic);
+  if (!ok) {
+    WebPMemoryWriterClear(&wr);
     return 0;
-  return n;
+  }
+  *out = wr.mem;
+  return wr.size;
 }
 
 void release_image(int mode, uint8_t* out) {
-#ifdef PATCH_ONLY
   (void)mode;
-#else
-  if (mode > 0) {
-    WebPFree(out);
-    return;
-  }
-#endif
-  wll_free(out);
+  WebPFree(out);
 }
 
 int decode_image(Session* s, int mode, const uint8_t* data, size_t n, int w,
                  int h, uint8_t* out) {
-#ifdef PATCH_ONLY
-  (void)mode;
-#else
   size_t size = (size_t)w * h * 4;
   if (mode == 1) return WebPDecodeRGBAInto(data, n, out, size, w * 4) != NULL;
   if (mode == 4) {
@@ -148,6 +110,5 @@ int decode_image(Session* s, int mode, const uint8_t* data, size_t n, int w,
     wpd_frame_free(&frame);
     return ok;
   }
-#endif
-  return wll_decoder_decode(s->dec, data, n, out, w, h, w * 4) == WLL_OK;
+  return 0;
 }

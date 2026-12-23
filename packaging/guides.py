@@ -7,9 +7,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def write_guides(root: Path, *, windows: bool) -> None:
-    header = "wll.h" if windows else "include/quickwebp/wll.h"
+    header = "quickwebp.h" if windows else "include/quickwebp/quickwebp.h"
     destinations = {
-        "wll.h": header,
+        "quickwebp.h": header,
         "check_link.c": "check_link.c" if windows else "tests/check_link.c",
         "embedding.c": "embedding.c" if windows else "tests/native/embedding.c",
         "SECURITY.md": "SECURITY.md",

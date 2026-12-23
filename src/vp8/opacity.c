@@ -137,11 +137,11 @@ static inline int qw_choose_alpha(const uint8_t *src, int w, size_t n,
 uint8_t *qw_opacity_pack(uint8_t *a, int width, int height, int workers,
                          int dense, uint32_t *bytes) {
   if (bytes) *bytes = 0;
-  if (!a || !bytes || width <= 0 || height <= 0 || width > WLL_MAX_DIMENSION ||
-      height > WLL_MAX_DIMENSION) {
+  if (!a || !bytes || width <= 0 || height <= 0 || width > QW_MAX_DIMENSION ||
+      height > QW_MAX_DIMENSION) {
     return NULL;
   }
-  workers = qw_max(1, qw_min(workers, WLL_MAX_WORKERS));
+  workers = qw_max(1, qw_min(workers, QW_MAX_WORKERS));
   const size_t n = (size_t)width * (size_t)height;
 
   if (n > 4) {
@@ -201,16 +201,16 @@ uint8_t *qw_opacity_pack(uint8_t *a, int width, int height, int workers,
 }
 
 #ifndef QUICKWEBP_NO_DECODE
-wll_status qw_opacity_read(wll_mem *mem, int workers, const uint8_t *data,
+qw_status qw_opacity_read(qw_workspace *mem, int workers, const uint8_t *data,
                            size_t bytes, uint8_t *alpha, int width,
                            int height) {
-  if (!alpha || width <= 0 || height <= 0 || width > WLL_MAX_DIMENSION ||
-      height > WLL_MAX_DIMENSION) {
-    return WLL_ERR_INVALID_ARG;
+  if (!alpha || width <= 0 || height <= 0 || width > QW_MAX_DIMENSION ||
+      height > QW_MAX_DIMENSION) {
+    return QW_ERR_INVALID_ARG;
   }
-  if (!data || bytes == 0) return WLL_ERR_INVALID_DATA;
+  if (!data || bytes == 0) return QW_ERR_INVALID_DATA;
 
-  workers = qw_max(1, qw_min(workers, WLL_MAX_WORKERS));
+  workers = qw_max(1, qw_min(workers, QW_MAX_WORKERS));
   const uint8_t flags = data[0];
   const unsigned compression = flags & 3u;
   const unsigned filter = (flags >> 2) & 3u;
@@ -220,25 +220,25 @@ wll_status qw_opacity_read(wll_mem *mem, int workers, const uint8_t *data,
    * - Preprocessing bits (4..5): 0 = none, 1 = level reduction (no decoder
    *   transformation required); values 2..3 are undefined.
    * - Compression bits (0..1): 0 = raw, 1 = VP8L; values 2..3 are invalid. */
-  if (compression > 1u || preproc > 1u) return WLL_ERR_INVALID_DATA;
+  if (compression > 1u || preproc > 1u) return QW_ERR_INVALID_DATA;
 
   const uint8_t *payload = data + 1;
   const size_t payload_bytes = bytes - 1u;
   const size_t total = (size_t)width * (size_t)height;
 
   if (compression == 0u) {
-    if (payload_bytes < total) return WLL_ERR_INVALID_DATA;
+    if (payload_bytes < total) return QW_ERR_INVALID_DATA;
     qw_opacity_unfilter((int)filter, payload, alpha, width, height, workers);
-    return WLL_OK;
+    return QW_OK;
   }
 
-  if (payload_bytes == 0) return WLL_ERR_INVALID_DATA;
-  wll_status st =
+  if (payload_bytes == 0) return QW_ERR_INVALID_DATA;
+  qw_status st =
       qw_vp8l_mask(mem, workers, payload, payload_bytes, alpha, width, height);
-  if (st != WLL_OK) return st;
+  if (st != QW_OK) return st;
   if (filter != QW_OPACITY_FILTER_NONE)
     qw_opacity_unfilter((int)filter, alpha, alpha, width, height, workers);
-  return WLL_OK;
+  return QW_OK;
 }
 
 /* Scatter packed alpha bytes into byte 3 of each RGBA pixel without modifying
@@ -306,7 +306,7 @@ void qw_opacity_merge(int workers, const uint8_t *alpha, int width, int height,
   if (!alpha || !rgba || width <= 0 || height <= 0) return;
   const size_t row_bytes = (size_t)width * 4u;
   if (stride < row_bytes) return;
-  workers = qw_max(1, qw_min(workers, WLL_MAX_WORKERS));
+  workers = qw_max(1, qw_min(workers, QW_MAX_WORKERS));
   const size_t total = (size_t)width * (size_t)height;
 
   if (stride == row_bytes) {

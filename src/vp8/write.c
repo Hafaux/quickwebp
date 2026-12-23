@@ -241,7 +241,7 @@ static void pack_job(void *context, size_t rank) {
   }
 }
 
-static wll_status pack_partitions(const Picture *pic, const qw_settings *s,
+static qw_status pack_partitions(const Picture *pic, const qw_settings *s,
                                    const Alphabet *book, const RowLog *row,
                                    int count, int workers, Interval *modes,
                                    Interval *streams) {
@@ -250,10 +250,10 @@ static wll_status pack_partitions(const Picture *pic, const qw_settings *s,
   const int jobs = qw_min(pairs + 1, qw_workers(workers, n, 48));
   PackJob task = {pic, s, book, row, count, jobs, modes, streams};
   qw_parallel(jobs, &task, pack_job);
-  if (modes->failed) return WLL_ERR_OUT_OF_MEMORY;
+  if (modes->failed) return QW_ERR_OUT_OF_MEMORY;
   for (int i = 0; i < count; ++i)
-    if (streams[i].failed) return WLL_ERR_OUT_OF_MEMORY;
-  return WLL_OK;
+    if (streams[i].failed) return QW_ERR_OUT_OF_MEMORY;
+  return QW_OK;
 }
 
 static void drop_partitions(Interval *modes, Interval *streams, int count) {
@@ -274,7 +274,7 @@ static void drop_partitions(Interval *modes, Interval *streams, int count) {
 #define QW_COEFF_LIMIT (1u << 24)
 #endif
 
-static wll_status make_streams(wll_mem *mem, int workers, const Picture *pic,
+static qw_status make_streams(qw_workspace *mem, int workers, const Picture *pic,
                                const qw_settings *s, Interval *modes,
                                Interval *streams, int *parts, int plan) {
   const int w = pic->cols, h = pic->rows, n = w * h;
@@ -283,12 +283,12 @@ static wll_status make_streams(wll_mem *mem, int workers, const Picture *pic,
   const size_t initial = MAX_CODES + (size_t)w * (pic->quality >= 89 ? 240 : 124);
   const int concurrent = qw_min(h, 1 + n / (w + 2 * (h - 1)));
   const int jobs = qw_min(concurrent, qw_workers(workers, n, 40));
-  RowLog *row = wll_mem_calloc(mem, h, sizeof(*row));
-  uint16_t *codes = wll_mem_alloc(mem, initial * h * sizeof(*codes));
-  Census *stats = wll_mem_calloc(mem, jobs, sizeof(*stats));
-  Alphabet *book = wll_mem_alloc(mem, sizeof(*book));
-  Transfers *bank = wll_mem_alloc(mem, sizeof(*bank) * VARIABLE);
-  wll_status status = WLL_ERR_OUT_OF_MEMORY;
+  RowLog *row = qw_scratch_zero(mem, h, sizeof(*row));
+  uint16_t *codes = qw_scratch(mem, initial * h * sizeof(*codes));
+  Census *stats = qw_scratch_zero(mem, jobs, sizeof(*stats));
+  Alphabet *book = qw_scratch(mem, sizeof(*book));
+  Transfers *bank = qw_scratch(mem, sizeof(*bank) * VARIABLE);
+  qw_status status = QW_ERR_OUT_OF_MEMORY;
   if (row && codes && stats && book && bank) {
     for (int y = 0; y < h; ++y) {
       atomic_init(&row[y].ready, 0);
@@ -317,7 +317,7 @@ static wll_status make_streams(wll_mem *mem, int workers, const Picture *pic,
         status = pack_partitions(pic, s, book, row, *parts, workers, modes, streams);
         if (status) break;
         if (modes->used >= QW_MODE_LIMIT) {
-          status = WLL_ERR_PARTITION;
+          status = QW_ERR_PARTITION;
           break;
         }
         int overflow = 0;
@@ -330,24 +330,24 @@ static wll_status make_streams(wll_mem *mem, int workers, const Picture *pic,
     }
     for (int j = 0; j < h; ++j) free(row[j].overflow);
   }
-  wll_mem_free(mem, bank);
-  wll_mem_free(mem, book);
-  wll_mem_free(mem, stats);
-  wll_mem_free(mem, codes);
-  wll_mem_free(mem, row);
+  qw_drop(mem, bank);
+  qw_drop(mem, book);
+  qw_drop(mem, stats);
+  qw_drop(mem, codes);
+  qw_drop(mem, row);
   return status;
 }
 
-static wll_status compress_planes(wll_mem *mem, int workers, Picture *p,
+static qw_status compress_planes(qw_workspace *mem, int workers, Picture *p,
                                   const qw_settings *s, Interval *modes,
                                   Interval *streams, int *parts) {
   int n = p->cols * p->rows;
   p->prices = priority;
-  p->map = wll_mem_alloc(mem, n * sizeof(*p->map));
+  p->map = qw_scratch(mem, n * sizeof(*p->map));
   const int edge_rows = workers == 1 ? 2 : p->rows + 1;
-  p->edge = wll_mem_alloc(mem, edge_rows * (p->cols + 1) * sizeof(*p->edge));
-  wll_status st = WLL_ERR_OUT_OF_MEMORY;
-  if (p->dense) p->search = wll_mem_alloc(mem, s->groups * sizeof(*p->search));
+  p->edge = qw_scratch(mem, edge_rows * (p->cols + 1) * sizeof(*p->edge));
+  qw_status st = QW_ERR_OUT_OF_MEMORY;
+  if (p->dense) p->search = qw_scratch(mem, s->groups * sizeof(*p->search));
   if (p->map && p->edge && (!p->dense || p->search)) {
     for (int i = 0; i < s->groups; ++i) {
       p->scale[i] = prepare_scales(s, i);
@@ -363,13 +363,13 @@ static wll_status compress_planes(wll_mem *mem, int workers, Picture *p,
         settings.groups = 1;
       }
       st = make_streams(mem, workers, p, &settings, modes, streams, parts, plan);
-      if (st != WLL_ERR_PARTITION) break;
+      if (st != QW_ERR_PARTITION) break;
       drop_partitions(modes, streams, *parts);
     }
   }
-  wll_mem_free(mem, p->search);
-  wll_mem_free(mem, p->map);
-  wll_mem_free(mem, p->edge);
+  qw_drop(mem, p->search);
+  qw_drop(mem, p->map);
+  qw_drop(mem, p->edge);
   return st;
 }
 
@@ -389,20 +389,20 @@ static void compress_alpha(void *context) {
 static void alpha_barrier(void *context) { (void)context; }
 #endif
 
-wll_status qw_vp8_write(wll_mem *mem, int workers, int dense, const uint8_t *rgba,
+qw_status qw_vp8_write(qw_workspace *mem, int workers, int dense, const uint8_t *rgba,
                         int width, int height, size_t stride, int quality,
                         const uint8_t *alpha_lut, uint8_t **out, size_t *out_size) {
   init_writer();
   int cols = (width + 15) / 16, rows = (height + 15) / 16;
   size_t pixels = (size_t)width * height;
   size_t uv = (size_t)((width + 1) / 2) * ((height + 1) / 2);
-  uint8_t *y = wll_mem_alloc(mem, 2 * (pixels + uv) + (dense ? cols * rows : 0));
+  uint8_t *y = qw_scratch(mem, 2 * (pixels + uv) + (dense ? cols * rows : 0));
   const int uniform = dense && quality < 85;
-  qw_choice *blocks = uniform ? NULL : wll_mem_alloc(mem, cols * rows * sizeof(*blocks));
+  qw_choice *blocks = uniform ? NULL : qw_scratch(mem, cols * rows * sizeof(*blocks));
   if (!y || (!uniform && !blocks)) {
-    wll_mem_free(mem, blocks);
-    wll_mem_free(mem, y);
-    return WLL_ERR_OUT_OF_MEMORY;
+    qw_drop(mem, blocks);
+    qw_drop(mem, y);
+    return QW_ERR_OUT_OF_MEMORY;
   }
   uint8_t *u = y + pixels, *v = u + uv, *a = v + uv;
   int active = alpha_lut
@@ -435,7 +435,7 @@ wll_status qw_vp8_write(wll_mem *mem, int workers, int dense, const uint8_t *rgb
     hide_colors(y, u, v, a, width, height, jobs);
   }
   qw_settings settings;
-  wll_status st = WLL_OK;
+  qw_status st = QW_OK;
   const int strength = quality >= 65 ? 24 : 22;
   if (uniform) {
     double rate = quality < 75 ? quality / 150. : (2 * quality - 100) / 100.;
@@ -471,12 +471,12 @@ wll_status qw_vp8_write(wll_mem *mem, int workers, int dense, const uint8_t *rgb
   } else
 #endif
   if (active && !st) compress_alpha(&alpha);
-  if (!st && active && !alpha.data) st = WLL_ERR_OUT_OF_MEMORY;
+  if (!st && active && !alpha.data) st = QW_ERR_OUT_OF_MEMORY;
   if (!st) st = wrap_webp(mem, width, height, &modes, streams, parts, alpha.data,
                            alpha.size, out, out_size);
   drop_partitions(&modes, streams, parts);
   free(alpha.data);
-  wll_mem_free(mem, blocks);
-  wll_mem_free(mem, y);
+  qw_drop(mem, blocks);
+  qw_drop(mem, y);
   return st;
 }

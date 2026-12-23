@@ -58,19 +58,14 @@ def synthetic():
 
 def check():
     codecs = bench.quick_encoders()
-    stock = bench.Codec(bench.stock, 0)
     ref = bench.Codec(bench.stock, 1)
     results = []
     for label, img in synthetic():
         w, h, raw = img
         output = C.create_string_buffer(4 * w * h)
         sizes = {}
-        for name in ("fast", *codecs):
-            source = (
-                stock.encode(img, True)
-                if name == "fast"
-                else bench.checked_encode(img, codecs[name], (label, name))
-            )
+        for name in codecs:
+            source = bench.checked_encode(img, codecs[name], (label, name))
             sizes[name] = len(source)
             for n, decoder in codecs["quick_fast"].items():
                 C.memset(output, 0xA9, len(output))

@@ -186,12 +186,12 @@ static void verify(const qw_frame *frame, int jobs, size_t budget, int skip_opti
   uint8_t *pixels = malloc(size);
   assert(pixels);
   memset(pixels, 0x37, size);
-  wll_mem mem;
-  wll_mem_init(&mem, WLL_DEFAULT_CACHE_LIMIT);
+  qw_workspace mem;
+  qw_workspace_init(&mem, QW_DEFAULT_CACHE_LIMIT);
   mem.budget = budget;
   mem.skip_optional = skip_optional;
   for (int pass = 0; pass < 2; ++pass) {
-    assert(qw_vp8_read(&mem, jobs, frame, pixels + 1, stride, NULL) == WLL_OK);
+    assert(qw_vp8_read(&mem, jobs, frame, pixels + 1, stride, NULL) == QW_OK);
     assert(mem.allocated <= budget);
     assert(pixels[0] == 0x37 && pixels[size - 1] == 0x37);
     uint32_t hash = UINT32_C(2166136261);
@@ -206,15 +206,15 @@ static void verify(const qw_frame *frame, int jobs, size_t budget, int skip_opti
     }
     assert(hash == expected);
   }
-  wll_mem_release(&mem);
+  qw_workspace_clear(&mem);
   assert(mem.allocated == 0);
   free(pixels);
 }
 
 static void check(const uint8_t *src, size_t size, int w, int h, uint32_t expected) {
   qw_frame frame = {.image = src, .size = size, .width = w, .height = h};
-  verify(&frame, 1, WLL_DEFAULT_MAX_WORKSPACE_BYTES, 0, expected);
-  verify(&frame, 12, WLL_DEFAULT_MAX_WORKSPACE_BYTES, 0, expected);
+  verify(&frame, 1, QW_DEFAULT_MAX_WORKSPACE_BYTES, 0, expected);
+  verify(&frame, 12, QW_DEFAULT_MAX_WORKSPACE_BYTES, 0, expected);
   /* Force the tiled image to retain only one row of macroblocks. */
   verify(&frame, 8, 18 << 10, 1, expected);
 
@@ -225,27 +225,27 @@ static void check(const uint8_t *src, size_t size, int w, int h, uint32_t expect
   memcpy(padded, src, size);
   frame.image = padded;
   frame.size = sizeof(padded);
-  verify(&frame, 6, WLL_DEFAULT_MAX_WORKSPACE_BYTES, 0, expected);
-  verify(&frame, 6, WLL_DEFAULT_MAX_WORKSPACE_BYTES, 1, expected);
+  verify(&frame, 6, QW_DEFAULT_MAX_WORKSPACE_BYTES, 0, expected);
+  verify(&frame, 6, QW_DEFAULT_MAX_WORKSPACE_BYTES, 1, expected);
 
   uint8_t *out = malloc((size_t)w * h * 4);
   assert(out);
-  wll_mem mem;
-  wll_mem_init(&mem, 0);
+  qw_workspace mem;
+  qw_workspace_init(&mem, 0);
   mem.budget = 1;
-  assert(qw_vp8_read(&mem, 12, &frame, out, w * 4, NULL) == WLL_ERR_LIMIT);
+  assert(qw_vp8_read(&mem, 12, &frame, out, w * 4, NULL) == QW_ERR_LIMIT);
   assert(!mem.allocated);
-  mem.budget = WLL_DEFAULT_MAX_WORKSPACE_BYTES;
+  mem.budget = QW_DEFAULT_MAX_WORKSPACE_BYTES;
   mem.exceeded = 0;
   frame.image = src;
   const size_t cuts[] = {0, 9, 10, size / 2, size - 12};
   for (size_t i = 0; i < sizeof(cuts) / sizeof(*cuts); ++i) {
     frame.size = cuts[i];
-    assert(qw_vp8_read(&mem, 12, &frame, out, w * 4, NULL) == WLL_ERR_INVALID_DATA);
+    assert(qw_vp8_read(&mem, 12, &frame, out, w * 4, NULL) == QW_ERR_INVALID_DATA);
     assert(!mem.allocated);
   }
   frame.size = size;
-  assert(qw_vp8_read(&mem, 12, &frame, out, w * 4, NULL) == WLL_OK);
+  assert(qw_vp8_read(&mem, 12, &frame, out, w * 4, NULL) == QW_OK);
   assert(!mem.allocated);
   free(out);
 }

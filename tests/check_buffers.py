@@ -18,23 +18,23 @@ import quickwebp as qw  # noqa: E402
 W, H = 65, 53
 N = W * H
 RGBA = bytes((x * (x >> 4) + 71 * x) & 255 for x in range(N * 4))
-MODES = ("fast", "compact", "lossy", "lossy-compact")
+SETTINGS = [(True, 0), (True, 1), (True, 2), (False, 0), (False, 1)]
 
 
 class Buffers(unittest.TestCase):
     def setUp(self):
         self.codec = qw.Codec()
         self.addCleanup(self.codec.close)
-        self.data = self.codec.encode(RGBA, W, H)
+        self.data = self.codec.encode(RGBA, W, H, lossless=True)
 
     def test_encode_into(self):
-        for mode in MODES:
-            options = {"mode": mode}
-            if mode == "lossy":
+        for lossless, effort in SETTINGS:
+            options = dict(lossless=lossless, effort=effort)
+            if not lossless and effort == 0:
                 options["alpha_lut"] = bytes(reversed(range(256)))
-            if mode == "lossy-compact":
+            if not lossless and effort == 1:
                 options["alpha_levels"] = 17
-            with self.subTest(mode=mode):
+            with self.subTest(lossless=lossless, effort=effort):
                 expected = self.codec.encode(RGBA, W, H, **options)
                 size = len(expected)
                 for capacity in (0, size - 1, size, size + 8):
@@ -55,8 +55,10 @@ class Buffers(unittest.TestCase):
                     self.assertEqual(src, RGBA)
                     src.clear()
                     dst.clear()
-                    if mode.startswith("lossy"):
-                        exact = self.codec.encode(RGBA, W, H, mode=mode)
+                    if not lossless:
+                        exact = self.codec.encode(
+                            RGBA, W, H, lossless=lossless, effort=effort
+                        )
                         self.assertEqual(self.codec.decode(exact)[2][3::4], RGBA[3::4])
 
     def test_encode_destinations(self):
@@ -75,7 +77,8 @@ class Buffers(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "overlap"):
                     self.codec.encode_into(a, W, H, b)
             self.assertEqual(
-                self.codec.encode_into(src, W, H, view[len(RGBA) :]), len(self.data)
+                self.codec.encode_into(src, W, H, view[len(RGBA) :], lossless=True),
+                len(self.data),
             )
         self.assertEqual(buf, RGBA + self.data)
         small = bytearray(3)
@@ -87,20 +90,26 @@ class Buffers(unittest.TestCase):
             self.fail("Short destination was accepted")
 
     def test_slices_padding_and_reencode(self):
-        for mode in MODES:
-            with self.subTest(mode=mode):
-                data = self.codec.encode(RGBA, W, H, mode=mode)
+        for lossless, effort in SETTINGS:
+            with self.subTest(lossless=lossless, effort=effort):
+                data = self.codec.encode(RGBA, W, H, lossless=lossless, effort=effort)
                 raw = bytearray(b"_" + RGBA + b"__")
                 sliced = memoryview(raw)[1:-2].cast("B", (H, W, 4))
                 for source in (sliced, sliced.toreadonly()):
-                    self.assertEqual(self.codec.encode(source, W, H, mode=mode), data)
+                    self.assertEqual(
+                        self.codec.encode(
+                            source, W, H, lossless=lossless, effort=effort
+                        ),
+                        data,
+                    )
                 w, h, rgba = self.codec.decode(bytearray(data))
                 self.assertEqual((w, h), (W, H))
                 self.assertEqual(rgba[3::4], RGBA[3::4])
-                if mode in MODES[:2]:
+                if lossless:
                     self.assertEqual(rgba, RGBA)
                 self.assertEqual(
-                    self.codec.decode(self.codec.encode(rgba, w, h))[2], rgba
+                    self.codec.decode(self.codec.encode(rgba, w, h, lossless=True))[2],
+                    rgba,
                 )
                 readonly = memoryview(b"xx" + data + b"x")[2:-1]
                 storage = bytearray(b"_" * (len(RGBA) + 10))
@@ -115,7 +124,7 @@ class Buffers(unittest.TestCase):
             self.skipTest("NumPy is optional")
         a = np.frombuffer(RGBA, dtype=np.uint8).reshape((H, W, 4))
         for src in (a, a.copy()):
-            self.assertEqual(self.codec.encode(src, W, H), self.data)
+            self.assertEqual(self.codec.encode(src, W, H, lossless=True), self.data)
         dst = np.empty_like(a)
         self.codec.decode_into(np.frombuffer(self.data, dtype=np.uint8), dst)
         self.assertEqual(dst.tobytes(), RGBA)
@@ -189,8 +198,8 @@ class Buffers(unittest.TestCase):
                     c.decode(buf)
             self.assertEqual(c.decode(self.data), (W, H, RGBA))
         with qw.Codec(max_workspace_bytes=1) as c:
-            for mode in MODES:
-                data = c.encode(RGBA, W, H, mode=mode)
+            for lossless, effort in SETTINGS:
+                data = c.encode(RGBA, W, H, lossless=lossless, effort=effort)
                 with self.assertRaisesRegex(ValueError, "resource limits"):
                     c.decode(data)
                 with self.assertRaisesRegex(ValueError, "resource limits"):
@@ -201,13 +210,13 @@ class Buffers(unittest.TestCase):
         # themselves while leaving insufficient room for compressed alpha.
         w, h = 257, 130
         rgba = bytes((17 * i + i * i // 5) & 255 for i in range(w * h * 4))
-        for mode in MODES[2:]:
-            data = self.codec.encode(rgba, w, h, mode=mode)
+        for lossless, effort in SETTINGS[-2:]:
+            data = self.codec.encode(rgba, w, h, lossless=lossless, effort=effort)
             expected = self.codec.decode(data)
             self.assertEqual(expected[2][3::4], rgba[3::4])
             succeeded = False
             for kib in (96, 128, 300, 360, 460, 512, 688, 768, 1024):
-                with self.subTest(mode=mode, kib=kib):
+                with self.subTest(lossless=lossless, effort=effort, kib=kib):
                     with qw.Codec(max_workspace_bytes=kib << 10) as c:
                         try:
                             result = c.decode(data)

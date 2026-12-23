@@ -153,11 +153,9 @@ def extended(data, w, h):
 
 
 def verify_batch(items, full=False, seed=1):
-    fast = bench.Codec(bench.stock, 0)
     others = {
         "libwebp": bench.Codec(bench.stock, 1),
         "wpd": bench.Codec(bench.stock, 2, 1),
-        "wll": fast,
     }
     if full:
         others.update(
@@ -176,9 +174,6 @@ def verify_batch(items, full=False, seed=1):
     for i, (name, img, files) in enumerate(items):
         w, h, raw = img
         out = C.create_string_buffer(len(raw))
-        control = fast.encode(img, True)
-        if "fast" in files and control != files["fast"]:
-            raise ValueError((name, "frozen WLL Fast fixture changed"))
         generated = {
             kind: bench.checked_encode(img, workers, (name, kind))
             for kind, workers in encoders.items()
@@ -186,7 +181,7 @@ def verify_batch(items, full=False, seed=1):
         stats["cases"] += 1
         stats["pixels"] += w * h
         stats["verified_encodes"] += len(encoders) * len(codecs)
-        tests = {"fast": control, **files, **generated}
+        tests = {**files, **generated}
         if not files:
             if max(w, h) < 16384 and i % 5 == 1:
                 tests["z0"] = z0.encode(img, True)
@@ -200,7 +195,7 @@ def verify_batch(items, full=False, seed=1):
                 decoder.decode(img, data, out)
                 assert out.raw == raw, ("pixels", name, src, w, h, k)
                 stats["native_decodes"] += 1
-        for src in ("fast", *generated):
+        for src in generated:
             data = tests[src]
             for k, decoder in others.items():
                 C.memset(out, 0xBE, len(raw))

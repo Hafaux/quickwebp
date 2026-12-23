@@ -83,6 +83,8 @@ def main():
     flags = [
         "-std=c11",
         "-O3",
+        "-fstack-protector-strong",
+        "-mguard=cf",
         f"-ffile-prefix-map={PROJECT}=.",
         f"-ffile-prefix-map={simde}=simde",
         "-static",
@@ -184,7 +186,7 @@ def main():
         (PROJECT / "LICENSE", "LICENSE"),
         (PROJECT / "NOTICE", "NOTICE"),
         (simde / "COPYING", "SIMDe-LICENSE.txt"),
-        (INCLUDE / "wll.h", "wll.h"),
+        (INCLUDE / "quickwebp.h", "quickwebp.h"),
         (PYTHON / "quickwebp.py", "quickwebp.py"),
         (PROJECT / "tests/check_codec.py", "check.py"),
         (PROJECT / "tests/check_buffers.py", "check_buffers.py"),

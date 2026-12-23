@@ -96,13 +96,15 @@ class QuickWebPAdapter:
         quality: int | None = None,
     ) -> bytes:
         if mode in ("fast", "compact"):
-            return self._codec.encode(rgba, width, height, mode=mode)
+            return self._codec.encode(
+                rgba, width, height, lossless=True, effort=int(mode == "compact")
+            )
         if mode in ("lossy", "lossy-compact"):
             return self._codec.encode(
                 rgba,
                 width,
                 height,
-                mode=mode,
+                effort=int(mode == "lossy-compact"),
                 quality=75 if quality is None else int(quality),
             )
         raise ValueError(f"Unsupported QuickWebP mode: {mode!r}")

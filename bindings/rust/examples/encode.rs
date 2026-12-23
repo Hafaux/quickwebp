@@ -5,12 +5,12 @@
 //! cargo run --release --example encode -- input.rgba 640 480 output.webp 80
 //! ```
 //!
-//! Leave out the quality for lossless output.
+//! Pass --lossless in place of the quality for exact RGBA.
 
 use std::error::Error;
 use std::process::ExitCode;
 
-use quickwebp_sys::{Encoder, Format};
+use quickwebp_sys::{EncodeOptions, Encoder};
 
 fn main() -> ExitCode {
     match run() {
@@ -24,18 +24,22 @@ fn main() -> ExitCode {
 
 fn run() -> Result<(), Box<dyn Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let (input, width, height, output, format) = match args.as_slice() {
-        [input, width, height, output] => (input, width, height, output, Format::Lossless),
-        [input, width, height, output, quality] => {
-            let quality = quality.parse()?;
-            (input, width, height, output, Format::Lossy { quality })
-        }
-        _ => return Err("usage: encode INPUT.rgba WIDTH HEIGHT OUTPUT.webp [QUALITY]".into()),
+    let [input, width, height, output, rest @ ..] = args.as_slice() else {
+        return Err(
+            "usage: encode INPUT.rgba WIDTH HEIGHT OUTPUT.webp [QUALITY | --lossless]".into(),
+        );
     };
+    let mut options = EncodeOptions::default();
+    match rest {
+        [] => (),
+        [value] if value == "--lossless" => options.lossless = true,
+        [value] => options.quality = value.parse()?,
+        _ => return Err("expected a quality or --lossless".into()),
+    }
     let rgba = std::fs::read(input)?;
     let mut webp = Vec::new();
     let size =
-        Encoder::new()?.encode_into(&rgba, width.parse()?, height.parse()?, format, &mut webp)?;
+        Encoder::new()?.encode_into(&rgba, width.parse()?, height.parse()?, options, &mut webp)?;
     std::fs::write(output, &webp)?;
     println!("Wrote {size} bytes to {output}");
     Ok(())

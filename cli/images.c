@@ -6,7 +6,7 @@
 #include <string.h>
 
 #include "cli.h"
-#include "wll.h"
+#include "quickwebp.h"
 
 int parse_number(const char* text, size_t length, uint64_t max,
                  uint64_t* value) {
@@ -24,11 +24,11 @@ int parse_number(const char* text, size_t length, uint64_t max,
 
 int check_dimensions(const char* path, uint64_t width, uint64_t height,
                      uint64_t max_pixels) {
-  if (!width || !height || width > WLL_MAX_DIMENSION ||
-      height > WLL_MAX_DIMENSION)
+  if (!width || !height || width > QW_MAX_DIMENSION ||
+      height > QW_MAX_DIMENSION)
     return log_error("%s: %" PRIu64 "x%" PRIu64
                      " is out of range. Each side must be 1 to %d pixels",
-                     path, width, height, WLL_MAX_DIMENSION);
+                     path, width, height, QW_MAX_DIMENSION);
   if (width * height > max_pixels)
     return log_error("%s: %" PRIu64 "x%" PRIu64 " has %" PRIu64
                      " pixels. The limit is %" PRIu64

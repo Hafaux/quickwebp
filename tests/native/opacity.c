@@ -9,7 +9,7 @@
 #include <string.h>
 
 #include "core/frame.h"
-#include "core/mem.h"
+#include "core/workspace.h"
 #include "core/parallel.h"
 #include "vp8/opacity.h"
 #include "vp8/opacity_filter.h"
@@ -115,11 +115,11 @@ static void ref_unfilter(int filter, const uint8_t *src, uint8_t *dst, int w,
 
 /* ---- Deterministic packbits-style VP8L mask stub ----
  * Lets us test compression ratio selection, gradient comparison, raw fallback,
- * budget accounting through wll_mem, and full pack -> read round-trips. */
+ * budget accounting through qw_workspace, and full pack -> read round-trips. */
 
 static _Thread_local int stub_force_null = 0;
 static _Thread_local int stub_force_oversize = 0;
-static _Thread_local wll_status stub_read_status = WLL_OK;
+static _Thread_local qw_status stub_read_status = QW_OK;
 static _Thread_local size_t stub_read_alloc_bytes = 0;
 static _Thread_local int stub_last_workers = 0;
 
@@ -127,7 +127,7 @@ uint8_t *qw_encode_mask(uint8_t *alpha, int w, int h, int workers,
                         qw_mask_search search, uint32_t *bytes) {
   (void)search;
   assert(alpha != NULL && bytes != NULL && w > 0 && h > 0);
-  assert(workers >= 1 && workers <= WLL_MAX_WORKERS);
+  assert(workers >= 1 && workers <= QW_MAX_WORKERS);
   stub_last_workers = workers;
   const size_t n = (size_t)w * (size_t)h;
   if (stub_force_null) {
@@ -192,17 +192,17 @@ uint8_t *qw_encode_mask(uint8_t *alpha, int w, int h, int workers,
   return out;
 }
 
-wll_status qw_vp8l_mask(wll_mem *mem, int workers, const uint8_t *src,
+qw_status qw_vp8l_mask(qw_workspace *mem, int workers, const uint8_t *src,
                         size_t bytes, uint8_t *mask, int width, int height) {
   assert(src != NULL && mask != NULL && width > 0 && height > 0);
-  assert(workers >= 1 && workers <= WLL_MAX_WORKERS);
+  assert(workers >= 1 && workers <= QW_MAX_WORKERS);
   stub_last_workers = workers;
-  if (stub_read_status != WLL_OK) return stub_read_status;
+  if (stub_read_status != QW_OK) return stub_read_status;
   void *scratch = NULL;
   if (stub_read_alloc_bytes > 0) {
-    scratch = wll_mem_alloc(mem, stub_read_alloc_bytes);
+    scratch = qw_scratch(mem, stub_read_alloc_bytes);
     if (!scratch) {
-      return (mem && mem->exceeded) ? WLL_ERR_LIMIT : WLL_ERR_OUT_OF_MEMORY;
+      return (mem && mem->exceeded) ? QW_ERR_LIMIT : QW_ERR_OUT_OF_MEMORY;
     }
     memset(scratch, 0x33, stub_read_alloc_bytes);
   }
@@ -213,8 +213,8 @@ wll_status qw_vp8l_mask(wll_mem *mem, int workers, const uint8_t *src,
     if (tag < 128u) {
       size_t len = (size_t)tag + 1u;
       if (in + len > bytes || out + len > n) {
-        wll_mem_free(mem, scratch);
-        return WLL_ERR_INVALID_DATA;
+        qw_drop(mem, scratch);
+        return QW_ERR_INVALID_DATA;
       }
       memcpy(mask + out, src + in, len);
       in += len;
@@ -222,15 +222,15 @@ wll_status qw_vp8l_mask(wll_mem *mem, int workers, const uint8_t *src,
     } else {
       size_t len = (size_t)(tag - 128u) + 2u;
       if (in >= bytes || out + len > n) {
-        wll_mem_free(mem, scratch);
-        return WLL_ERR_INVALID_DATA;
+        qw_drop(mem, scratch);
+        return QW_ERR_INVALID_DATA;
       }
       memset(mask + out, src[in++], len);
       out += len;
     }
   }
-  wll_mem_free(mem, scratch);
-  return (out == n && in == bytes) ? WLL_OK : WLL_ERR_INVALID_DATA;
+  qw_drop(mem, scratch);
+  return (out == n && in == bytes) ? QW_OK : QW_ERR_INVALID_DATA;
 }
 
 /* ---- Pattern generator ---- */
@@ -424,8 +424,8 @@ static void test_read_protocol(void) {
   uint32_t state = 0x13579bdu;
   fill_pattern(src, W, H, 5, &state);
 
-  wll_mem mem;
-  wll_mem_init(&mem, 0);
+  qw_workspace mem;
+  qw_workspace_init(&mem, 0);
   /* Tiny budget: raw C=0 MUST succeed with zero allocations */
   mem.budget = 1;
 
@@ -440,13 +440,13 @@ static void test_read_protocol(void) {
       for (unsigned pre = 0; pre <= 1u; ++pre) {
         payload[0] = (uint8_t)((rsv << 6) | (pre << 4) | ((unsigned)f << 2));
         memset(out, 0xcc, N);
-        assert(qw_opacity_read(&mem, 4, payload, 1u + N, out, W, H) == WLL_OK);
+        assert(qw_opacity_read(&mem, 4, payload, 1u + N, out, W, H) == QW_OK);
         assert(memcmp(out, src, N) == 0);
         assert(mem.allocated == 0 && !mem.exceeded);
         /* Trailing bytes after raw payload are accepted */
         memset(out, 0xdd, N);
         assert(qw_opacity_read(&mem, 1, payload, sizeof(payload), out, W, H) ==
-               WLL_OK);
+               QW_OK);
         assert(memcmp(out, src, N) == 0);
       }
     }
@@ -454,7 +454,7 @@ static void test_read_protocol(void) {
     /* Truncated raw payload rejected */
     payload[0] = (uint8_t)((unsigned)f << 2);
     assert(qw_opacity_read(&mem, 1, payload, N, out, W, H) ==
-           WLL_ERR_INVALID_DATA);
+           QW_ERR_INVALID_DATA);
   }
 
   /* Invalid header bits */
@@ -463,33 +463,33 @@ static void test_read_protocol(void) {
   for (unsigned c = 2u; c <= 3u; ++c) {
     valid_raw[0] = (uint8_t)c;
     assert(qw_opacity_read(&mem, 1, valid_raw, sizeof(valid_raw), out, W, H) ==
-           WLL_ERR_INVALID_DATA);
+           QW_ERR_INVALID_DATA);
   }
   for (unsigned pre = 2u; pre <= 3u; ++pre) {
     valid_raw[0] = (uint8_t)(pre << 4);
     assert(qw_opacity_read(&mem, 1, valid_raw, sizeof(valid_raw), out, W, H) ==
-           WLL_ERR_INVALID_DATA);
+           QW_ERR_INVALID_DATA);
   }
 
   /* Empty / NULL data and invalid args */
-  assert(qw_opacity_read(&mem, 1, NULL, 10, out, W, H) == WLL_ERR_INVALID_DATA);
+  assert(qw_opacity_read(&mem, 1, NULL, 10, out, W, H) == QW_ERR_INVALID_DATA);
   assert(qw_opacity_read(&mem, 1, valid_raw, 0, out, W, H) ==
-         WLL_ERR_INVALID_DATA);
+         QW_ERR_INVALID_DATA);
   valid_raw[0] = 1; /* C=1 with zero-length VP8L bitstream */
   assert(qw_opacity_read(&mem, 1, valid_raw, 1, out, W, H) ==
-         WLL_ERR_INVALID_DATA);
+         QW_ERR_INVALID_DATA);
   assert(qw_opacity_read(&mem, 1, valid_raw, sizeof(valid_raw), NULL, W, H) ==
-         WLL_ERR_INVALID_ARG);
+         QW_ERR_INVALID_ARG);
   assert(qw_opacity_read(&mem, 1, valid_raw, sizeof(valid_raw), out, 0, H) ==
-         WLL_ERR_INVALID_ARG);
+         QW_ERR_INVALID_ARG);
   assert(qw_opacity_read(&mem, 1, valid_raw, sizeof(valid_raw), out, W, 0) ==
-         WLL_ERR_INVALID_ARG);
+         QW_ERR_INVALID_ARG);
   assert(qw_opacity_read(&mem, 1, valid_raw, sizeof(valid_raw), out,
-                         WLL_MAX_DIMENSION + 1, H) == WLL_ERR_INVALID_ARG);
+                         QW_MAX_DIMENSION + 1, H) == QW_ERR_INVALID_ARG);
   assert(qw_opacity_read(&mem, 1, valid_raw, sizeof(valid_raw), out, W,
-                         WLL_MAX_DIMENSION + 1) == WLL_ERR_INVALID_ARG);
+                         QW_MAX_DIMENSION + 1) == QW_ERR_INVALID_ARG);
 
-  /* Compressed C=1 across all 4 filters + budget propagation through wll_mem */
+  /* Compressed C=1 across all 4 filters + budget propagation through qw_workspace */
   uint8_t sparse[N];
   fill_pattern(sparse, W, H, 3, &state);
   for (int f = 0; f < 4; ++f) {
@@ -500,7 +500,7 @@ static void test_read_protocol(void) {
     fdata[0] = (uint8_t)(1u | ((unsigned)f << 2));
     mem.budget = 0;
     memset(out, 0xbb, N);
-    assert(qw_opacity_read(&mem, 4, fdata, fsize, out, W, H) == WLL_OK);
+    assert(qw_opacity_read(&mem, 4, fdata, fsize, out, W, H) == QW_OK);
     assert(memcmp(out, sparse, N) == 0);
     free(fdata);
   }
@@ -511,32 +511,32 @@ static void test_read_protocol(void) {
   stub_read_alloc_bytes = 4096;
   mem.budget = 2048;
   mem.exceeded = 0;
-  assert(qw_opacity_read(&mem, 2, cdata, csize, out, W, H) == WLL_ERR_LIMIT);
+  assert(qw_opacity_read(&mem, 2, cdata, csize, out, W, H) == QW_ERR_LIMIT);
   assert(mem.exceeded == 1 && mem.allocated == 0);
 
   mem.budget = 8192;
   mem.exceeded = 0;
-  assert(qw_opacity_read(&mem, 2, cdata, csize, out, W, H) == WLL_OK);
+  assert(qw_opacity_read(&mem, 2, cdata, csize, out, W, H) == QW_OK);
   assert(memcmp(out, sparse, N) == 0 && mem.allocated == 0);
 
   /* Error propagation from qw_vp8l_mask */
   stub_read_alloc_bytes = 0;
-  stub_read_status = WLL_ERR_INVALID_DATA;
+  stub_read_status = QW_ERR_INVALID_DATA;
   assert(qw_opacity_read(&mem, 2, cdata, csize, out, W, H) ==
-         WLL_ERR_INVALID_DATA);
-  stub_read_status = WLL_ERR_OUT_OF_MEMORY;
+         QW_ERR_INVALID_DATA);
+  stub_read_status = QW_ERR_OUT_OF_MEMORY;
   assert(qw_opacity_read(&mem, 2, cdata, csize, out, W, H) ==
-         WLL_ERR_OUT_OF_MEMORY);
-  stub_read_status = WLL_OK;
+         QW_ERR_OUT_OF_MEMORY);
+  stub_read_status = QW_OK;
 
   /* Worker clamping */
-  assert(qw_opacity_read(&mem, 0, cdata, csize, out, W, H) == WLL_OK);
+  assert(qw_opacity_read(&mem, 0, cdata, csize, out, W, H) == QW_OK);
   assert(stub_last_workers == 1);
-  assert(qw_opacity_read(&mem, 99, cdata, csize, out, W, H) == WLL_OK);
-  assert(stub_last_workers == WLL_MAX_WORKERS);
+  assert(qw_opacity_read(&mem, 99, cdata, csize, out, W, H) == QW_OK);
+  assert(stub_last_workers == QW_MAX_WORKERS);
 
   free(cdata);
-  wll_mem_release(&mem);
+  qw_workspace_clear(&mem);
   printf("Verified qw_opacity_read protocol, flags, errors and budget limits.\n");
 }
 
@@ -553,7 +553,7 @@ static void test_pack(void) {
   bytes = 99;
   assert(qw_opacity_pack(tiny, 2, -1, 1, 0, &bytes) == NULL && bytes == 0);
   bytes = 99;
-  assert(qw_opacity_pack(tiny, WLL_MAX_DIMENSION + 1, 1, 1, 0, &bytes) == NULL &&
+  assert(qw_opacity_pack(tiny, QW_MAX_DIMENSION + 1, 1, 1, 0, &bytes) == NULL &&
          bytes == 0);
 
   /* Small n <= 4 emits raw without modifying input */
@@ -568,7 +568,7 @@ static void test_pack(void) {
     assert(memcmp(p + 1, copy, n) == 0);
     assert(memcmp(tiny, copy, n) == 0);
     uint8_t dec[4];
-    assert(qw_opacity_read(NULL, 1, p, bytes, dec, w, h) == WLL_OK);
+    assert(qw_opacity_read(NULL, 1, p, bytes, dec, w, h) == QW_OK);
     assert(memcmp(dec, copy, n) == 0);
     free(p);
   }
@@ -619,9 +619,9 @@ static void test_pack(void) {
         dense_saw_gradient = 1;
 
       /* Round-trip decode with 1 and 8 workers */
-      assert(qw_opacity_read(NULL, 1, p1, b1, decoded, W, H) == WLL_OK);
+      assert(qw_opacity_read(NULL, 1, p1, b1, decoded, W, H) == QW_OK);
       assert(memcmp(decoded, backup, N) == 0);
-      assert(qw_opacity_read(NULL, 8, p16, b16, decoded, W, H) == WLL_OK);
+      assert(qw_opacity_read(NULL, 8, p16, b16, decoded, W, H) == QW_OK);
       assert(memcmp(decoded, backup, N) == 0);
       free(p1);
       free(p16);
@@ -665,15 +665,15 @@ static void concurrent_caller_job(void *ctx, size_t tid) {
   fill_pattern(src, W, H, (int)(tid & 7u), &seed);
   memset(rgba, (int)(0x20 + tid), (size_t)H * stride);
 
-  wll_mem mem;
-  wll_mem_init(&mem, 1u << 20);
+  qw_workspace mem;
+  qw_workspace_init(&mem, 1u << 20);
   mem.budget = 4u << 20;
 
   uint32_t packed_sz = 0;
   uint8_t *packed =
       qw_opacity_pack(src, W, H, 4, (int)(tid & 1u), &packed_sz);
   assert(packed != NULL && packed_sz > 0);
-  assert(qw_opacity_read(&mem, 4, packed, packed_sz, dec, W, H) == WLL_OK);
+  assert(qw_opacity_read(&mem, 4, packed, packed_sz, dec, W, H) == QW_OK);
   assert(memcmp(dec, src, N) == 0);
   qw_opacity_merge(4, dec, W, H, rgba, stride);
   for (int y = 0; y < H; ++y) {
@@ -683,7 +683,7 @@ static void concurrent_caller_job(void *ctx, size_t tid) {
     }
   }
   free(packed);
-  wll_mem_release(&mem);
+  qw_workspace_clear(&mem);
   free(src);
   free(dec);
   free(rgba);

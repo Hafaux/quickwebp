@@ -90,7 +90,7 @@ static void read_bytes(void *opaque, size_t job) {
   }
 }
 
-static wll_status byte_image(Bits *b, const Stream *s, uint32_t *p, View *view, int workers) {
+static qw_status byte_image(Bits *b, const Stream *s, uint32_t *p, View *view, int workers) {
   const Code *c = s->groups->tree;
   int width = s->width, height = s->height, total = width * height;
   int green = view->count == 1 && view->transforms->type == ADD_GREEN;
@@ -108,7 +108,7 @@ static wll_status byte_image(Bits *b, const Stream *s, uint32_t *p, View *view, 
     } else if (byte_alphabet(c + i)) {
       map[channel] = (uint8_t)step++;
     } else {
-      return WLL_ERR_UNSUPPORTED;
+      return QW_ERR_UNSUPPORTED;
     }
   }
   /* A single green component plus zero red and blue residuals
@@ -119,7 +119,7 @@ static wll_status byte_image(Bits *b, const Stream *s, uint32_t *p, View *view, 
     green = 0;
   }
   size_t need = (size_t)total * step * 8;
-  if (need > b->end - b->bit) return WLL_ERR_INVALID_DATA;
+  if (need > b->end - b->bit) return QW_ERR_INVALID_DATA;
   for (int i = 4; i < 16; ++i) map[i] = map[i - 4] + step;
   uint32_t constant;
   memcpy(&constant, fixed, 4);
@@ -130,6 +130,6 @@ static wll_status byte_image(Bits *b, const Stream *s, uint32_t *p, View *view, 
   qw_parallel(jobs, &task, read_bytes);
   b->bit += need;
   view->emitted = direct;
-  return WLL_OK;
+  return QW_OK;
 }
 #endif

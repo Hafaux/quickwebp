@@ -8,10 +8,9 @@
 #include <string.h>
 
 #include "cli.h"
-#include "wll.h"
+#include "quickwebp.h"
 
-#define MOST_PIXELS ((uint64_t)WLL_MAX_DIMENSION * WLL_MAX_DIMENSION)
-#define DEFAULT_QUALITY 75
+#define MOST_PIXELS ((uint64_t)QW_MAX_DIMENSION * QW_MAX_DIMENSION)
 
 enum { EXIT_USAGE = 2 };
 
@@ -40,15 +39,10 @@ void log_note(const char* format, ...) {
 /* Command line */
 
 typedef enum { INFO = 1, ENCODE = 2, DECODE = 4 } Command;
-typedef enum { FAST, COMPACT, LOSSY, LOSSY_COMPACT, MODE_COUNT } Mode;
-
-static const char* const mode_names[MODE_COUNT] = {"fast", "compact", "lossy",
-                                                   "lossy-compact"};
 
 typedef struct {
   Command command;
-  Mode mode;
-  int quality; /* -1 if not given */
+  qw_encode_options encoding;
   int threads;
   uint64_t max_pixels;
   int raw_width, raw_height; /* 0 unless the input is raw RGBA */
@@ -64,7 +58,8 @@ static const struct {
   int commands;
   int has_value;
 } option_table[] = {
-    {'m', "mode", ENCODE, 1},
+    {'l', "lossless", ENCODE, 0},
+    {'e', "effort", ENCODE, 1},
     {'q', "quality", ENCODE, 1},
     {'r', "raw", ENCODE, 1},
     {'o', "format", DECODE, 1},
@@ -87,16 +82,16 @@ static void print_help(void) {
       "\n"
       "Encode reads %s8-bit binary PAM, PPM and PGM, or raw RGBA:\n"
 #ifndef QUICKWEBP_NO_LOSSLESS
-      "  -m, --mode MODE       fast (default)  lossless, fastest\n"
-      "                        compact         lossless, usually smaller\n"
-#else
-      "  -m, --mode MODE       required in this lossy-only build\n"
+      "  -l, --lossless        preserve every RGBA byte\n"
 #endif
 #ifndef QUICKWEBP_NO_LOSSY
-      "                        lossy           fastest for photos\n"
-      "                        lossy-compact   photos, usually smaller\n"
-      "  -q, --quality N       0 to 100 for the lossy modes (default %d)\n"
+      "  -q, --quality N       lossy color quality, 0 to 100 (default %d)\n"
 #endif
+      "  -e, --effort N        0 fastest (default), 1 smaller files"
+#ifndef QUICKWEBP_NO_LOSSLESS
+      ", 2 lossless only"
+#endif
+      "\n"
       "  -r, --raw WxH         read INPUT as raw RGBA bytes of this size\n"
       "\n"
       "Decode picks the format from the extension of OUTPUT:\n"
@@ -112,17 +107,17 @@ static void print_help(void) {
       "      --version         show the version\n",
       png_available() ? "PNG, " : "",
 #ifndef QUICKWEBP_NO_LOSSY
-      DEFAULT_QUALITY,
+      ((qw_encode_options)QW_ENCODE_OPTIONS_INIT).quality,
 #endif
-      png_available() ? "png, " : "", WLL_MAX_WORKERS,
-      WLL_DEFAULT_MAX_PIXELS);
+      png_available() ? "png, " : "", QW_MAX_WORKERS,
+      QW_DEFAULT_MAX_PIXELS);
 }
 
 static int parse_size(const char* text, int* width, int* height) {
   uint64_t w, h;
   const char* x = strchr(text, 'x');
-  if (!x || !parse_number(text, (size_t)(x - text), WLL_MAX_DIMENSION, &w) ||
-      !parse_number(x + 1, strlen(x + 1), WLL_MAX_DIMENSION, &h) || !w || !h)
+  if (!x || !parse_number(text, (size_t)(x - text), QW_MAX_DIMENSION, &w) ||
+      !parse_number(x + 1, strlen(x + 1), QW_MAX_DIMENSION, &h) || !w || !h)
     return 0;
   *width = (int)w;
   *height = (int)h;
@@ -133,23 +128,23 @@ static int set_option(Options* options, char letter, const char* value) {
   uint64_t number = 0;
   const size_t length = value ? strlen(value) : 0;
   switch (letter) {
-    case 'm':
-      for (int i = 0; i < MODE_COUNT; ++i) {
-        if (strcmp(value, mode_names[i])) continue;
-        options->mode = (Mode)i;
-        return 1;
-      }
-      return log_error("unknown mode '%s'. Choose fast, compact, lossy or "
-                       "lossy-compact", value);
+    case 'l':
+      options->encoding.lossless = 1;
+      return 1;
+    case 'e':
+      if (!parse_number(value, length, 2, &number))
+        return log_error("--effort must be 0, 1 or 2");
+      options->encoding.effort = (int)number;
+      return 1;
     case 'q':
       if (!parse_number(value, length, 100, &number))
         return log_error("--quality must be a whole number from 0 to 100");
-      options->quality = (int)number;
+      options->encoding.quality = (int)number;
       return 1;
     case 'r':
       if (!parse_size(value, &options->raw_width, &options->raw_height))
         return log_error("--raw must look like 640x480, with sides of 1 to %d",
-                         WLL_MAX_DIMENSION);
+                         QW_MAX_DIMENSION);
       return 1;
     case 'o':
       options->format = format_from_name(value);
@@ -158,9 +153,9 @@ static int set_option(Options* options, char letter, const char* value) {
                          value);
       return 1;
     case 't':
-      if (!parse_number(value, length, WLL_MAX_WORKERS, &number))
+      if (!parse_number(value, length, QW_MAX_WORKERS, &number))
         return log_error("--threads must be a whole number from 0 to %d",
-                         WLL_MAX_WORKERS);
+                         QW_MAX_WORKERS);
       options->threads = (int)number;
       return 1;
     case 'p':
@@ -223,17 +218,12 @@ static int check_options(Options* options) {
     return log_error("expected INPUT and OUTPUT, got %d file name%s",
                      options->file_count, options->file_count == 1 ? "" : "s");
   if (options->command == ENCODE) {
-    const int lossy = options->mode == LOSSY || options->mode == LOSSY_COMPACT;
 #ifdef QUICKWEBP_NO_LOSSLESS
-    if (!lossy)
-      return log_error("lossless support disabled. Specify --mode lossy or lossy-compact");
-#elif defined(QUICKWEBP_NO_LOSSY)
-    if (lossy)
-      return log_error("lossy support disabled. Use --mode fast or compact");
+    if (options->encoding.lossless)
+      return log_error("lossless support disabled in this build");
 #endif
-    if (options->quality >= 0 && !lossy)
-      return log_error("--quality needs --mode lossy or --mode lossy-compact");
-    if (options->quality < 0) options->quality = DEFAULT_QUALITY;
+    if (!options->encoding.lossless && options->encoding.effort > 1)
+      return log_error("--effort 2 requires --lossless");
     return 1;
   }
   if (options->format == FORMAT_NONE) {
@@ -254,20 +244,20 @@ static int check_options(Options* options) {
 /* ------------------------------------------------------------------------ */
 /* Commands */
 
-static const char* describe(wll_status status) {
+static const char* describe(qw_status status) {
   switch (status) {
-    case WLL_OK: return "no error";
-    case WLL_ERR_INVALID_ARG: return "invalid image or settings";
-    case WLL_ERR_OUT_OF_MEMORY: return "out of memory";
-    case WLL_ERR_INVALID_DATA: return "not a WebP file, or it is damaged";
-    case WLL_ERR_UNSUPPORTED:
+    case QW_OK: return "no error";
+    case QW_ERR_INVALID_ARG: return "invalid image or settings";
+    case QW_ERR_OUT_OF_MEMORY: return "out of memory";
+    case QW_ERR_INVALID_DATA: return "not a WebP file, or it is damaged";
+    case QW_ERR_UNSUPPORTED:
       return "unsupported WebP file or disabled codec. Animations cannot be read";
-    case WLL_ERR_PARTITION:
-      return "VP8 partition too large. Try a lower quality or lossless mode";
-    case WLL_ERR_DIMENSIONS:
-    case WLL_ERR_OUTPUT:
-    case WLL_ERR_LIMIT:
-      return wll_status_str(status);
+    case QW_ERR_PARTITION:
+      return "VP8 partition too large. Try a lower quality or --lossless";
+    case QW_ERR_DIMENSIONS:
+    case QW_ERR_OUTPUT:
+    case QW_ERR_LIMIT:
+      return qw_status_str(status);
   }
   return "unknown codec error";
 }
@@ -276,6 +266,8 @@ static const char* describe(wll_status status) {
  * and metadata. */
 static int read_file(const Options* options, const char* path, Buffer* file) {
   const uint64_t limit = options->max_pixels * 8 + ((uint64_t)64 << 20);
+  if (options->command != ENCODE && limit > QW_DEFAULT_MAX_INPUT_BYTES)
+    return read_input(path, QW_DEFAULT_MAX_INPUT_BYTES, file);
   return read_input(path, limit > SIZE_MAX ? SIZE_MAX : (size_t)limit, file);
 }
 
@@ -316,42 +308,27 @@ static int run_encode(const Options* options) {
   uint8_t* webp = NULL;
   size_t size = 0;
   int ok = 0;
-  wll_encoder* encoder = NULL;
+  qw_encoder* encoder = NULL;
   if (!load_image(options, input, &image)) goto done;
 
-  const int lossy = options->mode == LOSSY || options->mode == LOSSY_COMPACT;
-  if (lossy && (image.width > WLL_LOSSY_MAX_DIMENSION ||
-                image.height > WLL_LOSSY_MAX_DIMENSION)) {
+  const int lossy = !options->encoding.lossless;
+  if (lossy && (image.width > QW_LOSSY_MAX_DIMENSION ||
+                image.height > QW_LOSSY_MAX_DIMENSION)) {
     log_error("%s: each side of a lossy image must be at most %d pixels", input,
-              WLL_LOSSY_MAX_DIMENSION);
+              QW_LOSSY_MAX_DIMENSION);
     goto done;
   }
-  encoder = wll_encoder_new();
+  encoder = qw_encoder_new();
   if (!encoder) {
     log_error("out of memory");
     goto done;
   }
-  /* Set both explicitly, whatever the library's defaults are. */
-  wll_status status = wll_encoder_set_threads(encoder, options->threads);
-  if (status == WLL_OK)
-    status = wll_encoder_set_level(encoder, options->mode == COMPACT
-                                                ? WLL_LEVEL_COMPACT
-                                                : WLL_LEVEL_FAST);
-  if (status == WLL_OK) {
-    const size_t stride = (size_t)image.width * 4;
-    if (options->mode == LOSSY)
-      status = wll_encoder_encode_lossy(encoder, image.rgba, image.width,
-                                        image.height, stride, options->quality,
-                                        &webp, &size);
-    else if (options->mode == LOSSY_COMPACT)
-      status = wll_encoder_encode_lossy_compact(
-          encoder, image.rgba, image.width, image.height, stride,
-          options->quality, &webp, &size);
-    else
-      status = wll_encoder_encode(encoder, image.rgba, image.width,
-                                  image.height, stride, &webp, &size);
-  }
-  if (status != WLL_OK) {
+  qw_status status = qw_encoder_set_threads(encoder, options->threads);
+  if (status == QW_OK)
+    status = qw_encoder_encode(encoder, image.rgba, image.width, image.height,
+                                (size_t)image.width * 4, &options->encoding,
+                                &webp, &size);
+  if (status != QW_OK) {
     webp = NULL;
     log_error("%s: %s", input, describe(status));
     goto done;
@@ -359,10 +336,10 @@ static int run_encode(const Options* options) {
   ok = write_output(output, options->force, NULL, 0, webp, size);
   if (ok && options->verbose)
     log_note("%s: %dx%d, %s, %zu bytes", output, image.width, image.height,
-             mode_names[options->mode], size);
+             lossy ? "lossy" : "lossless", size);
 done:
-  wll_free(webp);
-  if (encoder) wll_encoder_free(encoder);
+  qw_free(webp);
+  if (encoder) qw_encoder_free(encoder);
   free(image.storage);
   return ok;
 }
@@ -372,11 +349,11 @@ static int run_decode(const Options* options) {
   Buffer file = {0};
   Image image = {0};
   int ok = 0;
-  wll_decoder* decoder = NULL;
+  qw_decoder* decoder = NULL;
   if (!read_file(options, input, &file)) goto done;
-  wll_status status =
-      wll_get_info(file.data, file.size, &image.width, &image.height);
-  if (status != WLL_OK) {
+  qw_status status =
+      qw_get_info(file.data, file.size, &image.width, &image.height);
+  if (status != QW_OK) {
     log_error("%s: %s", input, describe(status));
     goto done;
   }
@@ -385,7 +362,7 @@ static int run_decode(const Options* options) {
     goto done;
   const size_t stride = (size_t)image.width * 4;
   image.storage = image.rgba = malloc(stride * (size_t)image.height);
-  decoder = wll_decoder_new();
+  decoder = qw_decoder_new();
   if (!image.rgba || !decoder) {
     log_error("%s: out of memory", input);
     goto done;
@@ -393,18 +370,18 @@ static int run_decode(const Options* options) {
   /* The size is already checked. Let the codec's workspace limit grow with
    * the number of pixels that the user allows. */
   size_t workspace = (size_t)options->max_pixels * 16;
-  if (workspace < WLL_DEFAULT_MAX_WORKSPACE_BYTES)
-    workspace = WLL_DEFAULT_MAX_WORKSPACE_BYTES;
-  status = wll_decoder_set_limits(decoder, (size_t)options->max_pixels,
-                                  SIZE_MAX, workspace);
-  if (status == WLL_OK)
-    status = wll_decoder_set_threads(decoder, options->threads);
-  if (status == WLL_OK)
-    status = wll_decoder_decode(decoder, file.data, file.size, image.rgba,
+  if (workspace < QW_DEFAULT_MAX_WORKSPACE_BYTES)
+    workspace = QW_DEFAULT_MAX_WORKSPACE_BYTES;
+  status = qw_decoder_set_limits(decoder, (size_t)options->max_pixels,
+                                  QW_DEFAULT_MAX_INPUT_BYTES, workspace);
+  if (status == QW_OK)
+    status = qw_decoder_set_threads(decoder, options->threads);
+  if (status == QW_OK)
+    status = qw_decoder_decode(decoder, file.data, file.size, image.rgba,
                                 image.width, image.height, stride);
-  if (status != WLL_OK) {
+  if (status != QW_OK) {
     log_error("%s: %s", input,
-              status == WLL_ERR_LIMIT
+              status == QW_ERR_LIMIT
                   ? "decoding needs more memory than --max-pixels allows"
                   : describe(status));
     goto done;
@@ -413,13 +390,13 @@ static int run_decode(const Options* options) {
   if (ok && options->verbose)
     log_note("%s: %dx%d", output, image.width, image.height);
 done:
-  if (decoder) wll_decoder_free(decoder);
+  if (decoder) qw_decoder_free(decoder);
   free(image.storage);
   free(file.data);
   return ok;
 }
 
-/* Finds the kind of image in a file that wll_get_info() has accepted. */
+/* Finds the kind of image in a file that qw_get_info() has accepted. */
 static void inspect(const Buffer* file, int* lossless, int* alpha) {
   const uint8_t* p = file->data;
   size_t left = file->size;
@@ -454,9 +431,9 @@ static int run_info(const Options* options) {
     int width, height, lossless, alpha;
     int ok = read_file(options, path, &file);
     if (ok) {
-      const wll_status status =
-          wll_get_info(file.data, file.size, &width, &height);
-      ok = status == WLL_OK || log_error("%s: %s", path, describe(status));
+      const qw_status status =
+          qw_get_info(file.data, file.size, &width, &height);
+      ok = status == QW_OK || log_error("%s: %s", path, describe(status));
     }
     if (ok) {
       inspect(&file, &lossless, &alpha);
@@ -494,7 +471,11 @@ int main(int argc, char** argv) {
     return finish_stdout(1) ? EXIT_SUCCESS : EXIT_FAILURE;
   }
 
-  Options options = {.quality = -1, .max_pixels = WLL_DEFAULT_MAX_PIXELS};
+  Options options = {.encoding = QW_ENCODE_OPTIONS_INIT,
+                     .max_pixels = QW_DEFAULT_MAX_PIXELS};
+#ifdef QUICKWEBP_NO_LOSSY
+  options.encoding.lossless = 1;
+#endif
   if (!strcmp(name, "info")) {
     options.command = INFO;
     options.max_pixels = MOST_PIXELS; /* info never allocates pixels */

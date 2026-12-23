@@ -432,7 +432,7 @@ static void output_rows(const uint32_t *p, int w, int first, int h, const View *
 
 /* A final indexing transform writes directly to the user stride. When
  * pixels are bundled, a byte selects a short sequence of ready colors. */
-static void indexed_output(const View *view, const uint32_t *p, int h, wll_mem *m) {
+static void indexed_output(const View *view, const uint32_t *p, int h, qw_workspace *m) {
   const Transform *t = view->transforms;
   const int w = t->width, pitch = grid(w, t->scale);
   const int pack = 1 << t->scale, bits = 8 >> t->scale;
@@ -478,10 +478,10 @@ static void indexed_output(const View *view, const uint32_t *p, int h, wll_mem *
       }
     }
   }
-  wll_mem_free(m, table);
+  qw_drop(m, table);
 }
 
-static void restore(const View *view, uint32_t *p, int w, int h, wll_mem *m) {
+static void restore(const View *view, uint32_t *p, int w, int h, qw_workspace *m) {
   const Transform *transforms = view->transforms;
   int count = view->count;
   int green = count && transforms[0].type == ADD_GREEN;

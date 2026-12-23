@@ -35,26 +35,26 @@ static unsigned header(const uint8_t *image) {
 static unsigned exercise(int dense, int jobs, int compare) {
   uint8_t *data = NULL;
   size_t size = 0;
-  wll_mem mem;
-  wll_mem_init(&mem, WLL_DEFAULT_CACHE_LIMIT);
-  wll_status st = qw_vp8_write(&mem, jobs, dense, input, W, H, 4 * W, 98,
+  qw_workspace mem;
+  qw_workspace_init(&mem, QW_DEFAULT_CACHE_LIMIT);
+  qw_status st = qw_vp8_write(&mem, jobs, dense, input, W, H, 4 * W, 98,
                                 NULL, &data, &size);
   if (!header_limit) {
-    assert(st == WLL_ERR_PARTITION && !data && !size);
-    wll_mem_release(&mem);
+    assert(st == QW_ERR_PARTITION && !data && !size);
+    qw_workspace_clear(&mem);
     return 0;
   }
-  assert(st == WLL_OK && data && size);
+  assert(st == QW_OK && data && size);
   qw_frame frame;
-  assert(qw_parse(data, size, &frame) == WLL_OK);
+  assert(qw_parse(data, size, &frame) == QW_OK);
   assert(!frame.lossless && !frame.alpha && frame.width == W && frame.height == H);
   unsigned p0 = header(frame.image);
   assert(p0 && p0 < header_limit);
-  assert(qw_vp8_read(&mem, jobs, &frame, decoded, 4 * W, NULL) == WLL_OK);
+  assert(qw_vp8_read(&mem, jobs, &frame, decoded, 4 * W, NULL) == QW_OK);
   for (int i = 3; i < N; i += 4) assert(decoded[i] == 255);
   if (compare) assert(!memcmp(decoded, original, N));
   else memcpy(original, decoded, N);
-  wll_mem_release(&mem);
+  qw_workspace_clear(&mem);
   free(data);
   return p0;
 }
@@ -104,11 +104,11 @@ static void worst_header(void) {
   uint8_t *out = NULL;
   size_t size = 0;
   assert(wrap_webp(NULL, 1, 1, &modes, parts, 1, NULL, 0, &out, &size)
-         == WLL_ERR_PARTITION);
+         == QW_ERR_PARTITION);
   modes.used = 1;
   parts[0].used = TOKEN_MAX;
   assert(wrap_webp(NULL, 1, 1, &modes, parts, 2, NULL, 0, &out, &size)
-         == WLL_ERR_PARTITION);
+         == QW_ERR_PARTITION);
   assert(!out && !size);
 }
 

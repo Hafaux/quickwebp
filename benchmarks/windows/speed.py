@@ -175,7 +175,6 @@ def lossless_streams(name, files):
     return {
         key: files[key]
         for key in (
-            "WLL Fast",
             "Fast auto",
             "libwebp z0",
             "libwebp z0 MT",
@@ -338,13 +337,11 @@ def main():
             for t in (2, 3, 4, 6, 8):
                 decoders[f"WPD {t}"] = Session(stack, ref, 2, t)
         else:
-            decoders["WLL"] = Session(stack, ref, 0, 1)
             encoders = {
                 "Fast 1": Session(stack, quick, 0, 1),
                 "Fast auto": Session(stack, quick, 0, 0),
                 "Compact 1": Session(stack, quick, 1, 1),
                 "Compact auto": Session(stack, quick, 1, 0),
-                "WLL Fast": Session(stack, ref, 0, 1),
                 "libwebp z0": Session(stack, ref, 1, 1),
                 "libwebp z0 MT": Session(stack, ref, 1, 2),
             }

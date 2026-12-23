@@ -11,7 +11,7 @@
 
 #include <webp/decode.h>
 #include <webp/encode.h>
-#include "wll.h"
+#include "quickwebp.h"
 
 static uint32_t step(uint32_t* state) {
   *state = 1664525u * *state + 1013904223u;
@@ -87,10 +87,10 @@ static WebPMemoryWriter stock(const uint8_t* src, int w, int h, int stride,
   return wr;
 }
 
-static void check_decode(wll_decoder* dec, const uint8_t* data, size_t size,
+static void check_decode(qw_decoder* dec, const uint8_t* data, size_t size,
                          const uint8_t* ref, int w, int h, int seed) {
   int width, height;
-  assert(!wll_get_info(data, size, &width, &height) && width == w &&
+  assert(!qw_get_info(data, size, &width, &height) && width == w &&
          height == h);
   const size_t row = (size_t)w * 4, pitch = row + seed % 13;
   const size_t offset = 1 + seed % 17;
@@ -99,11 +99,11 @@ static void check_decode(wll_decoder* dec, const uint8_t* data, size_t size,
   assert(buf);
   memset(buf, 0x91, capacity);
   uint8_t* out = buf + offset;
-  assert(wll_decoder_decode(dec, data, size, out, w + 1, h, pitch) ==
-         WLL_ERR_INVALID_ARG);
-  assert(wll_decoder_decode(dec, data, size, out, w, h, row - 1) ==
-         WLL_ERR_INVALID_ARG);
-  assert(!wll_decoder_decode(dec, data, size, out, w, h, pitch));
+  assert(qw_decoder_decode(dec, data, size, out, w + 1, h, pitch) ==
+         QW_ERR_INVALID_ARG);
+  assert(qw_decoder_decode(dec, data, size, out, w, h, row - 1) ==
+         QW_ERR_INVALID_ARG);
+  assert(!qw_decoder_decode(dec, data, size, out, w, h, pitch));
   for (size_t i = 0; i < offset; ++i) assert(buf[i] == 0x91);
   for (int y = 0; y < h; ++y) {
     assert(!memcmp(out + pitch * y, ref + row * y, row));
@@ -113,7 +113,7 @@ static void check_decode(wll_decoder* dec, const uint8_t* data, size_t size,
   free(buf);
 }
 
-static void check_case(wll_encoder* enc, wll_decoder* dec, int w, int h, int q,
+static void check_case(qw_encoder* enc, qw_decoder* dec, int w, int h, int q,
                        int seed, int extra) {
   const size_t pitch = 4 * w + seed % 11, bytes = (size_t)w * h * 4;
   const size_t offset = 1 + seed % 19, len = offset + pitch * (h - 1) + 4 * w;
@@ -128,18 +128,18 @@ static void check_case(wll_encoder* enc, wll_decoder* dec, int w, int h, int q,
   memcpy(copy, buf, len);
   WebPMemoryWriter control = stock(src, w, h, (int)pitch, q, 0);
   assert(WebPDecodeRGBAInto(control.mem, control.size, ref, bytes, 4 * w));
-  const size_t limits[] = {0, 131072, WLL_DEFAULT_CACHE_LIMIT};
-  assert(!wll_encoder_set_cache_limit(enc, limits[seed % 3]));
-  assert(!wll_decoder_set_cache_limit(dec, limits[(seed + 1) % 3]));
+  const size_t limits[] = {0, 131072, QW_DEFAULT_CACHE_LIMIT};
+  assert(!qw_encoder_set_cache_limit(enc, limits[seed % 3]));
+  assert(!qw_decoder_set_cache_limit(dec, limits[(seed + 1) % 3]));
   uint8_t* data = NULL;
   size_t size = 0;
   const int workers[] = {1, 0, 2 + seed % 15};
   for (int i = 0; i < 3; i++) {
-    assert(!wll_encoder_set_threads(enc, workers[i]));
-    assert(!wll_decoder_set_threads(dec, workers[i]));
+    assert(!qw_encoder_set_threads(enc, workers[i]));
+    assert(!qw_decoder_set_threads(dec, workers[i]));
     uint8_t* next = NULL;
     size_t n = 0;
-    assert(!wll_encoder_encode_lossy(enc, src, w, h, pitch, q, &next, &n));
+    assert(!qw_encoder_encode(enc, src, w, h, pitch, &(qw_encode_options){0, q, 0}, &next, &n));
     if (!i) {
       data = next;
       size = n;
@@ -150,22 +150,22 @@ static void check_case(wll_encoder* enc, wll_decoder* dec, int w, int h, int q,
           assert(src[y * pitch + 4 * x + 3] == tmp[4 * (y * w + x) + 3]);
     } else {
       assert(size == n && !memcmp(data, next, n));
-      wll_free(next);
+      qw_free(next);
     }
     check_decode(dec, data, size, ref, w, h, seed + i);
     check_decode(dec, control.mem, control.size, ref, w, h, seed + i + 1);
   }
   WebPMemoryWriterClear(&control);
-  wll_free(data);
+  qw_free(data);
   // The compact mode may change RGB. Compare the chosen pixels with an
   // independent decoder, and compare the files across scheduling choices.
   data = NULL;
   for (int i = 0; i < 3; ++i) {
-    assert(!wll_encoder_set_threads(enc, workers[i]));
-    assert(!wll_decoder_set_threads(dec, workers[i]));
+    assert(!qw_encoder_set_threads(enc, workers[i]));
+    assert(!qw_decoder_set_threads(dec, workers[i]));
     uint8_t* next = NULL;
     size_t n = 0;
-    assert(!wll_encoder_encode_lossy_compact(enc, src, w, h, pitch, q, &next, &n));
+    assert(!qw_encoder_encode(enc, src, w, h, pitch, &(qw_encode_options){0, q, 1}, &next, &n));
     if (!i) {
       data = next;
       size = n;
@@ -175,11 +175,11 @@ static void check_case(wll_encoder* enc, wll_decoder* dec, int w, int h, int q,
           assert(src[y * pitch + 4 * x + 3] == ref[4 * (y * w + x) + 3]);
     } else {
       assert(size == n && !memcmp(data, next, n));
-      wll_free(next);
+      qw_free(next);
     }
     check_decode(dec, data, size, ref, w, h, seed + i);
   }
-  wll_free(data);
+  qw_free(data);
   if (extra) {
     control = stock(src, w, h, (int)pitch, q, seed + 1);
     assert(WebPDecodeRGBAInto(control.mem, control.size, ref, bytes, 4 * w));
@@ -200,10 +200,10 @@ static void check_masks(void) {
   enum { w = 517, h = 257, n = w * h };
   static uint8_t src[n * 4], ref[n * 4];
   uint32_t seed = 0xff4131u;
-  wll_encoder* enc = wll_encoder_new();
-  wll_decoder* dec = wll_decoder_new();
+  qw_encoder* enc = qw_encoder_new();
+  qw_decoder* dec = qw_decoder_new();
   assert(enc && dec);
-  assert(!wll_decoder_set_threads(dec, 0));
+  assert(!qw_decoder_set_threads(dec, 0));
   int filters = 0;
   for (int k = 1; k <= 31; ++k) {
     for (int i = 0; i < n; ++i) {
@@ -230,13 +230,11 @@ static void check_masks(void) {
     uint8_t *one = NULL, *many = NULL;
     size_t s, t;
     const int compact = k >= 24;
-    wll_status (*save)(wll_encoder*, const uint8_t*, int, int, size_t, int,
-                       uint8_t**, size_t*) =
-        compact ? wll_encoder_encode_lossy_compact : wll_encoder_encode_lossy;
-    assert(!wll_encoder_set_threads(enc, 1));
-    assert(!save(enc, src, w, h, w * 4, 75, &one, &s));
-    assert(!wll_encoder_set_threads(enc, 0));
-    assert(!save(enc, src, w, h, w * 4, 75, &many, &t));
+    const qw_encode_options options = {0, 75, compact};
+    assert(!qw_encoder_set_threads(enc, 1));
+    assert(!qw_encoder_encode(enc, src, w, h, w * 4, &options, &one, &s));
+    assert(!qw_encoder_set_threads(enc, 0));
+    assert(!qw_encoder_encode(enc, src, w, h, w * 4, &options, &many, &t));
     assert(s == t && !memcmp(one, many, s));
     assert(s > 38 && !memcmp(one + 30, "ALPH", 4));
     uint32_t bytes;
@@ -246,13 +244,13 @@ static void check_masks(void) {
     assert(WebPDecodeRGBAInto(one, s, ref, sizeof(ref), 4 * w));
     for (int i = 3; i < 4 * n; i += 4) assert(src[i] == ref[i]);
     check_decode(dec, many, t, ref, w, h, k);
-    wll_free(one);
-    wll_free(many);
+    qw_free(one);
+    qw_free(many);
   }
   // Raw, compressed without filtering, horizontal and vertical.
   assert(filters == ((1 << 0) | (1 << 1) | (1 << 5) | (1 << 9)));
-  wll_encoder_free(enc);
-  wll_decoder_free(dec);
+  qw_encoder_free(enc);
+  qw_decoder_free(dec);
   puts("Verified 31 masks, including rare values, packed row tails and shifted edges.");
 }
 
@@ -263,7 +261,7 @@ static void check_mask_schedule(void) {
   const int sizes[][2] = {{16, 176}, {16, 177}, {49, 32},  {49, 33},
                           {35, 67},  {72, 72},  {128, 128}, {128, 129}};
   const int workers[] = {2, 1, 0, 3, 16, 2};
-  wll_decoder* dec = wll_decoder_new();
+  qw_decoder* dec = qw_decoder_new();
   assert(dec);
   for (int i = 0; i < (int)(sizeof(sizes) / sizeof(*sizes)); ++i) {
     const int w = sizes[i][0], h = sizes[i][1];
@@ -279,7 +277,7 @@ static void check_mask_schedule(void) {
       WebPMemoryWriter wr = stock(src, w, h, 4 * w, 75, mode);
       assert(WebPDecodeRGBAInto(wr.mem, wr.size, ref, bytes, 4 * w));
       for (int j = 0; j < (int)(sizeof(workers) / sizeof(*workers)); ++j) {
-        assert(!wll_decoder_set_threads(dec, workers[j]));
+        assert(!qw_decoder_set_threads(dec, workers[j]));
         check_decode(dec, wr.mem, wr.size, ref, w, h, 7 * i + j);
       }
       WebPMemoryWriterClear(&wr);
@@ -287,7 +285,7 @@ static void check_mask_schedule(void) {
     free(ref);
     free(src);
   }
-  wll_decoder_free(dec);
+  qw_decoder_free(dec);
   puts("Verified 96 padded decodes across mask scheduling boundaries.");
 }
 
@@ -297,7 +295,7 @@ static void check_filter_overlap(void) {
   enum { w = 513 };
   const int heights[] = {175, 177, 191, 192, 193, 199, 384, 385, 393};
   const int workers[] = {0, 3, 4, 2, 1, 8};
-  wll_decoder* dec = wll_decoder_new();
+  qw_decoder* dec = qw_decoder_new();
   assert(dec);
   for (int i = 0; i < (int)(sizeof(heights) / sizeof(*heights)); ++i) {
     const int h = heights[i], pitch = 4 * w + 9;
@@ -319,37 +317,37 @@ static void check_filter_overlap(void) {
     assert(WebPDecodeRGBAInto(wr.mem, wr.size, ref, bytes, 4 * w));
     uint8_t* data = NULL;
     size_t size = 0;
-    assert(!wll_encode_lossy_rgba(src, w, h, pitch, 52, &data, &size));
+    assert(!qw_encode_rgba(src, w, h, pitch, &(qw_encode_options){0, 52, 0}, &data, &size));
     for (int j = 0; j < (int)(sizeof(workers) / sizeof(*workers)); ++j) {
-      assert(!wll_decoder_set_threads(dec, workers[j]));
+      assert(!qw_decoder_set_threads(dec, workers[j]));
       check_decode(dec, wr.mem, wr.size, ref, w, h, i + j);
       check_decode(dec, data, size, ref, w, h, i + j);
     }
-    wll_free(data);
+    qw_free(data);
     WebPMemoryWriterClear(&wr);
     free(ref);
     free(src);
   }
-  wll_decoder_free(dec);
+  qw_decoder_free(dec);
   puts("Verified 108 padded decodes across filter overlap boundaries.");
 }
 
 static void batch(int k) {
-  wll_encoder* enc = wll_encoder_new();
-  wll_decoder* dec = wll_decoder_new();
+  qw_encoder* enc = qw_encoder_new();
+  qw_decoder* dec = qw_decoder_new();
   assert(enc && dec);
   uint8_t p[4] = {1, 2, 3, 4};
   uint8_t* data = p;
   size_t size = 4;
-  assert(wll_encoder_encode_lossy(enc, p, 1, 1, 4, 101, &data, &size) ==
-         WLL_ERR_INVALID_ARG);
+  assert(qw_encoder_encode(enc, p, 1, 1, 4, &(qw_encode_options){0, 101, 0}, &data, &size) ==
+         QW_ERR_INVALID_ARG);
   assert(!data && !size);
-  assert(wll_encode_lossy_rgba(p, 1, 1, 3, 75, &data, &size) ==
-         WLL_ERR_INVALID_ARG);
-  assert(wll_encode_lossy_rgba(p, 1, 16384, 4, 75, &data, &size) ==
-         WLL_ERR_INVALID_ARG);
-  assert(wll_encode_lossy_rgba(p, 1, 1, 4, -1, &data, &size) ==
-         WLL_ERR_INVALID_ARG);
+  assert(qw_encode_rgba(p, 1, 1, 3, &(qw_encode_options){0, 75, 0}, &data, &size) ==
+         QW_ERR_INVALID_ARG);
+  assert(qw_encode_rgba(p, 1, 16384, 4, &(qw_encode_options){0, 75, 0}, &data, &size) ==
+         QW_ERR_DIMENSIONS);
+  assert(qw_encode_rgba(p, 1, 1, 4, &(qw_encode_options){0, -1, 0}, &data, &size) ==
+         QW_ERR_INVALID_ARG);
   const int widths[] = {1,   2,   3,   4,   7,   8,   9,  15,  16,
                         17,  31,  32,  33,  63,  64,  65, 123, 128,
                         129, 255, 256, 257, 353, 401, 512};
@@ -372,8 +370,8 @@ static void batch(int k) {
     }
     check_case(enc, dec, w, h, seed % 101, seed, 1);
   }
-  wll_encoder_free(enc);
-  wll_decoder_free(dec);
+  qw_encoder_free(enc);
+  qw_decoder_free(dec);
 }
 
 static void batch_entry(void *context, size_t k) {
@@ -391,12 +389,12 @@ int main(int argc, char** argv) {
   check_mask_schedule();
   check_filter_overlap();
   if (argc > 1 && !strcmp(argv[1], "--large")) {
-    wll_encoder* enc = wll_encoder_new();
-    wll_decoder* dec = wll_decoder_new();
+    qw_encoder* enc = qw_encoder_new();
+    qw_decoder* dec = qw_decoder_new();
     check_case(enc, dec, 2881, 2049, 99, 8, 0);
     check_case(enc, dec, 4097, 1031, 91, 5, 0);
-    wll_encoder_free(enc);
-    wll_decoder_free(dec);
+    qw_encoder_free(enc);
+    qw_decoder_free(dec);
     puts("Verified two additional large images.");
   }
   return 0;

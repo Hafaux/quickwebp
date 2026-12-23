@@ -7,8 +7,8 @@
 #define QUICKWEBP_ANALYZE_H
 #include <stdint.h>
 
-#include "core/mem.h"
-#include "wll.h"
+#include "core/workspace.h"
+#include "quickwebp.h"
 
 typedef struct {
   uint8_t seg;   /* below qw_settings.groups */
@@ -32,7 +32,7 @@ typedef struct {
 /* y has a pitch of `width`, u and v of (width + 1) / 2. `blocks` receives
  * ceil(width / 16) * ceil(height / 16) entries in raster order. The result is
  * the same for every worker count. */
-wll_status qw_analyze(wll_mem *mem, int workers, const uint8_t *y,
+qw_status qw_analyze(qw_workspace *mem, int workers, const uint8_t *y,
                       const uint8_t *u, const uint8_t *v, int width, int height,
                       int quality, qw_settings *settings, qw_choice *blocks);
 #endif

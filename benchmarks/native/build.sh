@@ -30,7 +30,6 @@ repo() {
     mv "$2.tmp" "$2"
   fi
 }
-repo NovelAI/wll wll 62546cf5a09a7da8af0c5e1b62905c63e504851f
 repo halidecx/wpd wpd 32db2ea1759d2ebf05b6c38bc0d99d84b5876c17
 cmake -S libwebp-1.6.0 -B ref -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS="-mcpu=native" \
   -DWEBP_BUILD_EXTRAS=OFF -DWEBP_BUILD_ANIM_UTILS=OFF -DWEBP_BUILD_CWEBP=OFF \
@@ -40,8 +39,4 @@ ninja -C ref webp sharpyuv
 export RUSTFLAGS="-C target-cpu=native"
 (cd wpd && cargo build --manifest-path capi/Cargo.toml --release --locked)
 (cd "$project_root/benchmarks/native/challengers" && cargo build --release --locked)
-# Rebuild the older Mac baseline from the pinned WLL files on every run.
-mkdir -p tuned/src
-cp wll/src/* tuned/src/
-patch -s -d tuned -p1 < "$project_root/benchmarks/native/patches/apple.patch"
 "$project_root/benchmarks/native/compile.sh"

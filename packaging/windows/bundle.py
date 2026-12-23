@@ -39,7 +39,7 @@ def distribute(variants, dest, compare):
                     "quickwebp.py",
                     "_qw_cpu.dll",
                     "README.md",
-                    "wll.h",
+                    "quickwebp.h",
                     "check.py",
                     "check_buffers.py",
                     "check_cli.py",

@@ -6,7 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "wll.h"
+#include "quickwebp.h"
 #ifdef WITH_REFERENCE
 #include "webp/decode.h"
 #endif
@@ -87,7 +87,7 @@ static void check_bytes(const uint8_t* p, size_t n, uint8_t expected) {
   for (size_t i = 0; i < n; ++i) assert(p[i] == expected);
 }
 static size_t tested, verified, pixels;
-static void check_case(wll_encoder* enc, wll_decoder* dec, int w, int h,
+static void check_case(qw_encoder* enc, qw_decoder* dec, int w, int h,
                        int kind) {
   const size_t row = (size_t)w * 4;
   const size_t pitch = row + sample() % 19, stride = row + 1 + sample() % 23;
@@ -105,21 +105,20 @@ static void check_case(wll_encoder* enc, wll_decoder* dec, int w, int h,
       memcpy(in + pitch * y + 4 * x, &v, 4);
     }
   memcpy(ib_copy, ib, lead + src_size + 19);
-  const int levels[] = {WLL_LEVEL_FAST, WLL_LEVEL_COMPACT, WLL_LEVEL_DEFAULT};
   const int workers[] = {1, 2, 3, 16, 0};
   for (int mode = 0; mode < (w * h <= 4096 ? 3 : 2); ++mode) {
-    assert(!wll_encoder_set_level(enc, levels[mode]));
+    const qw_encode_options options = {1, 75, mode};
     uint8_t* first = NULL;
     size_t original = 0;
     for (int i = 0; i < 5; ++i) {
-      size_t limit = i == 2 ? 0 : i == 3 ? 131072 : WLL_DEFAULT_CACHE_LIMIT;
-      assert(!wll_encoder_set_cache_limit(enc, limit));
-      assert(!wll_decoder_set_cache_limit(dec, limit));
-      assert(!wll_encoder_set_threads(enc, workers[i]));
-      assert(!wll_decoder_set_threads(dec, workers[4 - i]));
+      size_t limit = i == 2 ? 0 : i == 3 ? 131072 : QW_DEFAULT_CACHE_LIMIT;
+      assert(!qw_encoder_set_cache_limit(enc, limit));
+      assert(!qw_decoder_set_cache_limit(dec, limit));
+      assert(!qw_encoder_set_threads(enc, workers[i]));
+      assert(!qw_decoder_set_threads(dec, workers[4 - i]));
       uint8_t* webp = NULL;
       size_t n = 0;
-      assert(!wll_encoder_encode(enc, in, w, h, pitch, &webp, &n));
+      assert(!qw_encoder_encode(enc, in, w, h, pitch, &options, &webp, &n));
       assert(!memcmp(ib_copy, ib, lead + src_size + 19));
       assert(n >= 26 && !(n & 1) && memcmp(webp, "RIFF", 4) == 0);
       if (i == 0) {
@@ -128,10 +127,10 @@ static void check_case(wll_encoder* enc, wll_decoder* dec, int w, int h,
       } else
         assert(n == original && !memcmp(webp, first, n));
       int width, height;
-      assert(!wll_get_info(webp, n, &width, &height));
+      assert(!qw_get_info(webp, n, &width, &height));
       assert(width == w && height == h);
       memset(ob, 0xdb, lead + dst_size + 19);
-      assert(!wll_decoder_decode(dec, webp, n, out, w, h, stride));
+      assert(!qw_decoder_decode(dec, webp, n, out, w, h, stride));
       check_bytes(ob, lead, 0xdb);
       check_bytes(out + dst_size, 19, 0xdb);
       for (int y = 0; y < h; ++y) {
@@ -146,10 +145,10 @@ static void check_case(wll_encoder* enc, wll_decoder* dec, int w, int h,
           assert(!memcmp(out + stride * y, in + pitch * y, row));
       }
 #endif
-      if (i) wll_free(webp);
+      if (i) qw_free(webp);
       ++verified;
     }
-    wll_free(first);
+    qw_free(first);
   }
   ++tested;
   pixels += (size_t)w * h;
@@ -174,7 +173,7 @@ static uint8_t* read_bytes(const char* path, size_t* length) {
 /* Reuse the same decoder across changes of size, color cache, prediction
  * mode, output stride and worker count. This includes streams that
  * neither of our own encoder modes would produce. */
-static void reference_streams(wll_decoder* dec, const char* manifest) {
+static void reference_streams(qw_decoder* dec, const char* manifest) {
   FILE* list = fopen(manifest, "r");
   assert(list);
   int w, h;
@@ -194,8 +193,8 @@ static void reference_streams(wll_decoder* dec, const char* manifest) {
       assert(buf);
       memset(buf, 0x71, alloc);
       uint8_t* out = buf + 13;
-      assert(!wll_decoder_set_threads(dec, workers[i]));
-      assert(!wll_decoder_decode(dec, data, size, out, w, h, stride));
+      assert(!qw_decoder_set_threads(dec, workers[i]));
+      assert(!qw_decoder_decode(dec, data, size, out, w, h, stride));
       check_bytes(buf, 13, 0x71);
       for (int y = 0; y < h; y++) {
         assert(!memcmp(out + stride * y, rgba + row * y, row));
@@ -218,11 +217,11 @@ static void reference_streams(wll_decoder* dec, const char* manifest) {
 }
 
 int main(int argc, char** argv) {
-  wll_encoder* enc = wll_encoder_new();
-  wll_decoder* dec = wll_decoder_new();
+  qw_encoder* enc = qw_encoder_new();
+  qw_decoder* dec = qw_decoder_new();
   assert(enc && dec);
-  assert(wll_encoder_set_threads(enc, 17) == WLL_ERR_INVALID_ARG);
-  assert(wll_decoder_set_threads(dec, -1) == WLL_ERR_INVALID_ARG);
+  assert(qw_encoder_set_threads(enc, 17) == QW_ERR_INVALID_ARG);
+  assert(qw_decoder_set_threads(dec, -1) == QW_ERR_INVALID_ARG);
   const int widths[] = {1,    2,    3,    4,    5,    7,     8,    9,
                         15,   16,   17,   31,   32,   33,    63,   64,
                         65,   127,  128,  129,  255,  256,   257,  511,
@@ -267,8 +266,8 @@ int main(int argc, char** argv) {
     check_case(enc, dec, 16384, 7 + n, 1017);
   }
   if (argc == 2) reference_streams(dec, argv[1]);
-  wll_encoder_free(enc);
-  wll_decoder_free(dec);
+  qw_encoder_free(enc);
+  qw_decoder_free(dec);
   printf("Verified %zu images, %zu pixels and %zu native round trips.\n",
          tested, pixels, verified);
   return 0;

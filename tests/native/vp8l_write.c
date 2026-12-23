@@ -93,7 +93,7 @@ static uint8_t *reserve(void *context, size_t bytes) {
   return slot->base ? slot->base + 1 : NULL;
 }
 
-static void check_frame(wll_mem *mem, int w, int h, int kind) {
+static void check_frame(qw_workspace *mem, int w, int h, int kind) {
   const size_t row = (size_t)w * 4, stride = row + 13;
   uint8_t *packed = malloc(row * h);
   uint8_t *padded = malloc(1 + stride * h);
@@ -106,23 +106,23 @@ static void check_frame(wll_mem *mem, int w, int h, int kind) {
     memcpy(padded + 1 + y * stride, packed + y * row, row);
     for (int x = 0; x < w; x++) alpha |= packed[y * row + x * 4 + 3] != 255;
   }
-  static const int levels[] = {WLL_LEVEL_FAST, WLL_LEVEL_COMPACT, WLL_LEVEL_HIGH};
+  static const int levels[] = {0, 1, 2};
   size_t compact = SIZE_MAX;
   for (int j = 0; j < 3; j++) {
     size_t n = 0, m = 0;
     uint8_t *a = NULL, *b = NULL;
-    assert(qw_vp8l_write(mem, 1, levels[j], packed, w, h, row, &a, &n) == WLL_OK);
-    if (levels[j] == WLL_LEVEL_COMPACT) compact = n;
-    if (levels[j] == WLL_LEVEL_HIGH) assert(n <= compact);
-    if ((kind == -4 || kind == -5) && levels[j] != WLL_LEVEL_FAST)
+    assert(qw_vp8l_write(mem, 1, levels[j], packed, w, h, row, &a, &n) == QW_OK);
+    if (levels[j] == 1) compact = n;
+    if (levels[j] == 2) assert(n <= compact);
+    if ((kind == -4 || kind == -5) && levels[j] != 0)
       assert(n < (size_t)w * h / 32);
     Output slot = {malloc(n + 2), n, 0};
     assert(slot.base);
     memset(slot.base, 0xbe, n + 2);
     mem->reserve_context = caller_output = &slot;
     mem->reserve = reserve;
-    assert(qw_vp8l_write(mem, WLL_MAX_WORKERS, levels[j], padded + 1, w, h, stride, &b, &m) ==
-           WLL_OK);
+    assert(qw_vp8l_write(mem, QW_MAX_WORKERS, levels[j], padded + 1, w, h, stride, &b, &m) ==
+           QW_OK);
     assert(slot.calls == 1 && b == slot.base + 1);
     assert(slot.base[0] == 0xbe && slot.base[n + 1] == 0xbe);
     assert(a && b && n == m && !memcmp(a, b, n));
@@ -131,8 +131,8 @@ static void check_frame(wll_mem *mem, int w, int h, int kind) {
       slot.base = NULL;
       slot.calls = 0;
       b = NULL;
-      assert(qw_vp8l_write(mem, WLL_MAX_WORKERS, levels[j], padded + 1, w, h, stride, &b,
-                           &m) == WLL_ERR_OUT_OF_MEMORY);
+      assert(qw_vp8l_write(mem, QW_MAX_WORKERS, levels[j], padded + 1, w, h, stride, &b,
+                           &m) == QW_ERR_OUT_OF_MEMORY);
       assert(!b && slot.calls == 1 && mem->refused);
       mem->refused = 0;
     }
@@ -148,7 +148,7 @@ static void check_frame(wll_mem *mem, int w, int h, int kind) {
     assert(little32(a + 21) == dims);
     qw_frame frame = {.image = a + 20, .size = chunk, .width = w, .height = h, .lossless = 1};
     memset(decoded, 0x9d, stride * h);
-    assert(qw_vp8l_read(mem, WLL_MAX_WORKERS, &frame, decoded, stride) == WLL_OK);
+    assert(qw_vp8l_read(mem, QW_MAX_WORKERS, &frame, decoded, stride) == QW_OK);
     assert(!memcmp(decoded, padded + 1, stride * h));
     for (int y = 0; y < h; y++)
       assert(!memcmp(packed + y * row, padded + 1 + y * stride, row));
@@ -161,7 +161,7 @@ static void check_frame(wll_mem *mem, int w, int h, int kind) {
 
 /* Each row has distinct padding. A single altered pixel must rule out a
  * proposed period even if it is outside the initial sample positions. */
-static void check_period(wll_mem *mem, int w, int h, int k, int kind) {
+static void check_period(qw_workspace *mem, int w, int h, int k, int kind) {
   size_t row = 4 * (size_t)w, stride = row + 7;
   uint8_t *unit = malloc(row * k);
   uint8_t *src = malloc(stride * h);
@@ -179,13 +179,13 @@ static void check_period(wll_mem *mem, int w, int h, int k, int kind) {
     if (change) src[(h - 1) * stride + 1] ^= 0x80;
     size_t n = 0;
     uint8_t *data = NULL;
-    assert(qw_vp8l_write(mem, WLL_MAX_WORKERS, WLL_LEVEL_COMPACT, src, w, h, stride, &data,
-                         &n) == WLL_OK);
+    assert(qw_vp8l_write(mem, QW_MAX_WORKERS, 1, src, w, h, stride, &data,
+                         &n) == QW_OK);
     /* One literal period plus room for prefix tables and copy commands. */
     if (!change && pitch * k <= (1 << 20) - 120) assert(n < seed + seed / 8 + 1024);
     qw_frame frame = {
         .image = data + 20, .size = little32(data + 16), .width = w, .height = h, .lossless = 1};
-    assert(qw_vp8l_read(mem, WLL_MAX_WORKERS, &frame, dst, row) == WLL_OK);
+    assert(qw_vp8l_read(mem, QW_MAX_WORKERS, &frame, dst, row) == QW_OK);
     for (int y = 0; y < h; y++) assert(!memcmp(src + y * stride, dst + y * row, row));
     free(data);
   }
@@ -195,7 +195,7 @@ static void check_period(wll_mem *mem, int w, int h, int k, int kind) {
 }
 
 #ifndef QUICKWEBP_NO_LOSSY
-static void check_alpha(wll_mem *mem) {
+static void check_alpha(qw_workspace *mem) {
   enum { W = 513, H = 275, N = W * H };
   static uint8_t mask[N], original[N], decoded[N];
   uint32_t state = 66;
@@ -222,7 +222,7 @@ static void check_alpha(wll_mem *mem) {
     for (int s = 0; s < 3; s++) {
       uint32_t n = 0, m = 0;
       uint8_t *a = qw_encode_mask(mask, W, H, 1, (qw_mask_search)s, &n);
-      uint8_t *b = qw_encode_mask(mask, W, H, WLL_MAX_WORKERS, (qw_mask_search)s, &m);
+      uint8_t *b = qw_encode_mask(mask, W, H, QW_MAX_WORKERS, (qw_mask_search)s, &m);
       assert(!memcmp(mask, original, N));
       if (!a) {
         assert(kind == 1 && !b);
@@ -230,7 +230,7 @@ static void check_alpha(wll_mem *mem) {
       }
       assert(b && n > 1 && n <= N && n == m && a[0] == 1 && !memcmp(a, b, n));
       if (kind == 3) assert(n < N / 7);
-      assert(qw_vp8l_mask(mem, 1, a + 1, n - 1, decoded, W, H) == WLL_OK);
+      assert(qw_vp8l_mask(mem, 1, a + 1, n - 1, decoded, W, H) == QW_OK);
       assert(!memcmp(mask, decoded, N));
       free(a);
       free(b);
@@ -241,11 +241,11 @@ static void check_alpha(wll_mem *mem) {
 #endif
 
 int main(void) {
-  wll_mem mem;
-  wll_mem_init(&mem, 8 << 20);
+  qw_workspace mem;
+  qw_workspace_init(&mem, 8 << 20);
   check_frame(&mem, 1, 1, 1);
-  check_frame(&mem, 1, WLL_MAX_DIMENSION, -3);
-  check_frame(&mem, WLL_MAX_DIMENSION, 1, 0);
+  check_frame(&mem, 1, QW_MAX_DIMENSION, -3);
+  check_frame(&mem, QW_MAX_DIMENSION, 1, 0);
   check_frame(&mem, 4099, 37, -2);
   check_frame(&mem, 779, 521, -3);
   check_frame(&mem, 513, 419, -4);
@@ -257,7 +257,7 @@ int main(void) {
   check_frame(&mem, 571, 239, 251);
   check_period(&mem, 67, 118, 3, 0);
   check_period(&mem, 101, 4352, 512, 0);
-  check_period(&mem, 1, WLL_MAX_DIMENSION, 37, 11);
+  check_period(&mem, 1, QW_MAX_DIMENSION, 37, 11);
   /* A long period that fits only after packing two palette indices per byte. */
   check_period(&mem, 2049, 1025, 512, 13);
   /* Exactly 4097 entropy pixels remain after the first copy and seam. */
@@ -272,7 +272,7 @@ int main(void) {
 #ifndef QUICKWEBP_NO_LOSSY
   check_alpha(&mem);
 #endif
-  wll_mem_release(&mem);
+  qw_workspace_clear(&mem);
   puts("VP8L writer round trips and worker determinism passed");
   return 0;
 }

@@ -9,7 +9,7 @@
 #include <string.h>
 #include <time.h>
 
-#include "wll.h"
+#include "quickwebp.h"
 
 #ifdef NDEBUG
 #error Build the benchmark with assertions.
@@ -27,14 +27,12 @@ int main(int argc, char** argv) {
   if (argc < 5 || (argc - 2) % 3 != 0) return 2;
   const int rounds = atoi(argv[1]);
   assert(rounds > 0 && rounds <= 1000);
-  wll_encoder* ctx[COUNT] = {NULL};
+  qw_encoder* ctx[COUNT] = {NULL};
   for (int j = REUSE; j < COUNT; ++j) {
-    ctx[j] = wll_encoder_new();
+    ctx[j] = qw_encoder_new();
     assert(ctx[j]);
     if (j == REUSE) continue;
-    const int level = j == COMPACT ? WLL_LEVEL_COMPACT : WLL_LEVEL_FAST;
-    assert(wll_encoder_set_level(ctx[j], level) == WLL_OK);
-    assert(wll_encoder_set_threads(ctx[j], j == FAST_ONE ? 1 : 0) == WLL_OK);
+    assert(qw_encoder_set_threads(ctx[j], j == FAST_ONE ? 1 : 0) == QW_OK);
   }
   for (int i = 0; i < (argc - 2) / 3; ++i) {
     const int w = atoi(argv[2 + 3 * i]), h = atoi(argv[3 + 3 * i]);
@@ -51,20 +49,21 @@ int main(int argc, char** argv) {
         const int j = (k + i + r + COUNT) % COUNT;
         uint8_t* out = NULL;
         size_t length = 0;
+        const qw_encode_options options = {1, 75, j == COMPACT};
         const uint64_t start = now_ns();
-        wll_status status = j == SINGLE
-            ? wll_encode_rgba(src, w, h, 4 * w, &out, &length)
-            : wll_encoder_encode(ctx[j], src, w, h, 4 * w, &out, &length);
-        assert(status == WLL_OK && out && length);
+        qw_status status = j == SINGLE
+            ? qw_encode_rgba(src, w, h, 4 * w, &options, &out, &length)
+            : qw_encoder_encode(ctx[j], src, w, h, 4 * w, &options, &out, &length);
+        assert(status == QW_OK && out && length);
         if (r < 0) {
           int width, height;
           uint8_t* pixels = NULL;
-          assert(wll_decode_rgba(out, length, &pixels, &width, &height) == WLL_OK);
+          assert(qw_decode_rgba(out, length, &pixels, &width, &height) == QW_OK);
           assert(width == w && height == h && !memcmp(src, pixels, bytes));
-          wll_free(pixels);
+          qw_free(pixels);
           lengths[j] = length;
         }
-        wll_free(out);
+        qw_free(out);
         const uint64_t elapsed = now_ns() - start;
         assert(lengths[j] == length);
         if (r >= 0)
@@ -75,6 +74,6 @@ int main(int argc, char** argv) {
     assert(lengths[FAST_ONE] == lengths[FAST_AUTO]);
     free(src);
   }
-  for (int j = REUSE; j < COUNT; ++j) wll_encoder_free(ctx[j]);
+  for (int j = REUSE; j < COUNT; ++j) qw_encoder_free(ctx[j]);
   return 0;
 }

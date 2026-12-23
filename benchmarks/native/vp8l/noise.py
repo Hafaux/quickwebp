@@ -27,7 +27,7 @@ def noise(seed, w, h, channels, alpha):
 def verify():
     encs = {k: bench.Codec(bench.tuned, 1, k) for k in (0, 1, 2)}
     decs = {f"Quick {k}": codec for k, codec in encs.items()}
-    for k, j in [("WLL", 0), ("libwebp", 1), ("WPD", 2)]:
+    for k, j in [("libwebp", 1), ("WPD", 2)]:
         decs[k] = bench.Codec(bench.stock, j)
     decs.update(
         {
@@ -88,7 +88,7 @@ def measure():
             encs = {
                 k: bench.Codec(lib, mode, workers)
                 for (k, lib, mode, workers) in [
-                    ("WLL Fast", bench.stock, 0, 1),
+                    ("libwebp z0", bench.stock, 1, 1),
                     ("Fast 1", bench.tuned, 0, 1),
                     ("Fast auto", bench.tuned, 0, 0),
                     ("Compact auto", bench.tuned, 1, 0),
@@ -109,7 +109,7 @@ def measure():
             for preset in ("Fast", "Compact"):
                 if streams[preset + " 1"] != streams[preset + " auto"]:
                     raise ValueError((w, h, ch, preset, "different worker output"))
-            for v in [streams[key], streams["Fast auto"], streams["WLL Fast"]]:
+            for v in [streams[key], streams["Fast auto"], streams["libwebp z0"]]:
                 for decoder in ("libwebp", "Quick 1", "Quick auto"):
                     decode_ms(decs[decoder], img, v, out, 1)
             funcs = {

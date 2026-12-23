@@ -15,7 +15,6 @@ PROJECT = HERE.parent.parent
 ROOT = PROJECT / ".work/windows"
 TRIPLE = "x86_64-pc-windows-gnullvm"
 SOURCES = {
-    "wll": "https://codeload.github.com/NovelAI/wll/tar.gz/62546cf5a09a7da8af0c5e1b62905c63e504851f",
     "wpd": "https://codeload.github.com/halidecx/wpd/tar.gz/32db2ea1759d2ebf05b6c38bc0d99d84b5876c17",
     "libwebp": "https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.6.0.tar.gz",
 }
@@ -51,7 +50,6 @@ def notices(src, directory, env):
     directory.mkdir(exist_ok=True, parents=True)
     for project, files in [
         ("libwebp", ["COPYING", "PATENTS"]),
-        ("wll", ["LICENSE", "NOTICE"]),
         ("wpd", ["LICENSE"]),
     ]:
         for name in files:
@@ -143,7 +141,6 @@ def build(dest, isa, cc):
             "--target",
             TRIPLE,
         )
-        wll = src["wll"] / "src"
         dll = dest / "compare.dll"
         run(
             cc,
@@ -158,14 +155,11 @@ def build(dest, isa, cc):
             "-s",
             "-Wl,--no-insert-timestamp",
             "-I",
-            wll,
-            "-I",
             src["wpd"] / "include",
             "-I",
             src["libwebp"] / "src",
             HERE / "compare.c",
             HERE / "compare.def",
-            *sorted(wll.glob("*.c")),
             webp / "libwebp.a",
             webp / "libsharpyuv.a",
             cargo_dir / TRIPLE / "release/libwpd_capi.a",

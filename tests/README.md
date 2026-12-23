@@ -8,14 +8,14 @@ ctest --test-dir build --output-on-failure -R 'embedding|codec_api|roundtrip'
 
 | Change | CTest expression |
 | --- | --- |
-| C API, output ownership and limits | `embedding\|codec_api\|boundaries` |
+| C API, output ownership and limits | `embedding\|codec_api\|boundaries\|workspace` |
 | Lossy encoding and transparency | `analyze\|convert\|vp8_writer\|vp8_symbols\|opacity\|cutouts\|limits` |
 | Lossy decoding | `vp8_read\|gradient\|opacity` |
 | Lossless | `vp8l_read\|vp8l_write\|roundtrip` |
 | CLI | `quickwebp_cli` |
 | Install and embedding | `check-link\|consumer-` |
 
-For Python, `-I` loads the installed wheel. For local Apple Silicon builds, run `scripts/macos/build-native.sh` and omit `-I`.
+For Python, `-I` loads the installed package. For local Apple Silicon builds, run `scripts/macos/build-native.sh` and omit `-I`.
 
 ```sh
 python3 -I tests/check_buffers.py

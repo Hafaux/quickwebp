@@ -185,7 +185,6 @@ def compact(label, r):
             rows=[
                 ("QuickWebP Compact", sizes["compact"]),
                 ("QuickWebP Fast", sizes["quick_fast"]),
-                ("WLL Fast", sizes["fast"]),
                 ("libwebp level 0", sizes["z0"]),
                 ("libwebp level 6", sizes["z6"]),
             ]

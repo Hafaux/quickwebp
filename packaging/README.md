@@ -10,6 +10,10 @@ python3 -m build --sdist
 
 The ZIP includes the commit ID and SHA-256 checksums.
 
+## Node.js and Bun
+
+Build each target from [bindings/js](../bindings/js/README.md) with the same installation prefix. Combine the `prebuilds` and `licenses` directories, then run `npm pack --ignore-scripts` in that prefix. Extract the archive and run `node bindings/js/test.cjs /path/to/package` and `bun bindings/js/test.cjs /path/to/package` on each supported target.
+
 ## Native archives
 
 See [the build guide](../docs/build.md) for compiler and SIMDe requirements. Use Python 3.12+, Ninja and CMake for the release helpers. The [PNG dependency builder](png_deps.py) verifies the upstream archives before building static libpng 1.6.59 and zlib 1.4. Only the CLI links those libraries.
@@ -39,15 +43,15 @@ For Linux, omit the deployment target. Set `platform=Linux-arm64` and `cpu=gener
 
 For Windows, see [the cross-build guide](windows/README.md#rebuild-from-source). Pass `--compare` with `--png-root` to build the optional second ZIP.
 
-## Python wheels
+## Python packages
 
-Use Python with the `build` module in a clean checkout. The build backend and source allowlist are in [pyproject.toml](../pyproject.toml). The packaging project defaults to Release. Build the Mac wheel with
+Use Python with the `build` module in a clean checkout. The build backend and source allowlist are in [pyproject.toml](../pyproject.toml). Release is the default build type. On Apple Silicon, run
 
 ```sh
 MACOSX_DEPLOYMENT_TARGET=11.0 python3 -m build --wheel -Ccmake.define.QUICKWEBP_CPU=apple-m1
 ```
 
-For Linux, build on a distribution compatible with your target glibc, then inspect and repair the wheel with auditwheel. The example uses Linux x86-64. On AArch64 omit the CPU variants and use `manylinux_2_34_aarch64`.
+For Linux, build on a distribution compatible with your target glibc, then run `auditwheel` to check compatibility and set the platform tag. The example uses Linux x86-64. On AArch64 omit the CPU variants and use `manylinux_2_34_aarch64`.
 
 ```sh
 CC=clang python3 -m build --wheel -Ccmake.define.QUICKWEBP_X86_HWCAPS=ON
@@ -62,4 +66,4 @@ SKBUILD_WHEEL_TAGS=py3-none-win_amd64 python3 -m build --wheel \
   -Ccmake.define.QUICKWEBP_WINDOWS_BUNDLE="$PWD/QuickWebP-Windows-x64"
 ```
 
-Install each wheel into a clean environment and run [the installed-package checks](../tests/README.md).
+Install each package in a clean environment and run [the installed-package checks](../tests/README.md).

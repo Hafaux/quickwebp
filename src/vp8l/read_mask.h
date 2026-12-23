@@ -56,7 +56,7 @@ static void mask_table(Group *g, uint32_t *table, const uint32_t *palette, int p
   }
 }
 
-static inline __attribute__((always_inline)) wll_status mask_data(
+static inline __attribute__((always_inline)) qw_status mask_data(
     const Bits *b, const Stream *s, uint8_t *out, const uint32_t *palette, int cached) {
   int width = s->width, size = width * s->height, i = 0;
   size_t at = b->bit;
@@ -106,7 +106,7 @@ static inline __attribute__((always_inline)) wll_status mask_data(
         unsigned symbol = code >> 8;
         if (cached && symbol >= 280) {
           uint32_t color = s->cache[symbol - 280];
-          if (color & 0xff000000u) return WLL_ERR_UNSUPPORTED;
+          if (color & 0xff000000u) return QW_ERR_UNSUPPORTED;
           out[i++] = (uint8_t)(color >> 8);
           if (!color) s->cache[0] = 0;
           continue;
@@ -116,7 +116,7 @@ static inline __attribute__((always_inline)) wll_status mask_data(
             unsigned a = lookup(c + ALPHA, word);
             at += a & 255;
             word >>= a & 255;
-            if (i && (a >> 8)) return WLL_ERR_UNSUPPORTED;
+            if (i && (a >> 8)) return QW_ERR_UNSUPPORTED;
             remember(s, (symbol << 8) | ((a & 0xff00) << 16));
           }
           out[i++] = (uint8_t)(palette ? palette[symbol] >> 8 : symbol);
@@ -125,8 +125,8 @@ static inline __attribute__((always_inline)) wll_status mask_data(
         n = expand_number(symbol - 256, word, &at);
         d = read_distance(b, &at, c + DISTANCE, width);
       }
-      if (d > (unsigned)i || n > (unsigned)(size - i)) return WLL_ERR_INVALID_DATA;
-      if (cached && d == (unsigned)i) return WLL_ERR_UNSUPPORTED;
+      if (d > (unsigned)i || n > (unsigned)(size - i)) return QW_ERR_INVALID_DATA;
+      if (cached && d == (unsigned)i) return QW_ERR_UNSUPPORTED;
       repeat_mask(out + i, d, n, (unsigned)(size - i));
       i += (int)n;
       /* At ten or eleven bits the 256 green-only colors hash to
@@ -135,9 +135,9 @@ static inline __attribute__((always_inline)) wll_status mask_data(
         for (int j = i - qw_min(n, d); j < i; ++j) remember(s, out[j] << 8);
       word = look(b, at);
     } while (i < stop && at <= b->end);
-    if (at > b->end) return WLL_ERR_INVALID_DATA;
+    if (at > b->end) return QW_ERR_INVALID_DATA;
   }
-  return WLL_OK;
+  return QW_OK;
 }
 
 /* A fixed 8-bit alphabet is already a byte stream, apart from the
@@ -260,7 +260,7 @@ static void mask_predict(uint8_t *p, const Transform *t, int height) {
   }
 }
 
-static wll_status read_mask(const Bits *b, wll_mem *m, Stream *s, const View *view) {
+static qw_status read_mask(const Bits *b, qw_workspace *m, Stream *s, const View *view) {
   /* Some encoders predict the mask with one nonzero alpha residual
    * at the first pixel. Without mode 0, the other three channels are
    * constant in the restored image and cancel out of mode 11. Reject
@@ -271,13 +271,13 @@ static wll_status read_mask(const Bits *b, wll_mem *m, Stream *s, const View *vi
     const Transform *t = view->transforms;
     for (int i = 0; i < s->count; ++i) {
       const Code *c = s->groups[i].tree;
-      if (c[RED].table[0] || c[BLUE].table[0]) return WLL_ERR_UNSUPPORTED;
+      if (c[RED].table[0] || c[BLUE].table[0]) return QW_ERR_UNSUPPORTED;
     }
     for (int j = 0; j < t->pitch * grid(s->height, t->scale); ++j)
-      if (!t->values[j]) return WLL_ERR_UNSUPPORTED;
-    wll_status rc = mask_data(b, s, view->dst, NULL, 1);
-    if (rc == WLL_OK) mask_predict(view->dst, t, s->height);
-    if (rc == WLL_ERR_UNSUPPORTED) memset(s->cache, 0, (size_t)4 << s->cache_bits);
+      if (!t->values[j]) return QW_ERR_UNSUPPORTED;
+    qw_status rc = mask_data(b, s, view->dst, NULL, 1);
+    if (rc == QW_OK) mask_predict(view->dst, t, s->height);
+    if (rc == QW_ERR_UNSUPPORTED) memset(s->cache, 0, (size_t)4 << s->cache_bits);
     return rc;
   }
   /* Cross-color and subtract-green never change the green byte.
@@ -287,22 +287,22 @@ static wll_status read_mask(const Bits *b, wll_mem *m, Stream *s, const View *vi
   for (int i = 0; i < view->count; ++i) {
     const Transform *t = view->transforms + i;
     if (t->type == INDEX) index = t;
-    if (t->type == PREDICT) return WLL_ERR_UNSUPPORTED;
+    if (t->type == PREDICT) return QW_ERR_UNSUPPORTED;
   }
-  if (s->cache) return WLL_ERR_UNSUPPORTED;
+  if (s->cache) return QW_ERR_UNSUPPORTED;
   for (int i = 0; i < s->count; ++i) {
     const Code *c = s->groups[i].tree;
-    if (c[RED].depth || c[BLUE].depth || c[ALPHA].depth) return WLL_ERR_UNSUPPORTED;
+    if (c[RED].depth || c[BLUE].depth || c[ALPHA].depth) return QW_ERR_UNSUPPORTED;
   }
   const uint32_t *palette = index && !index->scale ? index->values : NULL;
   const Code *c = s->groups->tree;
   int pixels = s->width * s->height;
   if (s->count == 1 && !c[GREEN].depth) {
     unsigned v = c[GREEN].table[0] >> 8;
-    if (v >= 256) return WLL_ERR_INVALID_DATA;
+    if (v >= 256) return QW_ERR_INVALID_DATA;
     memset(view->dst, (uint8_t)(palette ? palette[v] >> 8 : v), pixels);
   } else if (s->count == 1 && !palette && pixels >= 1024 && byte_alphabet(c)) {
-    if ((b->end - b->bit) / 8 < (size_t)pixels) return WLL_ERR_INVALID_DATA;
+    if ((b->end - b->bit) / 8 < (size_t)pixels) return QW_ERR_INVALID_DATA;
     mask_bytes(b, view->dst, pixels);
   } else {
     /* Avoid the setup cost on short streams and keep table space
@@ -314,10 +314,10 @@ static wll_status read_mask(const Bits *b, wll_mem *m, Stream *s, const View *vi
           mask_table(s->groups + j, (uint32_t *)s->storage + j * MASK_SLOTS,
                      palette, s->width);
     }
-    wll_status rc = mask_data(b, s, view->dst, palette, 0);
-    if (rc != WLL_OK) return rc;
+    qw_status rc = mask_data(b, s, view->dst, palette, 0);
+    if (rc != QW_OK) return rc;
   }
   if (index && index->scale) expand_mask(view->dst, index, s->width, s->height);
-  return WLL_OK;
+  return QW_OK;
 }
 #endif

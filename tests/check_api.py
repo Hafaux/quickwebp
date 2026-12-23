@@ -21,8 +21,8 @@ if not paths:
     )
 controls = {}
 for settings in (
-    dict(pipeline=False),
-    dict(pipeline=True),
+    dict(threads=1),
+    dict(threads=2),
     {},
     dict(threads=3),
     dict(threads=16),
@@ -48,12 +48,18 @@ for settings in (
                     decoded.convert("RGBA").tobytes(),
                 )
             storage = bytearray(len(raw) + 7)
-            for mode in ("fast", "compact", "lossy", "lossy-compact"):
-                data = codec.encode(raw, w, h, mode=mode)
+            for lossless, effort in (
+                (True, 0),
+                (True, 1),
+                (True, 2),
+                (False, 0),
+                (False, 1),
+            ):
+                data = codec.encode(raw, w, h, lossless=lossless, effort=effort)
                 with Image.open(BytesIO(data)) as decoded:
                     assert decoded.size == (w, h)
                     reference = decoded.convert("RGBA").tobytes()
-                if mode in ("lossy", "lossy-compact"):
+                if not lossless:
                     assert reference[3::4] == raw[3::4]
                 else:
                     assert reference == raw
@@ -73,24 +79,24 @@ for settings in (
             with raises(RuntimeError):
                 pool.submit(codec.encode, b"RGBA", 1, 1).result()
         with raises(ValueError):
-            codec.encode(b"RGBA", 1, 1, mode="unknown")
+            codec.encode(b"RGBA", 1, 1, effort=3)
         with raises(ValueError):
             codec.encode(b"RGBA", 2, 1)
         with raises(TypeError):
             codec.encode(b"RGBA", True, 1)
-        one = codec.encode(b"ABC\0", 1, 1)
-        assert codec.encode(b"ABC\0", 1, 1, mode="fast") == one
+        one = codec.encode(b"ABC\0", 1, 1, lossless=True)
+        assert codec.encode(b"ABC\0", 1, 1, lossless=True, quality=100) == one
         assert codec.decode(one) == (1, 1, b"ABC\0")
     with raises(RuntimeError):
         codec.encode(b"RGBA", 1, 1)
     codec.close()
 
-for setting in (dict(threads=-1), dict(threads=17), dict(threads=0, pipeline=False)):
+for setting in (dict(threads=-1), dict(threads=17)):
     with raises(ValueError):
         Codec(**setting)
-for setting in (dict(threads=False), dict(pipeline=0), dict(threads="auto")):
+for setting in (dict(threads=False), dict(threads=None), dict(threads="auto")):
     with raises(TypeError):
         Codec(**setting)
 print(
-    f"Verified Python API, four modes and five scheduling configurations on {len(paths)} inputs."
+    f"Verified Python API, five encoding settings and five scheduling configurations on {len(paths)} inputs."
 )

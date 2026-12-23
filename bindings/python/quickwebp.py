@@ -7,7 +7,7 @@ from sys import implementation, platform, version_info
 from threading import current_thread
 from weakref import finalize
 
-__version__ = "0.5.0"
+__version__ = "0.5.1"
 DEFAULT_MAX_PIXELS = 32_000_000
 DEFAULT_MAX_INPUT_BYTES = 256 << 20
 DEFAULT_MAX_WORKSPACE_BYTES = 512 << 20
@@ -24,7 +24,7 @@ if (
 
 def _library_path():
     root = _ROOT
-    # Wheels install private native libraries next to the Python module.
+    # The package stores native libraries next to the Python module.
     # A source checkout and the older standalone ZIPs use .cache on Unix.
     bundled = root / "_quickwebp"
     if platform == "darwin":
@@ -68,59 +68,22 @@ def _select_x86(root, name, probe, avx2, ssse3):
 _library = _library_path()
 _lib = C.CDLL(str(_library))
 _ptr, _int, _size = C.c_void_p, C.c_int, C.c_size_t
+_encode_args = [_ptr, _int, _ptr, _int, _int, _size, _ptr, _int]
 for _symbol, _result, _args in [
-    ("create", _ptr, [_int]),
-    ("destroy", None, [_ptr]),
-    ("encode_image", _size, [_ptr, _int, _ptr, _int, _int, C.POINTER(_ptr)]),
-    ("release_image", None, [_int, _ptr]),
-    ("wll_get_info", _int, [_ptr, _size, C.POINTER(_int), C.POINTER(_int)]),
-    ("decode_image", _int, [_ptr, _int, _ptr, _size, _int, _int, _ptr]),
+    ("qw_create", _ptr, [_int]),
+    ("qw_destroy", None, [_ptr]),
+    ("qw_free", None, [_ptr]),
+    ("qw_get_info", _int, [_ptr, _size, C.POINTER(_int), C.POINTER(_int)]),
+    ("qw_set_limits", _int, [_ptr, _size, _size, _size]),
+    ("qw_decode_status", _int, [_ptr, _ptr, _size, _int, _int, _ptr]),
+    ("qw_encode_status", _int, [*_encode_args, C.POINTER(_ptr), C.POINTER(_size)]),
+    ("qw_encode_into", _int, [*_encode_args, _ptr, _size, C.POINTER(_size)]),
+    ("qw_session_encoder", _ptr, [_ptr]),
+    ("qw_status_str", C.c_char_p, [_int]),
 ]:
-    if not _symbol.startswith("wll_") and hasattr(_lib, "qw_create"):
-        _fn = getattr(_lib, "qw_" + _symbol)
-        setattr(_lib, _symbol, _fn)
-    else:
-        _fn = getattr(_lib, _symbol)
+    _fn = getattr(_lib, _symbol)
     _fn.restype = _result
     _fn.argtypes = _args
-
-
-_set_limits = getattr(_lib, "qw_set_limits", None)
-_decode_status = getattr(_lib, "qw_decode_status", None)
-if _set_limits is None or _decode_status is None:
-    if (
-        _library.parent.name == "_quickwebp"
-        or _library.parent.parent.name == "glibc-hwcaps"
-    ):
-        raise ImportError("QuickWebP needs matching Python and native libraries")
-    import warnings
-
-    warnings.warn(
-        "Legacy WebP library loaded without native workspace limits. Rebuild the library.",
-        RuntimeWarning,
-        stacklevel=2,
-    )
-if _set_limits is not None:
-    _set_limits.restype = _int
-    _set_limits.argtypes = [_ptr, _size, _size, _size]
-if _decode_status is not None:
-    _decode_status.restype = _int
-    _decode_status.argtypes = [_ptr, _ptr, _size, _int, _int, _ptr]
-
-
-_encode_status = getattr(_lib, "qw_encode_status", None)
-_encode_into = getattr(_lib, "qw_encode_into", None)
-if _encode_status is not None:
-    _encode_status.restype = _int
-    _encode_args = [_ptr, _int, _ptr, _int, _int, _size, _ptr, _int]
-    _encode_status.argtypes = [*_encode_args, C.POINTER(_ptr), C.POINTER(_size)]
-    if _encode_into is not None:
-        _encode_into.restype = _int
-        _encode_into.argtypes = [*_encode_args, _ptr, _size, C.POINTER(_size)]
-    _lib.qw_session_encoder.restype = _ptr
-    _lib.qw_session_encoder.argtypes = [_ptr]
-    _lib.wll_status_str.restype = C.c_char_p
-    _lib.wll_status_str.argtypes = [_int]
 
 
 def _limit(name, value, minimum=1):
@@ -191,23 +154,22 @@ def _read_buffer(value, max_length):
             yield view.tobytes(), n
 
 
-def _encode_mode(mode, quality, width, height):
-    """Translate the public modes to the in-memory bridge and validate shared limits."""
-    if mode in ("lossy", "lossy-compact"):
-        if width > 16383 or height > 16383:
-            raise ValueError("Lossy WebP dimensions cannot exceed 16383")
-        if quality is None:
-            quality = 75
-        if type(quality) is not int:
-            raise TypeError("quality must be an integer")
-        if not 0 <= quality <= 100:
-            raise ValueError("quality must be between 0 and 100")
-        return (512 if mode == "lossy-compact" else 256) + quality
-    if mode not in ("fast", "compact"):
-        raise ValueError("mode must be 'fast', 'compact', 'lossy' or 'lossy-compact'")
-    if quality is not None:
-        raise ValueError("quality requires mode='lossy' or mode='lossy-compact'")
-    return int(mode == "compact")
+def _encode_settings(lossless, quality, effort, width, height):
+    if type(lossless) is not bool:
+        raise TypeError("lossless must be a bool")
+    if type(quality) is not int:
+        raise TypeError("quality must be an integer")
+    if not 0 <= quality <= 100:
+        raise ValueError("quality must be between 0 and 100")
+    if type(effort) is not int:
+        raise TypeError("effort must be an integer")
+    if not 0 <= effort <= (2 if lossless else 1):
+        raise ValueError("effort must be 0 or 1, or 2 for lossless encoding")
+    if lossless:
+        return effort
+    if width > 16383 or height > 16383:
+        raise ValueError("Lossy WebP dimensions cannot exceed 16383")
+    return 256 * (1 + effort) + quality
 
 
 class OutputTooSmall(BufferError):
@@ -223,7 +185,7 @@ def _encode_surface(
 ):
     if alpha_lut is not None or alpha_levels is not None:
         if level < 256:
-            raise ValueError("Alpha mapping requires a lossy mode")
+            raise ValueError("Alpha mapping requires lossy encoding")
         if alpha_lut is not None:
             if alpha_levels is not None:
                 raise ValueError("Specify only one of alpha_lut and alpha_levels")
@@ -240,10 +202,8 @@ def _encode_surface(
     n = _size()
     if output is None:
         out = _ptr()
-        status = _encode_status(*args, C.byref(out), C.byref(n))
+        status = _lib.qw_encode_status(*args, C.byref(out), C.byref(n))
     else:
-        if _encode_into is None:
-            raise RuntimeError("Rebuild the native library to encode into a buffer")
         with memoryview(output) as dst:
             _validate_view(dst)
             if dst.readonly:
@@ -253,46 +213,36 @@ def _encode_surface(
             if isinstance(src, int) and src < start + capacity:
                 if start < src + stride * (height - 1) + width * 4:
                     raise ValueError("Input and output buffers overlap")
-            status = _encode_into(*args, start, capacity, C.byref(n))
+            status = _lib.qw_encode_into(*args, start, capacity, C.byref(n))
         if not status:
             return n.value
         if status == 8:
             raise OutputTooSmall(n.value)
     if status:
-        reason = _lib.wll_status_str(status).decode("ascii")
+        reason = _lib.qw_status_str(status).decode("ascii")
         if status == 2:
             raise MemoryError(reason)
         raise ValueError(reason)
     try:
         return C.string_at(out, n.value)
     finally:
-        _lib.release_image(level, out)
+        _lib.qw_free(out)
 
 
 class Codec:
     """One reusable encoder/decoder per caller. Use threads=1 to disable parallel work.
 
     The default, threads=0, selects up to 16 tasks according to image size.
-    The legacy pipeline flag maps False to one worker and True to two.
     """
 
     def __init__(
         self,
         *,
-        threads=None,
-        pipeline=None,
+        threads: int = 0,
         max_input_bytes=DEFAULT_MAX_INPUT_BYTES,
         max_workspace_bytes=DEFAULT_MAX_WORKSPACE_BYTES,
         cache_limit=DEFAULT_CACHE_LIMIT,
     ):
-        if pipeline is not None:
-            if type(pipeline) is not bool:
-                raise TypeError("pipeline must be a bool")
-            if threads is not None:
-                raise ValueError("Specify only one of threads and pipeline")
-            threads = 2 if pipeline else 1
-        if threads is None:
-            threads = 0
         if type(threads) is not int:
             raise TypeError("threads must be an integer")
         if not 0 <= threads <= 16:
@@ -300,21 +250,13 @@ class Codec:
         self._max_input = _limit("max_input_bytes", max_input_bytes)
         _limit("max_workspace_bytes", max_workspace_bytes)
         _limit("cache_limit", cache_limit, 0)
-        if _set_limits is None and (
-            max_workspace_bytes != DEFAULT_MAX_WORKSPACE_BYTES
-            or cache_limit != DEFAULT_CACHE_LIMIT
-        ):
-            raise RuntimeError(
-                "Rebuild the native library to configure resource limits"
-            )
         self._owner = current_thread()
-        self._ctx = _lib.create(threads)
+        self._ctx = _lib.qw_create(threads)
         if not self._ctx:
             raise MemoryError("Could not allocate WebP workspace")
-        self._release = finalize(self, _lib.destroy, self._ctx)
-        if _encode_status is not None:
-            self._encoder = _lib.qw_session_encoder(self._ctx)
-        if _set_limits is not None and _set_limits(
+        self._release = finalize(self, _lib.qw_destroy, self._ctx)
+        self._encoder = _lib.qw_session_encoder(self._ctx)
+        if _lib.qw_set_limits(
             self._ctx, max_input_bytes, max_workspace_bytes, cache_limit
         ):
             self._release()
@@ -344,8 +286,9 @@ class Codec:
         width: int,
         height: int,
         *,
-        mode: str = "fast",
-        quality=None,
+        lossless: bool = False,
+        quality: int = 75,
+        effort: int = 0,
         alpha_lut=None,
         alpha_levels=None,
     ) -> bytes:
@@ -353,15 +296,22 @@ class Codec:
 
         Keep the source unchanged until this call returns.
 
-        Fast and compact preserve all bytes. Lossy and lossy-compact take
-        integer quality 0..100 (default 75), preserve alpha by default and can change RGB
-        even at quality 100. Lossy-compact spends slightly more time on
-        prediction and rate-distortion quantization for smaller files.
+        Quality controls lossy color from 0 to 100. Set lossless=True to
+        preserve every RGBA byte. Effort 0 is fastest, 1 spends more time
+        compressing and 2 enables extra search for lossless images.
         Map lossy alpha for this call with a 256-byte alpha_lut or with
         alpha_levels from 2 to 256. Both options apply even at quality 100.
         """
         return self._encode_pixels(
-            rgba, width, height, mode, quality, alpha_lut, alpha_levels, None
+            rgba,
+            width,
+            height,
+            lossless,
+            quality,
+            effort,
+            alpha_lut,
+            alpha_levels,
+            None,
         )
 
     def encode_into(
@@ -371,8 +321,9 @@ class Codec:
         height: int,
         output,
         *,
-        mode: str = "fast",
-        quality=None,
+        lossless: bool = False,
+        quality: int = 75,
+        effort: int = 0,
         alpha_lut=None,
         alpha_levels=None,
     ) -> int:
@@ -385,18 +336,35 @@ class Codec:
         if output is None:
             raise TypeError("Expected a writable output buffer")
         return self._encode_pixels(
-            rgba, width, height, mode, quality, alpha_lut, alpha_levels, output
+            rgba,
+            width,
+            height,
+            lossless,
+            quality,
+            effort,
+            alpha_lut,
+            alpha_levels,
+            output,
         )
 
     def _encode_pixels(
-        self, rgba, width, height, mode, quality, alpha_lut, alpha_levels, output
+        self,
+        rgba,
+        width,
+        height,
+        lossless,
+        quality,
+        effort,
+        alpha_lut,
+        alpha_levels,
+        output,
     ):
         self._check()
         if type(width) is not int or type(height) is not int:
             raise TypeError("Expected integer dimensions")
         if not (1 <= width <= 16384 and 1 <= height <= 16384):
             raise ValueError("Invalid RGBA dimensions")
-        level = _encode_mode(mode, quality, width, height)
+        level = _encode_settings(lossless, quality, effort, width, height)
         needed = width * height * 4
         if type(rgba) is bytes:
             return self._encode(
@@ -410,30 +378,17 @@ class Codec:
     def _encode(self, src, size, width, height, level, alpha_lut, alpha_levels, output):
         if size != width * height * 4:
             raise ValueError("Invalid RGBA byte count")
-        if _encode_status is not None:
-            return _encode_surface(
-                self._encoder,
-                level,
-                src,
-                width,
-                height,
-                width * 4,
-                alpha_lut,
-                alpha_levels,
-                output,
-            )
-        if output is not None:
-            raise RuntimeError("Rebuild the native library to encode into a buffer")
-        if alpha_lut is not None or alpha_levels is not None:
-            raise RuntimeError("Rebuild the native library to configure alpha")
-        out = _ptr()
-        n = _lib.encode_image(self._ctx, level, src, width, height, C.byref(out))
-        if not n:
-            raise ValueError("Encoding failed")
-        try:
-            return C.string_at(out, n)
-        finally:
-            _lib.release_image(level, out)
+        return _encode_surface(
+            self._encoder,
+            level,
+            src,
+            width,
+            height,
+            width * 4,
+            alpha_lut,
+            alpha_levels,
+            output,
+        )
 
     def _dimensions(self, data, size, max_pixels):
         if type(max_pixels) is not int:
@@ -441,7 +396,7 @@ class Codec:
         if size > self._max_input:
             raise ValueError("Image exceeds max_input_bytes")
         w, h = _int(), _int()
-        if _lib.wll_get_info(data, size, C.byref(w), C.byref(h)):
+        if _lib.qw_get_info(data, size, C.byref(w), C.byref(h)):
             raise ValueError("Expected a still WebP")
         width, height = w.value, h.value
         if width * height > max_pixels:
@@ -463,15 +418,12 @@ class Codec:
             out = C.addressof(C.c_uint8.from_buffer(dst))
             if isinstance(data, int) and data < out + needed and out < data + size:
                 raise ValueError("Input and output buffers overlap")
-            if _decode_status is not None:
-                status = _decode_status(self._ctx, data, size, width, height, out)
-                if status == 2:
-                    raise MemoryError("Could not allocate WebP workspace")
-                if status == 5:
-                    raise ValueError("Image exceeds decoder resource limits")
-                if status:
-                    raise ValueError("Decoding failed")
-            elif not _lib.decode_image(self._ctx, 0, data, size, width, height, out):
+            status = _lib.qw_decode_status(self._ctx, data, size, width, height, out)
+            if status == 2:
+                raise MemoryError("Could not allocate WebP workspace")
+            if status == 5:
+                raise ValueError("Image exceeds decoder resource limits")
+            if status:
                 raise ValueError("Decoding failed")
         if allocate:
             return width, height, pixels

@@ -5,7 +5,7 @@ install(TARGETS quickwebp EXPORT QuickWebPTargets
   LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}" COMPONENT runtime
     NAMELINK_COMPONENT development
   ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}" COMPONENT development)
-install(FILES include/quickwebp/wll.h
+install(FILES include/quickwebp/quickwebp.h
   DESTINATION "${_include_dir}" COMPONENT development)
 if(TARGET quickwebp_cpu)
   install(TARGETS quickwebp_cpu
@@ -16,10 +16,10 @@ set(_package_dir "${CMAKE_INSTALL_LIBDIR}/cmake/QuickWebP")
 configure_package_config_file(cmake/QuickWebPConfig.cmake.in
   "${QuickWebP_BINARY_DIR}/QuickWebPConfig.cmake"
   INSTALL_DESTINATION "${_package_dir}")
-# Minor releases may still change the interfaces before 1.0.
+# A consumer requesting a specific version needs that exact C interface.
 write_basic_package_version_file(
   "${QuickWebP_BINARY_DIR}/QuickWebPConfigVersion.cmake"
-  COMPATIBILITY SameMinorVersion)
+  COMPATIBILITY ExactVersion)
 install(EXPORT QuickWebPTargets NAMESPACE QuickWebP::
   DESTINATION "${_package_dir}" COMPONENT development)
 install(FILES

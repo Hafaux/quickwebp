@@ -15,7 +15,7 @@ set_target_properties(quickwebp_cli PROPERTIES
   C_STANDARD 11
   C_STANDARD_REQUIRED ON
   C_EXTENSIONS OFF)
-target_link_libraries(quickwebp_cli PRIVATE QuickWebP::quickwebp)
+target_link_libraries(quickwebp_cli PRIVATE QuickWebP::quickwebp quickwebp_hardening)
 if(WIN32)
   target_sources(quickwebp_cli PRIVATE windows.c)
   if(MINGW)
@@ -67,11 +67,11 @@ if(QUICKWEBP_BUILD_TESTS)
   if(Python3_Interpreter_FOUND)
     set(_cli_tests "")
     if(QUICKWEBP_NO_LOSSLESS)
-      set(_cli_tests CliTest.test_lossy_modes_keep_alpha CliTest.test_help
-        CliTest.test_available_modes)
+      set(_cli_tests CliTest.test_lossy_efforts_keep_alpha CliTest.test_help
+        CliTest.test_available_formats)
     elseif(QUICKWEBP_NO_LOSSY)
-      set(_cli_tests CliTest.test_lossless_modes_keep_every_byte CliTest.test_help
-        CliTest.test_available_modes CliTest.test_netpbm_input CliTest.test_netpbm_output
+      set(_cli_tests CliTest.test_lossless_efforts_keep_every_byte CliTest.test_help
+        CliTest.test_available_formats CliTest.test_netpbm_input CliTest.test_netpbm_output
         CliTest.test_bad_images CliTest.test_bad_webp CliTest.test_png_round_trip)
     endif()
     add_test(NAME quickwebp_cli

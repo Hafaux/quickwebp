@@ -24,6 +24,9 @@ compile_commands.json
 build.ninja
 Testing/
 *.whl
+*.node
+node_modules/
+/bindings/js/prebuilds/
 target
 *.so
 *.o

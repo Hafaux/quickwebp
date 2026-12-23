@@ -1,0 +1,21 @@
+{
+  "name": "quickwebp",
+  "version": "0.5.1",
+  "description": "Native WebP encoding and decoding for Node.js and Bun",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Hafaux/quickwebp.git",
+    "directory": "bindings/js"
+  },
+  "type": "commonjs",
+  "main": "./index.js",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    }
+  },
+  "files": ["index.js", "index.d.ts", "NOTICE", "SECURITY.md", "licenses", "prebuilds"]
+}

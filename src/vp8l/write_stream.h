@@ -351,7 +351,7 @@ static void write_strips(void *opaque, size_t task) {
   }
 }
 
-static int stream(wll_mem *mem, const Layout *fmt, const uint32_t *p, Strip *strips,
+static int stream(qw_workspace *mem, const Layout *fmt, const uint32_t *p, Strip *strips,
                   int count, int jobs, uint8_t *header, uint32_t *global, Code *table,
                   Description *desc, uint8_t **out, size_t *out_size) {
   const int w = fmt->width, h = fmt->height, mask = fmt->mask != NULL;
@@ -407,7 +407,7 @@ static int stream(wll_mem *mem, const Layout *fmt, const uint32_t *p, Strip *str
     *out_size = size;
     return 1;
   }
-  uint8_t *file = mask ? malloc(size) : wll_mem_output(mem, size);
+  uint8_t *file = mask ? malloc(size) : qw_output(mem, size);
   if (!file) return 0;
   if (mask) {
     file[0] = 1;
@@ -444,7 +444,7 @@ static int stream(wll_mem *mem, const Layout *fmt, const uint32_t *p, Strip *str
   return 1;
 }
 
-static int emit(wll_mem *mem, const Layout *fmt, const uint32_t *p, Strip *strips, int count,
+static int emit(qw_workspace *mem, const Layout *fmt, const uint32_t *p, Strip *strips, int count,
                 int jobs, uint8_t **out, size_t *out_size) {
   int maps = !!fmt->modes + !!fmt->coefficients + (fmt->groups > 1);
   if (!maps && !fmt->entries && !fmt->cache_bits) {
@@ -461,13 +461,13 @@ static int emit(wll_mem *mem, const Layout *fmt, const uint32_t *p, Strip *strip
                      (size_t)fmt->blocks * maps * 8 + (size_t)fmt->entries * 8;
   size_t extra =
       jobs > 1 && (fmt->groups > 1 || maps) ? (size_t)fmt->groups * sizeof(Description) : 0;
-  uint32_t *work = wll_mem_alloc(mem, head_size + (size_t)words * 8 + extra);
+  uint32_t *work = qw_scratch(mem, head_size + (size_t)words * 8 + extra);
   if (!work) return 0;
   uint8_t *head = (uint8_t *)(work + 2 * words);
   Description *desc = extra ? (Description *)(head + head_size) : NULL;
   int ok =
       stream(mem, fmt, p, strips, count, jobs, head, work, work + words, desc, out, out_size);
-  wll_mem_free(mem, work);
+  qw_drop(mem, work);
   return ok;
 }
 

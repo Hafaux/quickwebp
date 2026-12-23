@@ -14,11 +14,12 @@ On x86-64, set `SIMDE_ROOT` to a [SIMDe](https://github.com/simd-everywhere/simd
 ## Encode and decode
 
 ```rust
-use quickwebp_sys::{Decoder, Encoder, Format, WebpError};
+use quickwebp_sys::{Decoder, EncodeOptions, Encoder, WebpError};
 
 fn round_trip(rgba: &[u8], w: u32, h: u32) -> Result<Vec<u8>, WebpError> {
     let mut file = Vec::new();
-    Encoder::new()?.encode_into(rgba, w, h, Format::Lossless, &mut file)?;
+    let options = EncodeOptions { lossless: true, ..Default::default() };
+    Encoder::new()?.encode_into(rgba, w, h, options, &mut file)?;
     let mut pixels = Vec::new();
     Decoder::new()?.decode_into(&file, &mut pixels)?;
     Ok(pixels)
@@ -38,8 +39,10 @@ default-features = false
 features = ["alloc", "lossy", "x86-dispatch"]
 ```
 
-Use `Format::LossyCompact { quality: 85 }` for smaller files. Alpha is exact by default. `set_alpha_lut(Some(&table))` copies a 256-byte mapping and keeps it until reset with `None`.
+For photos, try `EncodeOptions { quality: 85, effort: 1, ..Default::default() }`. The default is lossy quality 75 with effort 0. Only `lossless: true` guarantees exact RGB. Alpha is exact by default. `set_alpha_lut(Some(&table))` copies a 256-byte mapping and keeps it until reset with `None`.
 
-Default features are `alloc`, `decode`, `lossless`, `lossy`, `threads` and `x86-dispatch`. Enable at least one image format. Without `alloc`, use the raw C bindings and release native allocations with `wll_free`.
+Default features are `alloc`, `decode`, `lossless`, `lossy`, `threads` and `x86-dispatch`. Enable at least one image format. Without `alloc`, use the raw C bindings and release native allocations with `qw_free`.
+
+Decoder limits exclude output and encoder workspace. Use trusted still images.
 
 See the [complete encoder](examples/encode.rs) for file input and error handling.

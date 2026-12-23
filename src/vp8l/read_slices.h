@@ -135,7 +135,7 @@ static void read_range(void *opaque, size_t j) {
     read_slice(b, task->stream, part, cap, from, end, 0);
 }
 
-static int split_stream(Bits *b, const Stream *s, uint32_t *pixels, wll_mem *m, int workers) {
+static int split_stream(Bits *b, const Stream *s, uint32_t *pixels, qw_workspace *m, int workers) {
   const int total = s->width * s->height;
   if (s->count != 1 || s->octets || s->cache || !s->groups->tree[GREEN].depth ||
       workers < 2 || total < 49152 || b->end - b->bit < 131072)
@@ -152,7 +152,7 @@ static int split_stream(Bits *b, const Stream *s, uint32_t *pixels, wll_mem *m, 
   if (bytes > ((size_t)256 << 20)) return 0;
   uint32_t *storage = accelerator(m, bytes);
   if (!storage) return 0;
-  Slice parts[WLL_MAX_WORKERS];
+  Slice parts[QW_MAX_WORKERS];
   SliceJob task = {b, s, parts, storage, pixels, span, cap, jobs};
   qw_parallel(jobs, &task, read_range);
   size_t next = b->bit;
@@ -183,7 +183,7 @@ static int split_stream(Bits *b, const Stream *s, uint32_t *pixels, wll_mem *m, 
     next = p->end;
   }
 finish:
-  wll_mem_free(m, storage);
+  qw_drop(m, storage);
   b->bit = next;
   return start;
 }

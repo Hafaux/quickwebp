@@ -1,8 +1,8 @@
 # quickwebp CLI
 
 ```sh
-quickwebp encode input.png image.webp
-quickwebp encode -m lossy-compact -q 85 photo.png photo.webp
+quickwebp encode --lossless input.png image.webp
+quickwebp encode -q 85 -e 1 photo.png photo.webp
 quickwebp decode image.webp output.png
 quickwebp info *.webp
 ```
@@ -11,8 +11,9 @@ quickwebp info *.webp
 
 | Option | Meaning |
 | --- | --- |
-| `-m`, `--mode` | `fast` (default) or `compact` for lossless. `lossy` or `lossy-compact` for lossy color with exact alpha |
-| `-q`, `--quality` | Lossy only, integer 0–100, default 75 |
+| `-l`, `--lossless` | Preserve all RGBA bytes, including RGB under zero alpha |
+| `-e`, `--effort` | 0 fastest (default), 1 more compression, 2 extra lossless search |
+| `-q`, `--quality` | Lossy color quality 0–100, default 75. Even 100 stays lossy without `--lossless` |
 | `-r`, `--raw WxH` | Read exactly `4 × W × H` bytes of straight RGBA |
 | `-o`, `--format` | Decode to `png`, `pam`, `ppm` or `rgba`. Defaults to the output extension |
 | `-t`, `--threads` | 0 selects automatically, 1–16 sets a limit |
@@ -27,7 +28,7 @@ Encode accepts binary PAM, PPM and PGM with 8-bit channels, raw RGBA and optiona
 Use `-` for stdin or stdout. Supply `--format` when decoding to stdout.
 
 ```sh
-quickwebp decode picture.webp - --format pam | quickwebp encode -m compact - smaller.webp
+quickwebp decode picture.webp - --format pam | quickwebp encode --lossless -e 1 - smaller.webp
 ```
 
 The tool holds the input in memory. Raising `--max-pixels` can also raise the allowed input size and decoder workspace. Use [trusted inputs](../SECURITY.md).

@@ -44,10 +44,10 @@ typedef struct {
 
 /* Optional tables and parallel buffers never turn an otherwise valid
  * low-memory decode into a budget failure. */
-static void *accelerator(wll_mem *m, size_t bytes) {
+static void *accelerator(qw_workspace *m, size_t bytes) {
   if (m && m->skip_optional) return NULL;
   int previous = m && m->exceeded;
-  void *p = wll_mem_alloc(m, bytes);
+  void *p = qw_scratch(m, bytes);
   if (!p && m) m->exceeded = previous;
   return p;
 }
@@ -110,7 +110,7 @@ static inline void remember(const Stream *s, uint32_t v) {
 #include "read_mask.h"
 #endif
 
-static wll_status unpack(Bits *b, const Stream *s, uint32_t *pixels) {
+static qw_status unpack(Bits *b, const Stream *s, uint32_t *pixels) {
   size_t at = b->bit;
   int i = 0, total = s->width * s->height;
   while (i < total) {
@@ -152,7 +152,7 @@ static wll_status unpack(Bits *b, const Stream *s, uint32_t *pixels) {
       } else {
         unsigned len = expand_number(symbol - 256, word, &at);
         unsigned dist = read_distance(b, &at, c + DISTANCE, s->width);
-        if (dist > (unsigned)i || len > (unsigned)(total - i)) return WLL_ERR_INVALID_DATA;
+        if (dist > (unsigned)i || len > (unsigned)(total - i)) return QW_ERR_INVALID_DATA;
         repeat_pixels(pixels + i, (int)dist, (int)len);
         i += (int)len;
         if (s->cache) {
@@ -161,24 +161,24 @@ static wll_status unpack(Bits *b, const Stream *s, uint32_t *pixels) {
           for (int j = i - qw_min((int)dist, (int)len); j < i; ++j) remember(s, pixels[j]);
         }
       }
-      if (at > b->end) return WLL_ERR_INVALID_DATA;
+      if (at > b->end) return QW_ERR_INVALID_DATA;
     } while (i < stop);
   }
   b->bit = at;
-  return WLL_OK;
+  return QW_OK;
 }
 
-static wll_status image(Bits *b, wll_mem *m, int workers, uint32_t *pixels, int width,
+static qw_status image(Bits *b, qw_workspace *m, int workers, uint32_t *pixels, int width,
                         int height, View *view);
 
-static wll_status parse_stream(Bits *b, wll_mem *m, Stream *s, int outer) {
+static qw_status parse_stream(Bits *b, qw_workspace *m, Stream *s, int outer) {
   unsigned colors = 0;
   if (take(b, 1)) {
     s->cache_bits = (int)take(b, 4);
-    if (!s->cache_bits || s->cache_bits > 11) return WLL_ERR_INVALID_DATA;
+    if (!s->cache_bits || s->cache_bits > 11) return QW_ERR_INVALID_DATA;
     colors = 1u << s->cache_bits;
-    s->cache = wll_mem_calloc(m, colors, 4);
-    if (!s->cache) return WLL_ERR_OUT_OF_MEMORY;
+    s->cache = qw_scratch_zero(m, colors, 4);
+    if (!s->cache) return QW_ERR_OUT_OF_MEMORY;
   }
   s->count = 1;
   if (outer && take(b, 1)) {
@@ -186,30 +186,30 @@ static wll_status parse_stream(Bits *b, wll_mem *m, Stream *s, int outer) {
     s->pitch = grid(s->width, s->scale);
     int h = grid(s->height, s->scale);
     int cells = h * s->pitch;
-    s->map = wll_mem_alloc(m, (size_t)cells * 4);
-    if (!s->map) return WLL_ERR_OUT_OF_MEMORY;
-    wll_status rc = image(b, m, 1, s->map, s->pitch, h, NULL);
-    if (rc != WLL_OK) return rc;
+    s->map = qw_scratch(m, (size_t)cells * 4);
+    if (!s->map) return QW_ERR_OUT_OF_MEMORY;
+    qw_status rc = image(b, m, 1, s->map, s->pitch, h, NULL);
+    if (rc != QW_OK) return rc;
     for (int i = 0; i < cells; ++i) {
       s->map[i] = (s->map[i] >> 8) & 65535;
       s->count = qw_max(s->count, (int)s->map[i] + 1);
     }
   }
   /* Even a one-symbol tree requires at least four bits per alphabet. */
-  if (b->bit > b->end || b->end - b->bit < (size_t)s->count * 20) return WLL_ERR_INVALID_DATA;
-  s->groups = wll_mem_calloc(m, s->count, sizeof(Group));
-  if (!s->groups) return WLL_ERR_OUT_OF_MEMORY;
+  if (b->bit > b->end || b->end - b->bit < (size_t)s->count * 20) return QW_ERR_INVALID_DATA;
+  s->groups = qw_scratch_zero(m, s->count, sizeof(Group));
+  if (!s->groups) return QW_ERR_OUT_OF_MEMORY;
   const unsigned length[] = {280 + colors, 256, 256, 256, 40};
   for (int i = 0; i < s->count; ++i) {
     for (int j = 0; j < CODES; ++j) {
-      wll_status rc = read_code(b, m, s->groups[i].tree + j, length[j]);
-      if (rc != WLL_OK) return rc;
+      qw_status rc = read_code(b, m, s->groups[i].tree + j, length[j]);
+      if (rc != QW_OK) return rc;
     }
   }
-  return WLL_OK;
+  return QW_OK;
 }
 
-static wll_status image(Bits *b, wll_mem *m, int workers, uint32_t *pixels, int width,
+static qw_status image(Bits *b, qw_workspace *m, int workers, uint32_t *pixels, int width,
                         int height, View *view) {
   Stream stream = {.width = width, .height = height};
   /* Auxiliary images supply their own storage. For ALPH defer the
@@ -219,21 +219,21 @@ static wll_status image(Bits *b, wll_mem *m, int workers, uint32_t *pixels, int 
   int pitch = view && view->count && view->transforms->type == INDEX ? width : full_width;
   size_t bytes = (size_t)pitch * height * 4;
   if (view && !alpha_only(view)) {
-    pixels = wll_mem_alloc(m, bytes);
-    if (!pixels) return WLL_ERR_OUT_OF_MEMORY;
+    pixels = qw_scratch(m, bytes);
+    if (!pixels) return QW_ERR_OUT_OF_MEMORY;
   }
-  wll_status rc = parse_stream(b, m, &stream, view != NULL);
-  if (rc == WLL_OK && view) {
+  qw_status rc = parse_stream(b, m, &stream, view != NULL);
+  if (rc == QW_OK && view) {
 #ifndef QUICKWEBP_NO_LOSSY
     if (alpha_only(view)) {
       rc = read_mask(b, m, &stream, view);
-      if (rc != WLL_ERR_UNSUPPORTED) goto done;
-      pixels = wll_mem_alloc(m, bytes);
+      if (rc != QW_ERR_UNSUPPORTED) goto done;
+      pixels = qw_scratch(m, bytes);
       if (!pixels) {
-        rc = WLL_ERR_OUT_OF_MEMORY;
+        rc = QW_ERR_OUT_OF_MEMORY;
         goto done;
       }
-      rc = WLL_OK;
+      rc = QW_OK;
     }
 #endif
     for (int j = view->count - 1; j >= 0; --j) {
@@ -251,49 +251,49 @@ static wll_status image(Bits *b, wll_mem *m, int workers, uint32_t *pixels, int 
       break;
     }
   }
-  if (rc == WLL_OK && view && stream.count == 1 && width * height >= 1024) {
+  if (rc == QW_OK && view && stream.count == 1 && width * height >= 1024) {
     rc = byte_image(b, &stream, pixels, view, workers);
-    if (rc != WLL_ERR_UNSUPPORTED) goto done;
-    rc = WLL_OK;
+    if (rc != QW_ERR_UNSUPPORTED) goto done;
+    rc = QW_OK;
   }
-  if (rc == WLL_OK && view) prepare(&stream, m, workers, b->end - b->bit);
-  if (rc == WLL_OK) {
+  if (rc == QW_OK && view) prepare(&stream, m, workers, b->end - b->bit);
+  if (rc == QW_OK) {
     rc = stream.storage ? decode_accel(b, &stream, pixels, view, m, workers)
                         : unpack(b, &stream, pixels);
   }
 done:
-  wll_mem_free(m, stream.storage);
+  qw_drop(m, stream.storage);
   if (stream.groups) {
     for (int i = 0; i < stream.count; ++i)
       for (int j = 0; j < CODES; ++j) code_free(m, stream.groups[i].tree + j);
-    wll_mem_free(m, stream.groups);
+    qw_drop(m, stream.groups);
   }
-  wll_mem_free(m, stream.cache);
-  wll_mem_free(m, stream.map);
+  qw_drop(m, stream.cache);
+  qw_drop(m, stream.map);
   if (view && pixels) {
-    if (rc == WLL_OK && !view->emitted) restore(view, pixels, full_width, height, m);
-    wll_mem_free(m, pixels);
+    if (rc == QW_OK && !view->emitted) restore(view, pixels, full_width, height, m);
+    qw_drop(m, pixels);
   }
   return rc;
 }
 
-static wll_status read_body(wll_mem *mem, int workers, const uint8_t *src, size_t size,
+static qw_status read_body(qw_workspace *mem, int workers, const uint8_t *src, size_t size,
                             uint8_t *dst, int w, int h, size_t stride, int alpha) {
-  workers = qw_workers(workers, WLL_MAX_WORKERS, 1);
+  workers = qw_workers(workers, QW_MAX_WORKERS, 1);
   if (!src || !dst || !size || size > UINT32_MAX || size > SIZE_MAX / 8 - 16 || w < 1 ||
-      h < 1 || w > WLL_MAX_DIMENSION || h > WLL_MAX_DIMENSION ||
+      h < 1 || w > QW_MAX_DIMENSION || h > QW_MAX_DIMENSION ||
       stride > SIZE_MAX / (size_t)h)
-    return WLL_ERR_INVALID_DATA;
+    return QW_ERR_INVALID_DATA;
   size_t tail = size > 8 ? size - 8 : 0;
   Bits b = {src, 0, size * 8, tail * 8, 0};
   memcpy(&b.tail, src + tail, size - tail);
   Transform transforms[4] = {0};
   int used = 0, count = 0, width = w;
-  wll_status rc = WLL_OK;
+  qw_status rc = QW_OK;
   while (take(&b, 1)) {
     int type = (int)take(&b, 2);
     if (used & (1 << type)) {
-      rc = WLL_ERR_INVALID_DATA;
+      rc = QW_ERR_INVALID_DATA;
       goto done;
     }
     used |= 1 << type;
@@ -313,13 +313,13 @@ static wll_status read_body(wll_mem *mem, int workers, const uint8_t *src, size_
       rows = grid(h, t->scale);
     }
     int cells = rows * t->pitch;
-    t->values = wll_mem_alloc(mem, (size_t)(type == INDEX ? 256 : cells) * 4);
+    t->values = qw_scratch(mem, (size_t)(type == INDEX ? 256 : cells) * 4);
     if (!t->values) {
-      rc = WLL_ERR_OUT_OF_MEMORY;
+      rc = QW_ERR_OUT_OF_MEMORY;
       goto done;
     }
     rc = image(&b, mem, 1, t->values, t->pitch, rows, NULL);
-    if (rc != WLL_OK) goto done;
+    if (rc != QW_OK) goto done;
     if (type == INDEX) {
       for (int j = 1; j < cells; ++j)
         t->values[j] = add_pixel(t->values[j - 1], t->values[j]);
@@ -334,7 +334,7 @@ static wll_status read_body(wll_mem *mem, int workers, const uint8_t *src, size_
         select += mode == 11;
         right |= mode == 3 || mode == 5 || mode == 9 || mode == 10;
         if (mode >= 14) {
-          rc = WLL_ERR_INVALID_DATA;
+          rc = QW_ERR_INVALID_DATA;
           goto done;
         }
       }
@@ -344,23 +344,23 @@ static wll_status read_body(wll_mem *mem, int workers, const uint8_t *src, size_
   View view = {transforms, count, alpha, 0, dst, stride};
   rc = image(&b, mem, workers, NULL, width, h, &view);
 done:
-  for (int j = 0; j < count; ++j) wll_mem_free(mem, transforms[j].values);
-  return rc == WLL_ERR_OUT_OF_MEMORY && mem && mem->exceeded ? WLL_ERR_LIMIT : rc;
+  for (int j = 0; j < count; ++j) qw_drop(mem, transforms[j].values);
+  return rc == QW_ERR_OUT_OF_MEMORY && mem && mem->exceeded ? QW_ERR_LIMIT : rc;
 }
 
 #ifndef QUICKWEBP_NO_LOSSLESS
-wll_status qw_vp8l_read(wll_mem *mem, int workers, const qw_frame *frame, uint8_t *rgba,
+qw_status qw_vp8l_read(qw_workspace *mem, int workers, const qw_frame *frame, uint8_t *rgba,
                         size_t stride) {
   if (!frame || !frame->image || frame->size < 6 || frame->image[0] != 0x2f ||
       (frame->image[4] & 0xe0) || stride < (size_t)frame->width * 4)
-    return WLL_ERR_INVALID_DATA;
+    return QW_ERR_INVALID_DATA;
   return read_body(mem, workers, frame->image + 5, frame->size - 5, rgba, frame->width,
                    frame->height, stride, 0);
 }
 #endif
 
 #ifndef QUICKWEBP_NO_LOSSY
-wll_status qw_vp8l_mask(wll_mem *mem, int workers, const uint8_t *src, size_t bytes,
+qw_status qw_vp8l_mask(qw_workspace *mem, int workers, const uint8_t *src, size_t bytes,
                         uint8_t *mask, int width, int height) {
   return read_body(mem, workers, src, bytes, mask, width, height, (size_t)width, 1);
 }

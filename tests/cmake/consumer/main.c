@@ -2,7 +2,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <quickwebp/wll.h>
+#include <quickwebp/quickwebp.h>
 
 enum { WIDTH = 640, HEIGHT = 480, BYTES = WIDTH * HEIGHT * 4 };
 
@@ -18,24 +18,22 @@ int main(void) {
     rgba[4 * i + 3] = (uint8_t)(x / 40 * 17);
   }
 
-  wll_encoder* encoder = wll_encoder_new();
-  wll_decoder* decoder = wll_decoder_new();
-  if (!encoder || !decoder || wll_encoder_set_threads(encoder, 0) ||
-      wll_decoder_set_threads(decoder, 0))
+  qw_encoder* encoder = qw_encoder_new();
+  qw_decoder* decoder = qw_decoder_new();
+  if (!encoder || !decoder || qw_encoder_set_threads(encoder, 0) ||
+      qw_decoder_set_threads(decoder, 0))
     return 2;
 
   for (int mode = 0; mode < 2; ++mode) {
     uint8_t* file = NULL;
     size_t size = 0;
     int w = 0, h = 0;
-    const wll_status status =
-        mode ? wll_encoder_encode_lossy(encoder, rgba, WIDTH, HEIGHT, WIDTH * 4,
-                                        75, &file, &size)
-             : wll_encoder_encode(encoder, rgba, WIDTH, HEIGHT, WIDTH * 4,
-                                  &file, &size);
-    if (status || wll_get_info(file, size, &w, &h) || w != WIDTH || h != HEIGHT)
+    const qw_encode_options options = {!mode, 75, 0};
+    const qw_status status = qw_encoder_encode(
+        encoder, rgba, WIDTH, HEIGHT, WIDTH * 4, &options, &file, &size);
+    if (status || qw_get_info(file, size, &w, &h) || w != WIDTH || h != HEIGHT)
       return 3;
-    if (wll_decoder_decode(decoder, file, size, pixels, w, h, WIDTH * 4))
+    if (qw_decoder_decode(decoder, file, size, pixels, w, h, WIDTH * 4))
       return 4;
     for (int i = 0; i < WIDTH * HEIGHT; ++i) {
       if (mode ? pixels[4 * i + 3] != rgba[4 * i + 3]
@@ -43,10 +41,10 @@ int main(void) {
         return 5;
     }
     printf("%s: %zu bytes\n", mode ? "lossy" : "lossless", size);
-    wll_free(file);
+    qw_free(file);
   }
-  wll_decoder_free(decoder);
-  wll_encoder_free(encoder);
+  qw_decoder_free(decoder);
+  qw_encoder_free(encoder);
   free(pixels);
   free(rgba);
   puts("Verified the QuickWebP package from a separate project.");

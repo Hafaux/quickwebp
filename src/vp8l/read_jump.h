@@ -117,7 +117,7 @@ static void prepare_groups(void *opaque, size_t worker) {
   }
 }
 
-static void prepare(Stream *s, wll_mem *m, int workers, size_t remaining) {
+static void prepare(Stream *s, qw_workspace *m, int workers, size_t remaining) {
   if ((m && m->skip_optional) || s->width * s->height < 512 * s->count) return;
   s->mono = !s->cache;
   for (int i = 0; i < s->count && s->mono; ++i) {
