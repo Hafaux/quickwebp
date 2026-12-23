@@ -42,6 +42,18 @@ static void fill(uint8_t *rgba, int width, int height, int kind) {
         rgba[1] = (uint8_t)(x / 11);
         rgba[2] = (uint8_t)x;
         rgba[3] = y % 23 ? 0 : (uint8_t)(x % 97);
+      } else if (kind == -4) {
+        /* The small prediction errors form long, repeating sequences. */
+        rgba[0] = (uint8_t)(x / 4);
+        rgba[1] = (uint8_t)(y / 4);
+        rgba[2] = (uint8_t)((x + y) / 4);
+        rgba[3] = 255;
+      } else if (kind == -5) {
+        /* A grid of sharp edges over two shallow gradients. */
+        rgba[0] = (uint8_t)(((x / 3 + y / 3) & 1) * 127);
+        rgba[1] = (uint8_t)(x / 5);
+        rgba[2] = (uint8_t)(y / 5);
+        rgba[3] = 255;
       } else {
         /* Correlated channels plus short, repeated prediction errors. */
         int v = (x ^ y) / 3 + (int)(value >> 29);
@@ -91,6 +103,8 @@ static void check_frame(wll_mem *mem, int w, int h, int kind) {
     assert(qw_vp8l_write(mem, 1, levels[j], packed, w, h, row, &a, &n) == WLL_OK);
     if (levels[j] == WLL_LEVEL_COMPACT) compact = n;
     if (levels[j] == WLL_LEVEL_HIGH) assert(n <= compact);
+    if ((kind == -4 || kind == -5) && levels[j] != WLL_LEVEL_FAST)
+      assert(n < (size_t)w * h / 32);
     Output slot = {malloc(n + 2), n, 0};
     assert(slot.base);
     memset(slot.base, 0xbe, n + 2);
@@ -223,6 +237,8 @@ int main(void) {
   check_frame(&mem, WLL_MAX_DIMENSION, 1, 0);
   check_frame(&mem, 4099, 37, -2);
   check_frame(&mem, 779, 521, -3);
+  check_frame(&mem, 513, 419, -4);
+  check_frame(&mem, 513, 419, -5);
   check_frame(&mem, 521, 281, 0);
   check_frame(&mem, 541, 293, -1);
   check_frame(&mem, 581, 219, 251);

@@ -83,13 +83,30 @@ static Survey survey(const uint8_t *rgba, int width, int height, size_t stride) 
       s.cache = 11;
       return s;
     }
-    /* Count changes only, ignoring any uniform background. A rich range
-     * of colours usually benefits more from tile-specific decorrelation
-     * than from a dictionary of literal residuals. */
-    if (large && 5 * changes > 3 * total && 5 * misses > 4 * changes &&
-        4 * neutral < changes && 2 * fine < changes) {
+    /* Estimate colour variety among changing pixels. Smooth shading
+     * revisits nearby colours, so allow more cache hits when the steps
+     * are small. Transparent borders also leave fewer samples to judge. */
+    int shaded = alpha && 3 * changes > total && 3 * fine > changes;
+    if (large && (5 * changes > 3 * total || shaded) && 5 * misses + fine > 4 * changes &&
+        4 * neutral < changes && 5 * fine < 3 * changes) {
       s.local = 1;
       return s;
+    }
+    /* Where flat fills alternate with smooth gradients, repeated short
+     * residuals cost fewer bits as cache hits than as length-distance
+     * pairs. Regular ramps and grids have very few distinct errors.
+     * Keep searching for long stretches that repeat verbatim there. */
+    if (!alpha && 2 * equal > total && 2 * neutral < changes && 2 * fine >= changes) {
+      /* Fine chroma errors alone span at most seven values (-3 to 3).
+       * Require more than that, ignoring isolated outliers. */
+      int variety = 0;
+      for (int x = 0; x < 256; x++) variety += counts[2][x] + counts[3][x] >= 2;
+      if (variety >= 8) {
+        if (2 * misses > changes && 4 * fine > 3 * changes) s.decorrelate = 1;
+        s.local = large && 3 * fine < 2 * changes;
+        s.cache = 9;
+        return s;
+      }
     }
     if (grey * 100 > total * 97 && 5 * small > 4 * total) {
       s.cache = 9;

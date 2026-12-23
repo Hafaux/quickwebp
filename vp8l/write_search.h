@@ -83,7 +83,7 @@ WRITE_INLINE void sparse(Strip *st, const uint32_t *p, int width, int floor, int
     }
     int available = qw_min(st->end - i, 4096);
     int d = 0, len = 2;
-    if (i > floor && p[i] == p[i - 1] && p[i] == p[i + 1] && p[i] == p[i + 2]) {
+    if (i > floor && same_four(p + i - 1)) {
       len = repeat_length(p + i, p + i - 1, available);
       d = 1;
     }

@@ -257,8 +257,7 @@ WRITE_INLINE void regional_counts(const Layout *fmt, Strip *st, const uint32_t *
         pos += 8;
       }
       while (pos < end) {
-        if (pos > st->start && p[pos] == p[pos - 1] && pos + 2 < st->end &&
-            p[pos + 1] == p[pos] && p[pos + 2] == p[pos]) {
+        if (pos > st->start && pos + 2 < st->end && same_four(p + pos - 1)) {
           int n = repeat_length(p + pos, p + pos - 1, qw_min(st->end - pos, 4096));
           copy_pixels(st, h, pos, n, 2);
           pos += n;
@@ -317,8 +316,7 @@ WRITE_INLINE void packed_counts(const Layout *fmt, Strip *st, uint32_t *p, int a
         continue;
       }
       while (pos < end) {
-        if (pos + 3 < st->end && p[pos] == p[pos + 1] && p[pos] == p[pos + 2] &&
-            p[pos] == p[pos + 3] && pos + 1 < end) {
+        if (pos + 3 < st->end && same_four(p + pos) && pos + 1 < end) {
           int n = repeat_length(p + pos + 1, p + pos, qw_min(st->end - pos - 1, 4096));
           packed_one(p + pos, h, cache, fmt->cache_bits,
                      alpha ? fmt->alpha_symbols + pos : NULL);

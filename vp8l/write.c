@@ -93,6 +93,14 @@ static inline void copy_pixels(Strip *strip, uint32_t *h, int pos, int n, unsign
 }
 
 #ifndef QUICKWEBP_NO_LOSSLESS
+/* A four-pixel run is two identical pairs of identical colours. */
+static inline int same_four(const uint32_t *p) {
+  uint64_t a, b;
+  memcpy(&a, p, sizeof(a));
+  memcpy(&b, p + 2, sizeof(b));
+  return a == b && (uint32_t)a == (uint32_t)(a >> 32);
+}
+
 static inline int repeat_length(const uint32_t *p, const uint32_t *q, int max) {
   int n = 0;
   while (n + 4 <= max) {
@@ -134,7 +142,7 @@ WRITE_INLINE void tokenize(Strip *strip, const uint32_t *p, int rgb, int alpha) 
     }
     int stop = qw_min(i + 16, end);
     while (i < stop) {
-      if (p[i] == p[i - 1] && i + 2 < end && p[i + 1] == p[i] && p[i + 2] == p[i] &&
+      if (i + 2 < end && same_four(p + i - 1) &&
           (rgb || (i + 4 < end && p[i + 3] == p[i] && p[i + 4] == p[i]))) {
         int n = repeat_length(p + i, p + i - 1, qw_min(end - i, 4096));
         copy_pixels(strip, h, i, n, 2);
@@ -383,9 +391,14 @@ static void alpha_regions(const Layout *fmt, const uint32_t *p, int first, int l
       unsigned tail = 0;
       for (int j = y; j < qw_min(y + block, last); j++) {
         const uint32_t *row = p + j * w;
-        int i = x;
-        for (; i + 4 <= end; i += 4) seen = vorrq_u32(seen, vld1q_u32(row + i));
-        for (; i < end; i++) tail |= row[i];
+        if (end - x == 16) {
+          const uint32_t *tile = row + x;
+          uint32x4_t a = vorrq_u32(vld1q_u32(tile), vld1q_u32(tile + 4));
+          uint32x4_t b = vorrq_u32(vld1q_u32(tile + 8), vld1q_u32(tile + 12));
+          seen = vorrq_u32(seen, vorrq_u32(a, b));
+        } else {
+          for (int i = x; i < end; i++) tail |= row[i];
+        }
       }
       regions[(y >> fmt->tile_bits) * fmt->columns + (x >> fmt->tile_bits)] =
           !!((tail | vmaxvq_u32(seen)) >> 24);
