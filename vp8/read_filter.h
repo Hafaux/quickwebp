@@ -143,6 +143,38 @@ static inline __attribute__((always_inline)) void sweep(uint8_t *p, uint8_t *oth
   write_lines(p, other, pitch, vertical, uv, current);
 }
 
+/* For a constant DC prediction without residuals, only the previous
+ * horizontal filter can have changed its last two columns. It reaches
+ * at most three rows into the block, so checking four rows suffices. */
+static inline uint64_t border4(const uint8_t *p, int stride) {
+  uint16_t a, b, c, d;
+  memcpy(&a, p - 2, 2);
+  memcpy(&b, p + stride - 2, 2);
+  memcpy(&c, p + 2 * stride - 2, 2);
+  memcpy(&d, p + 3 * stride - 2, 2);
+  return a | (uint64_t)b << 16 | (uint64_t)c << 32 | (uint64_t)d << 48;
+}
+
+static inline int same_left(const uint8_t *p, int step) {
+  return border4(p, step) == UINT64_C(0x0101010101010101) * p[0];
+}
+
+static inline int flat_above(const uint8_t *y, const uint8_t *u, const uint8_t *v,
+                             int step) {
+  uint8x16_t a = vdupq_n_u8(y[0]);
+  uint8x16_t b = vcombine_u8(vdup_n_u8(u[0]), vdup_n_u8(v[0]));
+  uint8x16_t p = veorq_u8(a, vld1q_u8(y - step));
+  p = vorrq_u8(p, veorq_u8(a, vld1q_u8(y - 2 * step)));
+  p = vorrq_u8(p, veorq_u8(b, vcombine_u8(vld1_u8(u - step), vld1_u8(v - step))));
+  p = vorrq_u8(
+      p, veorq_u8(b, vcombine_u8(vld1_u8(u - step / 2), vld1_u8(v - step / 2))));
+  return !vmaxvq_u8(p);
+}
+
+static inline int flat_prediction(const Choice *m) {
+  return m->skip && m->y == DC && m->uv == DC;
+}
+
 static void filter_row(const Format *fmt, Planes pic, int pitch, int cols,
                        int first_y, const Choice *mode) {
   for (int x = 0; x < cols; ++x) {
@@ -151,11 +183,20 @@ static void filter_row(const Format *fmt, Planes pic, int pitch, int cols,
     if (!f.edge) continue;
     int inside = split || !mode[x].skip;
     uint8_t *y = pic.y + x * 16;
-    sweep(y, y, pitch, 1, 0, f, fmt->simple, x != 0, inside);
+    uint8_t *u = pic.u + x * 8, *v = pic.v + x * 8;
+    int vertical = x != 0;
+    /* Four equal samples across the edge give a zero correction in
+     * either filter, regardless of the limits and the outer samples. */
+    if (flat_prediction(mode + x) &&
+        (!x || (flat_prediction(mode + x - 1) && same_left(y, pitch) &&
+                same_left(u, pitch / 2) && same_left(v, pitch / 2)))) {
+      if (first_y || flat_above(y, u, v, pitch)) continue;
+      vertical = 0;
+    }
+    sweep(y, y, pitch, 1, 0, f, fmt->simple, vertical, inside);
     sweep(y, y, pitch, 0, 0, f, fmt->simple, !first_y, inside);
     if (!fmt->simple) {
-      uint8_t *u = pic.u + x * 8, *v = pic.v + x * 8;
-      sweep(u, v, pitch / 2, 1, 1, f, 0, x != 0, inside);
+      sweep(u, v, pitch / 2, 1, 1, f, 0, vertical, inside);
       sweep(u, v, pitch / 2, 0, 1, f, 0, !first_y, inside);
     }
   }

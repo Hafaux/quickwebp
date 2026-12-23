@@ -114,8 +114,8 @@ typedef struct {
 } Larger;
 
 typedef struct {
-  Prefix state[3][128];
-  Larger more[3][128];
+  Prefix state[3 * 128];
+  Larger more[3 * 128];
 } Table;
 
 static const uint8_t bands[16] = {0, 1, 2, 3, 6, 4, 5, 6, 6, 6, 6, 6, 6, 6, 6, 7};
@@ -145,7 +145,7 @@ static void prepare_table(Table *tab, const uint8_t prob[3][11], int first) {
       unsigned mid = low + (b << (24 - t0));
       unsigned high = mid + (d << (24 - t0 - t1));
       unsigned sign = mid + ((((d << s2) + 1) >> 1) << (24 - t0 - t1 - s2));
-      Prefix *item = &tab->state[c][i];
+      Prefix *item = &tab->state[c * 128 + i];
       item->end =
           low | ((a << s0) << 16) | ((d << s2) << 8) | ((t0 + t1 + s2 + 1) << 3) | s0;
       item->zero = mid | ((b << s1) << 8) | (t0 + s1);
@@ -157,7 +157,7 @@ static void prepare_table(Table *tab, const uint8_t prob[3][11], int first) {
      * subtree separately so the common path only reads one Prefix. */
     unsigned p3 = prob[c][3], p4 = prob[c][4], p5 = prob[c][5];
     for (unsigned i = 0; i < 128; ++i) {
-      unsigned length = (uint8_t)tab->state[c][i].unit;
+      unsigned length = (uint8_t)tab->state[c * 128 + i].unit;
       unsigned a = 1 + (((length - 1) * p3) >> 8);
       unsigned s0 = __builtin_clz(length - a) - 24;
       unsigned t0 = __builtin_clz(a) - 24;
@@ -171,18 +171,22 @@ static void prepare_table(Table *tab, const uint8_t prob[3][11], int first) {
       unsigned t2 = __builtin_clz(rest - d) - 24;
       unsigned low = b << (24 - t0);
       unsigned mid = low + (d << (24 - t0 - t1));
-      Larger *item = &tab->more[c][i];
+      Larger *item = &tab->more[c * 128 + i];
       item->category = (a << 24) | (((length - a) << s0) << 8) | s0;
       item->two = low | ((b << s1) << 8) | (t0 + s1);
-      item->three = mid | (d << s2);
-      item->tail =
-          ((t0 + t1 + s2) << 16) | (((rest - d) << t2) << 8) | (t0 + t1 + t2);
+      item->three = mid;
+      /* The upper and lower halves select the range/shift pairs for
+       * magnitudes three and four, in the same format as item->two. */
+      item->tail = ((d << s2) << 24) | ((t0 + t1 + s2) << 16) |
+                   (((rest - d) << t2) << 8) | (t0 + t1 + t2);
     }
   }
 }
 
 typedef struct {
   Table *fast[4][16];
+  uint16_t empty[2][128];
+  int empty_y, empty_uv;
   Range modes, tokens[8];
   int parts, simple, map, skip;
   uint8_t tree[3];
@@ -213,6 +217,23 @@ static void prepare_plane(Format *fmt, Table *tables, int t) {
     fmt->fast[t][i] = tab;
     if (tab && (i <= 6 || i == 15))
       prepare_table(tab, fmt->prob[t][i], i == (t == 0));
+  }
+}
+
+/* With no explicit skip flags, a blank plane still needs an end-of-block
+ * symbol in every square. Starting from zero neighbour contexts, every
+ * such symbol takes the same left branch. Compose these nested intervals
+ * once per frame, storing the final normalized range and total shift. */
+static void empty_table(uint16_t *table, unsigned p, int count) {
+  for (int i = 0; i < 128; i++) {
+    unsigned length = i + 128, shift = 0;
+    for (int j = 0; j < count; j++) {
+      unsigned pivot = 1 + (((length - 1) * p) >> 8);
+      unsigned bits = __builtin_clz(pivot) - 24;
+      length = pivot << bits;
+      shift += bits;
+    }
+    table[i] = (uint16_t)((length << 8) | shift);
   }
 }
 
@@ -291,6 +312,12 @@ static int partition_header(Format *fmt, const qw_frame *frame) {
       memcpy(fmt->prob[t][i], prob[bands[i]], sizeof(prob[0]));
   }
   fmt->skip = decision(&r, 128) ? literal(&r, 8) : -1;
+  /* The run check pays off when the initial EOB is very likely. */
+  unsigned py = fmt->prob[0][1][0][0], puv = fmt->prob[2][0][0][0];
+  fmt->empty_y = fmt->skip < 0 && py >= 220;
+  fmt->empty_uv = fmt->skip < 0 && puv >= 220;
+  if (fmt->empty_y) empty_table(fmt->empty[0], py, 16);
+  if (fmt->empty_uv) empty_table(fmt->empty[1], puv, 8);
   fmt->modes = r;
   return !r.error;
 }
@@ -401,7 +428,6 @@ static inline __attribute__((always_inline)) int lookahead(Range *r) {
 
 static inline __attribute__((always_inline)) unsigned larger_value(
     Range *r, const uint8_t *p, const Larger *item) {
-  if (!lookahead(r)) return magnitude(r, p);
   uint64_t v = r->value;
   if ((v >> 56) >= (item->category >> 24)) {
     int shift = (uint8_t)item->category;
@@ -413,15 +439,14 @@ static inline __attribute__((always_inline)) unsigned larger_value(
   uint64_t two = (uint64_t)(item->two >> 16) << 48;
   uint64_t three = (uint64_t)(item->three >> 8) << 40;
   int is_two = v < two, is_four = v >= three;
-  uint64_t base = is_two ? 0 : is_four ? three : two;
-  int shift = is_two    ? (uint8_t)item->two
-              : is_four ? (uint8_t)item->tail
-                        : item->tail >> 16;
+  uint64_t start = is_four ? three : two;
+  unsigned choice = is_four ? item->tail : item->tail >> 16;
+  choice = is_two ? item->two : choice;
+  uint64_t base = is_two ? 0 : start;
+  int shift = (uint8_t)choice;
   r->value = (v - base) << shift;
   r->bits -= shift;
-  r->range = is_two    ? (uint8_t)(item->two >> 8)
-             : is_four ? (uint8_t)(item->tail >> 8)
-                       : (uint8_t)item->three;
+  r->range = (uint8_t)(choice >> 8);
   return 3 + is_four - is_two;
 }
 
@@ -451,10 +476,12 @@ static int read_coeff(Range *reader, const Format *fmt, int type, int16_t *out,
                       Step q, int pos, int context) {
   Range r = *reader;
   if (fmt->fast[type][0]) {
+    /* The low seven bits are range - 128, the rest are the context.
+     * For context one the slot is simply the normalized range. */
+    unsigned slot = (context << 7) + r.range - 128;
     while (lookahead(&r)) {
-      unsigned index = r.range - 128;
       const Table *tab = fmt->fast[type][pos];
-      const Prefix *item = &tab->state[context][index];
+      const Prefix *item = &tab->state[slot];
       uint64_t v = r.value;
       if ((v >> 56) < (item->end >> 24)) {
         int shift = item->end & 7;
@@ -468,7 +495,7 @@ static int read_coeff(Range *reader, const Format *fmt, int type, int16_t *out,
         uint64_t sign = (uint64_t)(item->sign >> 8) << 40;
         unsigned positive = v < sign;
         uint64_t start = (uint64_t)(item->zero >> 16) << 48;
-        int nz = v >= start;
+        int nz = (v >> 48) >= (item->zero >> 16);
         uint64_t base =
             nz ? (positive ? start : sign) : (uint64_t)(item->end >> 24) << 56;
         int shift = nz ? (uint8_t)item->end >> 3 : (uint8_t)item->zero;
@@ -476,29 +503,53 @@ static int read_coeff(Range *reader, const Format *fmt, int type, int16_t *out,
         r.bits -= shift;
         /* The two sign intervals get the even neighbours of the
          * pre-sign range, rounded up for a positive coefficient. */
-        r.range =
-            nz ? ((item->end >> 8) + positive) & 254 : (uint8_t)(item->zero >> 8);
+        slot = nz ? ((item->end >> 8) + positive) & 254 : (item->zero >> 8) & 127;
         value = nz ? (positive ? 1 : -1) : 0;
-        context = nz;
       } else {
         int shift = (uint8_t)item->sign;
+        /* If the second lookup would overrun the partition, rewind
+         * to individual decisions by leaving this token unconsumed. */
+        if (r.bits - shift < 16 && r.end - r.next < 8) break;
         r.value = (v - ((uint64_t)(item->unit >> 8) << 40)) << shift;
         r.bits -= shift;
         r.range = (uint8_t)item->unit;
-        value = larger_value(&r, fmt->prob[type][pos][context],
-                             &tab->more[context][index]);
+        (void)lookahead(&r);
+        value = larger_value(&r, fmt->prob[type][pos][slot >> 7], &tab->more[slot]);
         value = sign_value(&r, value);
-        context = 2;
+        slot = 128 + r.range;
       }
       out[zigzag[pos]] = (int16_t)(value * (pos ? q.ac : q.dc));
-      if (++pos == 16) goto done;
+      if (++pos == 16) {
+        r.range = 128 + (slot & 127);
+        goto done;
+      }
     }
+    context = slot >> 7;
+    r.range = 128 + (slot & 127);
   }
   *reader = r;
   return read_slow(reader, fmt->prob[type], out, q, pos, context, type == 0);
 done:
   *reader = r;
   return pos;
+}
+
+static inline int empty_group(Range *r, const uint16_t *table, const uint8_t *top,
+                              const uint8_t *side) {
+  uint32_t t, s;
+  memcpy(&t, top, 4);
+  memcpy(&s, side, 4);
+  if (t | s) return 0;
+  unsigned entry = table[r->range - 128];
+  int shift = (uint8_t)entry;
+  unsigned length = entry >> 8;
+  /* All EOB intervals start at zero. Test the narrowest one before
+   * advancing, leaving the neighbouring contexts at zero on success. */
+  if (r->bits < shift || r->value >= ((uint64_t)length << (56 - shift))) return 0;
+  r->bits -= shift;
+  r->value <<= shift;
+  r->range = length;
+  return 1;
 }
 
 static __attribute__((noinline)) void token_block(Range *r, const Format *fmt,
@@ -523,29 +574,33 @@ static __attribute__((noinline)) void token_block(Range *r, const Format *fmt,
     dc = (n > 0) << 24;
     ac = (n > 1) << 24;
   }
-  for (int i = 0; i < 4; ++i) {
-    int left = side->y[i];
-    for (int j = 0; j < 4; ++j) {
-      const int b = i * 4 + j;
-      const int n = read_coeff(r, fmt, split ? 3 : 0, dst->coeff[b], s->y, !split,
-                               left + top->y[j]);
-      left = top->y[j] = n > !split;
-      dc |= (n > 0 && split) << b;
-      ac |= (n > 1) << b;
+  if (split || !fmt->empty_y || !empty_group(r, fmt->empty[0], top->y, side->y)) {
+    for (int i = 0; i < 4; ++i) {
+      int left = side->y[i];
+      for (int j = 0; j < 4; ++j) {
+        const int b = i * 4 + j;
+        const int n = read_coeff(r, fmt, split ? 3 : 0, dst->coeff[b], s->y, !split,
+                                 left + top->y[j]);
+        left = top->y[j] = n > !split;
+        dc |= (n > 0 && split) << b;
+        ac |= (n > 1) << b;
+      }
+      side->y[i] = left;
     }
-    side->y[i] = left;
   }
-  for (int i = 0; i < 4; ++i) {
-    int left = side->uv[i];
-    for (int j = 0; j < 2; ++j) {
-      const int b = 16 + i * 2 + j;
-      uint8_t *up = top->uv + (i & 2) + j;
-      int n = read_coeff(r, fmt, 2, dst->coeff[b], s->uv, 0, left + *up);
-      left = *up = n > 0;
-      dc |= (n > 0) << b;
-      ac |= (n > 1) << b;
+  if (!fmt->empty_uv || !empty_group(r, fmt->empty[1], top->uv, side->uv)) {
+    for (int i = 0; i < 4; ++i) {
+      int left = side->uv[i];
+      for (int j = 0; j < 2; ++j) {
+        const int b = 16 + i * 2 + j;
+        uint8_t *up = top->uv + (i & 2) + j;
+        int n = read_coeff(r, fmt, 2, dst->coeff[b], s->uv, 0, left + *up);
+        left = *up = n > 0;
+        dc |= (n > 0) << b;
+        ac |= (n > 1) << b;
+      }
+      side->uv[i] = left;
     }
-    side->uv[i] = left;
   }
   dst->ac = ac;
   dst->dc = dc;

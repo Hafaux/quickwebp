@@ -327,7 +327,12 @@ static int scan(Band *b, int id) {
         break;
       }
     }
-    if (k && !try_filter(b) && k == parts) qw_relax();
+    if (k && !try_filter(b) && k == parts) {
+      /* The last partition needs just one reader. Once it finishes,
+       * the worker holding the filter lock can drain the remaining rows. */
+      if (first >= b->rows || (first + 1 == b->rows && id > 1)) return 1;
+      qw_relax();
+    }
   }
 }
 
@@ -416,7 +421,11 @@ wll_status qw_vp8_read(wll_mem *mem, int workers, const qw_frame *frame,
   b->pitch = b->cols * 16 + 64;
   const int rows = (b->height + 15) / 16;
   int jobs = qw_workers(workers, b->cols * rows, 48);
-  jobs = qw_min(jobs, b->fmt.parts < 4 ? b->fmt.parts + 3 : 7);
+  /* One coefficient reader per partition and one pixel worker suffice
+   * for short pipelines. Wider images keep more concurrent rows busy. */
+  int limit = b->cols * rows >= 2048 ? 7 : 6;
+  if (frame->size < 8192) limit = 5;
+  jobs = qw_min(jobs, b->fmt.parts < 4 ? b->fmt.parts + 1 : limit);
   b->fused = b->fmt.parts >= 4 || jobs == 1 || (mem && mem->skip_optional);
   b->capacity = qw_min(rows, (b->fused ? 24576 : 8192) / b->cols);
   if (mem && mem->budget) {
