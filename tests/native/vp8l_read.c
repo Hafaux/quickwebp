@@ -483,6 +483,76 @@ static void bundled_prediction(void) {
   check();
 }
 
+/* 65 distinct prefix groups, averaging 4096 pixels per group. The
+ * last map row is only four pixels tall and wraps back to group zero. */
+static void many_groups(void) {
+  enum { WIDTH = 1024, HEIGHT = 260, GROUPS = 65 };
+  begin(WIDTH, HEIGHT);
+  put(1, 6);
+  put(0, 1);
+  fixed(0, 0, 0, 255); /* Opaque black predictor. */
+  put(4, 3);
+  put(4, 3); /* 64 by 64 tiles. */
+  put(0, 1);
+  uint8_t lengths[GROUPS];
+  memset(lengths, 6, 63);
+  lengths[63] = lengths[64] = 7;
+  normal(lengths, GROUPS);
+  for (int i = 0; i < 4; ++i) simple(0, -1);
+  for (int i = 0; i < 80; ++i) {
+    int group = i % GROUPS;
+    int code = group < 63 ? group : group + 63;
+    for (int bit = group < 63 ? 5 : 6; bit >= 0; --bit) put(code >> bit, 1);
+  }
+  for (int i = 0; i < GROUPS; ++i) {
+    simple(0, i + 1);
+    simple(0, 255);
+    for (int c = 0; c < 3; ++c) simple(0, -1);
+  }
+  for (int y = 0; y < HEIGHT; ++y)
+    for (int x = 0; x < WIDTH; ++x) put(x && y ? x ^ y : 0, 2);
+
+  uint8_t *out = malloc(WIDTH * HEIGHT * 4);
+  assert(out);
+  for (int path = 0; path < 3; ++path) {
+    int workers = path ? 16 : 1;
+    mem.skip_optional = path == 2;
+#ifndef QUICKWEBP_NO_LOSSLESS
+    assert(qw_vp8l_read(&mem, workers, &frame, out, WIDTH * 4) == WLL_OK);
+#endif
+    for (int y = 0; y < HEIGHT; ++y) {
+      for (int x = 0; x < WIDTH; ++x) {
+        int group = (y / 64 * 16 + x / 64) % GROUPS;
+        int code = x && y ? x ^ y : 0;
+        int pos = y * WIDTH + x;
+        uint8_t green = code & 1 ? group + 1 : 0;
+#ifndef QUICKWEBP_NO_LOSSLESS
+        uint8_t rgba[] = {code & 2 ? 255 : 0, green, 0, 255};
+        assert(!memcmp(out + 4 * pos, rgba, 4));
+#endif
+        out[pos] = green; /* Reuse checked pixels as the mask reference. */
+      }
+    }
+#ifndef QUICKWEBP_NO_LOSSY
+    uint8_t *alpha = out + WIDTH * HEIGHT;
+    assert(qw_vp8l_mask(&mem, workers, input + 5, frame.size - 5, alpha, WIDTH, HEIGHT) ==
+           WLL_OK);
+    assert(!memcmp(out, alpha, WIDTH * HEIGHT));
+#endif
+    assert(mem.cached == mem.allocated);
+  }
+  mem.skip_optional = 0;
+  --frame.size;
+#ifndef QUICKWEBP_NO_LOSSLESS
+  assert(qw_vp8l_read(&mem, 16, &frame, out, WIDTH * 4) == WLL_ERR_INVALID_DATA);
+#endif
+#ifndef QUICKWEBP_NO_LOSSY
+  assert(qw_vp8l_mask(&mem, 16, input + 5, frame.size - 5, out, WIDTH, HEIGHT) ==
+         WLL_ERR_INVALID_DATA);
+#endif
+  free(out);
+}
+
 static void groups(void) {
   begin(9, 5);
   put(4, 3); /* Prefix groups on a 4x4 grid. */
@@ -735,6 +805,7 @@ int main(void) {
   palette();
   bundled_prediction();
   groups();
+  many_groups();
   reuse();
   untouched_cache();
   for (int i = 0; i < 14; ++i) {

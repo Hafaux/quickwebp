@@ -118,8 +118,7 @@ static void prepare_groups(void *opaque, size_t worker) {
 }
 
 static void prepare(Stream *s, wll_mem *m, int workers, size_t remaining) {
-  if ((m && m->skip_optional) || s->count > 64 || s->width * s->height < 4096 * s->count)
-    return;
+  if ((m && m->skip_optional) || s->width * s->height < 4096 * s->count) return;
   s->mono = !s->cache;
   for (int i = 0; i < s->count && s->mono; ++i) {
     const Code *c = s->groups[i].tree;
@@ -143,9 +142,18 @@ static void prepare(Stream *s, wll_mem *m, int workers, size_t remaining) {
   /* A single serial reader can amortize the widest table over a
    * large image even when long copies hide the cost of literals. */
   if (!s->mono && workers == 1 && s->count == 1 && samples >= (1 << 19)) depth = WIDEST;
-  const unsigned slots = 1u << depth;
-  s->storage =
-      accelerator(m, (size_t)s->count * slots * (s->mono ? sizeof(Entry) : sizeof(uint32_t)));
+  /* Shorter prefixes keep table construction cheap when a large
+   * image switches groups frequently. Bound the total to 4 MiB so
+   * parallel prediction can still run on images with many groups. */
+  if (s->count > 64) depth = qw_min(11, depth);
+  const size_t entry = s->mono ? sizeof(Entry) : sizeof(uint32_t);
+  size_t slots = (size_t)s->count << depth;
+  while (slots > (4u << 20) / entry) {
+    if (depth == 10) return;
+    --depth;
+    slots >>= 1;
+  }
+  s->storage = accelerator(m, slots * entry);
   if (!s->storage) return;
   if (s->count > 1) {
     for (int y = 0; y < grid(s->height, s->scale); ++y) {
