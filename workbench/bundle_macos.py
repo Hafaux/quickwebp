@@ -149,9 +149,9 @@ and transparency. Build scripts and benchmark controls are in the separate
 source archive. Use trusted inputs. QuickWebP reads VP8 and VP8L stills.
 The default fast mode and compact mode preserve all straight RGBA8 bytes.
 Use `mode="lossy"` for fast VP8 saves or `mode="lossy-compact"` to favor
-smaller files. Both preserve alpha exactly. Quality defaults to 75 and accepts
-integers from 0 to 100. Even quality 100 can change RGB. The code includes
-modified versions of WLL and libwebp.
+smaller files. Both preserve alpha by default. Quality defaults to 75 and
+accepts integers from 0 to 100. Even quality 100 can change RGB. The VP8
+and VP8L implementations retain the WLL interface and memory cache.
 See `LICENSE` and `NOTICE` for attribution and licensing.
 """
     contents["README.md"] = intro.encode()

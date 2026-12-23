@@ -26,6 +26,58 @@ class Buffers(unittest.TestCase):
         self.addCleanup(self.codec.close)
         self.data = self.codec.encode(RGBA, W, H)
 
+    def test_encode_into(self):
+        for mode in MODES:
+            options = {"mode": mode}
+            if mode == "lossy":
+                options["alpha_lut"] = bytes(reversed(range(256)))
+            if mode == "lossy-compact":
+                options["alpha_levels"] = 17
+            with self.subTest(mode=mode):
+                expected = self.codec.encode(RGBA, W, H, **options)
+                size = len(expected)
+                for capacity in (0, size - 1, size, size + 8):
+                    src = bytearray(RGBA)
+                    dst = bytearray(b"!" * (capacity + 4))
+                    with memoryview(dst)[3:-1] as slot:
+                        if capacity < size:
+                            with self.assertRaises(qw.OutputTooSmall) as exc:
+                                self.codec.encode_into(src, W, H, slot, **options)
+                            self.assertEqual(exc.exception.required, size)
+                            self.assertEqual(dst, b"!" * (capacity + 4))
+                        else:
+                            n = self.codec.encode_into(src, W, H, slot, **options)
+                            self.assertEqual(n, size)
+                            self.assertEqual(dst, b"!!!" + expected + b"!" * (capacity - n + 1))
+                    self.assertEqual(src, RGBA)
+                    src.clear()
+                    dst.clear()
+                    if mode.startswith("lossy"):
+                        exact = self.codec.encode(RGBA, W, H, mode=mode)
+                        self.assertEqual(self.codec.decode(exact)[2][3::4], RGBA[3::4])
+
+    def test_encode_destinations(self):
+        for bad in (None, b"readonly", memoryview(bytearray(8))[::2], array.array("H", [0])):
+            with self.assertRaises(TypeError):
+                self.codec.encode_into(RGBA, W, H, bad)
+        buf = bytearray(RGBA) + bytearray(len(self.data))
+        with memoryview(buf) as view:
+            src = view[:len(RGBA)]
+            for a, b in ((src, view[len(RGBA) - 1:]), (src, view[:1])):
+                with self.assertRaisesRegex(ValueError, "overlap"):
+                    self.codec.encode_into(a, W, H, b)
+            self.assertEqual(
+                self.codec.encode_into(src, W, H, view[len(RGBA):]), len(self.data)
+            )
+        self.assertEqual(buf, RGBA + self.data)
+        small = bytearray(3)
+        try:
+            self.codec.encode_into(RGBA, W, H, small)
+        except qw.OutputTooSmall:
+            small.clear()  # Even a live traceback must release the buffer.
+        else:
+            self.fail("Short destination was accepted")
+
     def test_slices_padding_and_reencode(self):
         for mode in MODES:
             with self.subTest(mode=mode):

@@ -132,6 +132,8 @@ For repeated transforms, `batch.compile()` precomputes sample positions within a
 
 A `WebP(data)` checks the header and holds the original bytes until use. A fully visible, unmodified copy can decode directly to the target using its stride. Transformed or blended WebPs use scratch memory. A batch that holds compressed inputs decodes them on each render. Use `Surface.from_webp(data)` to decode once when the same images will be drawn repeatedly. `trim=True` needs decoded pixels before packing. Encoding reads the surface in place and returns owned compressed bytes to Python.
 
+To reuse a writable output buffer, call `n = atlas.image.to_webp_into(storage, mode="lossy-compact", quality=85)`. The first `n` bytes hold the file. Write them before reusing the storage. The buffer must be separate from the source pixels. The [buffer guide](../docs/codec.md#using-buffers-directly) explains how to handle a short destination.
+
 ## Use PNG files and arrays
 
 The package accepts straight, unpremultiplied RGBA bytes from any loader. For PNG assets, Pillow can do the file I/O. Pass still WebPs as bytes to keep them compressed until the layout renders.

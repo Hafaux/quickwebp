@@ -27,6 +27,7 @@ EXPORTS
     qw_decode_status
     qw_session_encoder
     qw_encode_status
+    qw_encode_into
     wll_decoder_set_threads
     wll_decoder_decode
     wll_encoder_set_cache_limit

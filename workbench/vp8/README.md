@@ -111,9 +111,10 @@ base="$out/v040/.cache/tuned.dylib"
 "$PYTHON" workbench/vp8/presets.py "$out/dev.json.gz" --baseline "$base" --baseline-compact --rounds 5
 "$PYTHON" workbench/vp8/presets.py "$out/dev_single.json.gz" --baseline "$base" --baseline-compact --rounds 5 --threads 1
 "$PYTHON" workbench/vp8/presets.py "$out/reserved.json.gz" --baseline "$base" --baseline-compact --group reserved --rounds 3
+"$PYTHON" workbench/vp8/preset_report.py "$out" "$out/results.html"
 ```
 
-[The historical offline report](preset_report.py) uses the Python standard library. Point it at `records/presets` in the [0.3.0 benchmark archive](https://github.com/Hafaux/quickwebp/releases/tag/v0.3.0) to regenerate that release's interactive comparison. That template labels its baseline 0.2.0. Use the per-run JSON summary for other baselines.
+[The offline report](preset_report.py) checks that the runs used one build, recomputes the totals and displays separate charts for elapsed time, CPU time, file size and decoding. The rows marked “Previous” use the library supplied with `--baseline`. The [0.3.0 benchmark archive](https://github.com/Hafaux/quickwebp/releases/tag/v0.3.0) contains the original template and measurements for that release.
 
 The defaults are quality 75 and automatic worker selection. Each round measures one call per implementation in shuffled order. The summary adds per-image median elapsed and process CPU times. The independent stock decoder checks transparency, verifies the fast preset against libwebp method 0 and supplies the reference pixels for every timed decode. Both QuickWebP encoders must produce identical files in serial and automatic operation. The [quality metrics](quality.c) use RGB composited onto black. The JSON includes every input hash, encoded and decoded hashes, sizes, quality measurements, individual times and aggregate results.
 

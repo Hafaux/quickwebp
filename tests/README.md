@@ -12,7 +12,7 @@ python3 -I tests/check_buffers.py
 python3 -I sprites/check.py --short --require-accelerator
 ```
 
-[check_buffers.py](check_buffers.py) exercises contiguous read-only and writable views, overlapping input and output, released exports, partial files and small memory budgets. The optional NumPy case is skipped if the package is missing. [codec_api.c](native/codec_api.c) checks one-shot and reusable calls, defaults, unsupported animation, truncation and recovery after errors.
+[check_buffers.py](check_buffers.py) exercises direct encoding into caller storage, exact size reporting, contiguous read-only and writable views, overlapping input and output, released exports, partial files and small memory budgets. The optional NumPy case is skipped if the package is missing. [codec_api.c](native/codec_api.c) checks one-shot and reusable calls, defaults, unsupported animation, truncation and recovery after errors.
 
 ## Quick check for lossy changes
 

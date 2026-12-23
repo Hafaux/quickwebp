@@ -1196,6 +1196,15 @@ def export_checks(lossy_only=False):
     table = bytes(255 - i for i in range(256))
     mapped = view.to_webp(mode="lossy", alpha_lut=table)
     assert mapped == packed.to_webp(mode="lossy", alpha_lut=table)
+    target = bytearray(len(mapped) + 2)
+    size = view.to_webp_into(memoryview(target)[1:-1], mode="lossy", alpha_lut=table)
+    assert size == len(mapped) and target == b"\0" + mapped + b"\0"
+    try:
+        view.to_webp_into(backing)
+    except ValueError as exc:
+        assert "overlap" in str(exc)
+    else:
+        raise AssertionError("Overlapping sheet output accepted")
     assert Surface.from_webp(mapped).rgba()[3::4] == view.rgba()[3::4].translate(table)
     exact = view.to_webp(mode="lossy")
     assert Surface.from_webp(exact).rgba()[3::4] == view.rgba()[3::4]

@@ -98,12 +98,14 @@ if _decode_status is not None:
 
 
 _encode_status = getattr(_lib, "qw_encode_status", None)
+_encode_into = getattr(_lib, "qw_encode_into", None)
 if _encode_status is not None:
     _encode_status.restype = _int
-    _encode_status.argtypes = [
-        _ptr, _int, _ptr, _int, _int, _size, _ptr, _int,
-        C.POINTER(_ptr), C.POINTER(_size),
-    ]
+    _encode_args = [_ptr, _int, _ptr, _int, _int, _size, _ptr, _int]
+    _encode_status.argtypes = [*_encode_args, C.POINTER(_ptr), C.POINTER(_size)]
+    if _encode_into is not None:
+        _encode_into.restype = _int
+        _encode_into.argtypes = [*_encode_args, _ptr, _size, C.POINTER(_size)]
     _lib.qw_session_encoder.restype = _ptr
     _lib.qw_session_encoder.argtypes = [_ptr]
     _lib.wll_status_str.restype = C.c_char_p
@@ -197,7 +199,17 @@ def _encode_mode(mode, quality, width, height):
     return int(mode == "compact")
 
 
-def _encode_surface(encoder, level, src, width, height, stride, alpha_lut, alpha_levels):
+class OutputTooSmall(BufferError):
+    """The destination was left untouched. The file needs `required` bytes."""
+
+    def __init__(self, required):
+        self.required = required
+        super().__init__(f"Output buffer needs {required} bytes")
+
+
+def _encode_surface(
+    encoder, level, src, width, height, stride, alpha_lut, alpha_levels, output=None
+):
     if alpha_lut is not None or alpha_levels is not None:
         if level < 256:
             raise ValueError("Alpha mapping requires a lossy mode")
@@ -213,11 +225,28 @@ def _encode_surface(encoder, level, src, width, height, stride, alpha_lut, alpha
             raise TypeError("alpha_levels must be an integer")
         elif not 2 <= alpha_levels <= 256:
             raise ValueError("alpha_levels must be between 2 and 256")
-    out, n = _ptr(), _size()
-    status = _encode_status(
-        encoder, level, src, width, height, stride, alpha_lut, alpha_levels or 0,
-        C.byref(out), C.byref(n),
-    )
+    args = (encoder, level, src, width, height, stride, alpha_lut, alpha_levels or 0)
+    n = _size()
+    if output is None:
+        out = _ptr()
+        status = _encode_status(*args, C.byref(out), C.byref(n))
+    else:
+        if _encode_into is None:
+            raise RuntimeError("Rebuild the native library to encode into a buffer")
+        with memoryview(output) as dst:
+            _validate_view(dst)
+            if dst.readonly:
+                raise TypeError("Expected a writable output buffer")
+            capacity = dst.nbytes
+            start = C.addressof(C.c_uint8.from_buffer(dst)) if capacity else 0
+            if isinstance(src, int) and src < start + capacity:
+                if start < src + stride * (height - 1) + width * 4:
+                    raise ValueError("Input and output buffers overlap")
+            status = _encode_into(*args, start, capacity, C.byref(n))
+        if not status:
+            return n.value
+        if status == 8:
+            raise OutputTooSmall(n.value)
     if status:
         reason = _lib.wll_status_str(status).decode("ascii")
         if status == 2:
@@ -313,6 +342,23 @@ class Codec:
         Map lossy alpha for this call with a 256-byte alpha_lut or with
         alpha_levels from 2 to 256. Both options apply even at quality 100.
         """
+        return self._encode_pixels(rgba, width, height, mode, quality, alpha_lut, alpha_levels, None)
+
+    def encode_into(
+        self, rgba, width: int, height: int, output, *, mode: str = "fast",
+        quality=None, alpha_lut=None, alpha_levels=None,
+    ) -> int:
+        """Write one WebP directly into a contiguous writable byte buffer.
+
+        Return the number of bytes written. The input and output must not
+        overlap. A short buffer raises OutputTooSmall with the required size
+        and leaves the buffer untouched. Options are the same as encode().
+        """
+        if output is None:
+            raise TypeError("Expected a writable output buffer")
+        return self._encode_pixels(rgba, width, height, mode, quality, alpha_lut, alpha_levels, output)
+
+    def _encode_pixels(self, rgba, width, height, mode, quality, alpha_lut, alpha_levels, output):
         self._check()
         if type(width) is not int or type(height) is not int:
             raise TypeError("Expected integer dimensions")
@@ -321,17 +367,19 @@ class Codec:
         level = _encode_mode(mode, quality, width, height)
         needed = width * height * 4
         if type(rgba) is bytes:
-            return self._encode(rgba, len(rgba), width, height, level, alpha_lut, alpha_levels)
+            return self._encode(rgba, len(rgba), width, height, level, alpha_lut, alpha_levels, output)
         with _read_buffer(rgba, needed) as (src, size):
-            return self._encode(src, size, width, height, level, alpha_lut, alpha_levels)
+            return self._encode(src, size, width, height, level, alpha_lut, alpha_levels, output)
 
-    def _encode(self, src, size, width, height, level, alpha_lut, alpha_levels):
+    def _encode(self, src, size, width, height, level, alpha_lut, alpha_levels, output):
         if size != width * height * 4:
             raise ValueError("Invalid RGBA byte count")
         if _encode_status is not None:
             return _encode_surface(
-                self._encoder, level, src, width, height, width * 4, alpha_lut, alpha_levels
+                self._encoder, level, src, width, height, width * 4, alpha_lut, alpha_levels, output
             )
+        if output is not None:
+            raise RuntimeError("Rebuild the native library to encode into a buffer")
         if alpha_lut is not None or alpha_levels is not None:
             raise RuntimeError("Rebuild the native library to configure alpha")
         out = _ptr()

@@ -59,17 +59,25 @@ Mapping happens before chroma weighting and mask compression. Quantizing the alp
 You can pass `bytes`, `bytearray`, a contiguous `memoryview` or a C-contiguous array of single-byte elements. The wrapper checks the layout and byte count. You are responsible for the pixel order and shape. A sliced array with gaps between rows needs packing first. C callers can specify a stride.
 
 ```python
-from quickwebp import Codec
+from quickwebp import Codec, OutputTooSmall
 
 rgba = bytearray([90, 50, 20, 0, 0, 8, 128, 255])
+storage = bytearray(256)
 output = bytearray(len(rgba) + 32)
 with Codec(cache_limit=8 << 20) as codec:
-    encoded = codec.encode(memoryview(rgba), 2, 1)
+    try:
+        n = codec.encode_into(rgba, 2, 1, storage)
+    except OutputTooSmall as exc:
+        storage = bytearray(exc.required)
+        n = codec.encode_into(rgba, 2, 1, storage)
+    encoded = memoryview(storage)[:n]
     assert codec.decode_into(encoded, memoryview(output)[16:24]) == (2, 1)
     assert output[16:24] == rgba
 ```
 
-The Python layer borrows `bytes` and writable buffers for the duration of a call. On CPython 3.11+ it also borrows read-only views. Other interpreters may copy read-only views. Encoding copies the compressed result to a Python `bytes` object. Decoding into supplied memory skips the allocation of an output image. Keep the input unchanged and the output exclusive until the call returns. Input and output must be disjoint, including views into the same allocation.
+The Python layer borrows `bytes` and writable buffers for the duration of a call. On CPython 3.11+ it also borrows read-only views. Other interpreters may copy read-only views. Keep the input unchanged and the output exclusive until the call returns. Input and output must be disjoint, including views into the same allocation.
+
+`encode` returns an owned `bytes` copy. With `encode_into`, the native encoder writes the final file directly into a writable buffer and returns its length. It accepts all the same encoding options. A short buffer raises `OutputTooSmall` (a `BufferError`) before writing anything. Retrying repeats the encode, so keep a generous buffer for batches. Consume the returned span before reusing the buffer. `decode_into` also skips the allocation of a destination image.
 
 ### Resource limits
 

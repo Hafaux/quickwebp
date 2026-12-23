@@ -564,6 +564,21 @@ class Surface(_Source):
         self, *, mode="fast", quality=None, threads=0, alpha_lut=None, alpha_levels=None
     ):
         """Encode the strided surface directly. Lossy color uses quality 0..100."""
+        return self._to_webp(None, mode, quality, threads, alpha_lut, alpha_levels)
+
+    def to_webp_into(
+        self, output, *, mode="fast", quality=None, threads=0, alpha_lut=None, alpha_levels=None
+    ):
+        """Encode into a writable byte buffer and return the WebP file size.
+
+        A short buffer raises quickwebp.OutputTooSmall and stays untouched.
+        The destination must be separate from the surface's pixels.
+        """
+        if output is None:
+            raise TypeError("Expected a writable output buffer")
+        return self._to_webp(output, mode, quality, threads, alpha_lut, alpha_levels)
+
+    def _to_webp(self, output, mode, quality, threads, alpha_lut, alpha_levels):
         _require_codec()
         _integer(threads, "threads", 0, 16)
         level = _webp._encode_mode(mode, quality, self.width, self.height)
@@ -585,8 +600,10 @@ class Surface(_Source):
         if _webp._encode_status is not None:
             return _webp._encode_surface(
                 enc, level, self._view.data, self.width, self.height, self.stride,
-                alpha_lut, alpha_levels,
+                alpha_lut, alpha_levels, output,
             )
+        if output is not None:
+            raise RuntimeError("Rebuild the native library to encode into a buffer")
         if alpha_lut is not None or alpha_levels is not None:
             raise RuntimeError("Rebuild the native library to configure alpha")
         result, n = _ptr(), _size()

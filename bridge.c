@@ -74,33 +74,67 @@ wll_encoder* qw_session_encoder(Session* s) {
   return s->enc;
 }
 
-/* The Python and sprite APIs take a per-call alpha policy. Never let it
- * persist on a reused encoder, including after a failed encode. */
+/* The Python and sprite APIs take a per-call alpha policy. */
+static wll_status configure(wll_encoder* enc, int mode, const uint8_t* lut,
+                            int levels, wll_mode* format) {
+  if (mode >= 0 && mode <= 2) {
+    if (lut || levels) return WLL_ERR_INVALID_ARG;
+    int level = mode == 0 ? WLL_LEVEL_FAST
+                : mode == 1 ? WLL_LEVEL_COMPACT : WLL_LEVEL_HIGH;
+    *format = WLL_MODE_LOSSLESS;
+    return wll_encoder_set_level(enc, level);
+  }
+  if (mode < 256 || mode > 612 || (mode & 255) > 100 || (lut && levels))
+    return WLL_ERR_INVALID_ARG;
+  *format = mode >= 512 ? WLL_MODE_LOSSY_COMPACT : WLL_MODE_LOSSY;
+  if (lut) return wll_encoder_set_alpha_lut(enc, lut);
+  if (levels) return wll_encoder_set_alpha_levels(enc, levels);
+  return WLL_OK;
+}
+
 int qw_encode_status(wll_encoder* enc, int mode, const uint8_t* rgba,
                      int w, int h, size_t stride, const uint8_t* lut, int levels,
                      uint8_t** out, size_t* size) {
   *out = NULL;
   *size = 0;
-  if (mode >= 0 && mode <= 2) {
-    if (lut || levels) return WLL_ERR_INVALID_ARG;
-    int level = mode == 0 ? WLL_LEVEL_FAST
-                : mode == 1 ? WLL_LEVEL_COMPACT : WLL_LEVEL_HIGH;
-    wll_status status = wll_encoder_set_level(enc, level);
-    if (status) return status;
-    return wll_encoder_encode(enc, rgba, w, h, stride, out, size);
-  }
-  const int compact = mode >= 512;
-  if (mode < 256 || mode > 612 || (mode & 255) > 100 || (lut && levels))
-    return WLL_ERR_INVALID_ARG;
-  wll_status status = WLL_OK;
-  if (lut) status = wll_encoder_set_alpha_lut(enc, lut);
-  if (levels) status = wll_encoder_set_alpha_levels(enc, levels);
+  wll_mode format;
+  wll_status status = configure(enc, mode, lut, levels, &format);
   if (status) return status;
-  status = compact ? wll_encoder_encode_lossy_compact(
-                         enc, rgba, w, h, stride, mode & 255, out, size)
-                   : wll_encoder_encode_lossy(
-                         enc, rgba, w, h, stride, mode & 255, out, size);
+  if (format == WLL_MODE_LOSSLESS)
+    return wll_encoder_encode(enc, rgba, w, h, stride, out, size);
+  status = format == WLL_MODE_LOSSY_COMPACT
+      ? wll_encoder_encode_lossy_compact(enc, rgba, w, h, stride, mode & 255, out, size)
+      : wll_encoder_encode_lossy(enc, rgba, w, h, stride, mode & 255, out, size);
   if (lut || levels) wll_encoder_set_alpha_lut(enc, NULL);
+  return status;
+}
+
+typedef struct {
+  uint8_t* dst;
+  size_t capacity, required;
+} Buffer;
+
+static uint8_t* reserve_into(void* ctx, size_t n) {
+  Buffer* b = ctx;
+  b->required = n;
+  return n <= b->capacity ? b->dst : NULL;
+}
+
+/* Buffer exports are pinned in Python until the call returns. A declined
+ * reservation leaves every byte untouched and reports the exact size. */
+int qw_encode_into(wll_encoder* enc, int mode, const uint8_t* rgba,
+                   int w, int h, size_t stride, const uint8_t* lut, int levels,
+                   uint8_t* dst, size_t capacity, size_t* size) {
+  *size = 0;
+  wll_mode format;
+  wll_status status = configure(enc, mode, lut, levels, &format);
+  if (status) return status;
+  Buffer b = {dst, capacity, 0};
+  status = wll_encoder_encode_to(enc, rgba, w, h, stride, format,
+                                 format == WLL_MODE_LOSSLESS ? 0 : mode & 255,
+                                 reserve_into, &b, size);
+  if (lut || levels) wll_encoder_set_alpha_lut(enc, NULL);
+  if (status == WLL_ERR_OUTPUT) *size = b.required;
   return status;
 }
 

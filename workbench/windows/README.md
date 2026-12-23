@@ -15,7 +15,7 @@ Extract the entire archive. Run the [command-line tool](../../cli/README.md) dir
 Try the checks and the sprite example with 64-bit x86 Python 3.10 or later.
 
 ```powershell
-.\masks.exe
+.\embedding.exe
 .\boundaries.exe
 .\check-link.exe
 .\codec-api.exe
@@ -26,7 +26,7 @@ python .\check_sprites.py --short
 python .\sprite_demo.py --out sprite-example
 ```
 
-The mask test checks every 16-pixel comparison pattern at eight word offsets, then checks the beginning and end of partially filled rows. The boundaries test links to the adjacent DLL. It covers edge dimensions, strides, transparency, unusual widths, memory reuse, both lossless modes and multiple worker limits. The Python check uses the automatically selected DLL and also exercises lossy encoding and decoding, parallel callers, buffer sizes and thread ownership.
+The embedding test checks caller-owned output, alpha mapping and error reporting. The boundaries test links to the adjacent DLL. It covers edge dimensions, strides, transparency, unusual widths, memory reuse, both lossless modes and multiple worker limits. The Python check uses the automatically selected DLL and also exercises lossy encoding and decoding, parallel callers, buffer sizes and thread ownership.
 
 The universal archive contains a baseline SSE2 build in the main folder. Python uses `_qw_cpu.dll` to check [processor features](https://clang.llvm.org/doxygen/cpuid_8h.html) and [OS vector state](https://clang.llvm.org/doxygen/xsaveintrin_8h.html) before loading a specialized library. Keep the probe and the `avx2` and `ssse3` folders next to `quickwebp.py`. If the probe is absent, Python uses the baseline.
 
