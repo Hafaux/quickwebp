@@ -66,9 +66,11 @@ static void set_size(uint8_t *p, size_t n) {
 /* Force color bands and alpha reconstruction to share a tight budget.
  * A raw, unfiltered plane also has to work with less than a full mask
  * worth of workspace. The output has guard bytes before and after each row. */
-static void alpha_workspace(wll_encoder *e) {
-  enum { w = 259, h = 261, n = w * h, row = 4 * w, stride = row + 11 };
-  static uint8_t input[4 * n], baseline[4 * n], dst[h * stride + 2];
+static void alpha_workspace(wll_encoder *e, int w, int h, size_t small) {
+  const int n = w * h, row = 4 * w, stride = row + 11;
+  const size_t guarded = h * stride + 2;
+  uint8_t *input = malloc(4 * n), *baseline = malloc(4 * n), *dst = malloc(guarded);
+  assert(input && baseline && dst && (n & 1));
   for (int i = 0; i < n; ++i) {
     input[i * 4] = (uint8_t)(i % w * 31);
     input[i * 4 + 1] = (uint8_t)((i / w) ^ (i % w));
@@ -103,12 +105,12 @@ static void alpha_workspace(wll_encoder *e) {
     for (int j = 0; j < 3; ++j) {
       const uint8_t *p = j ? file : raw;
       const size_t len = j ? size : raw_size;
-      size_t budget = j == 0 ? 32 << 10 : j == 1 ? 128 << 10
-                                                   : WLL_DEFAULT_MAX_WORKSPACE_BYTES;
+      const size_t budget = j == 0 ? 32 << 10
+                            : j == 1 ? small : WLL_DEFAULT_MAX_WORKSPACE_BYTES;
       assert(!wll_decoder_set_limits(d, n, len, budget));
-      memset(dst, 0x7b, sizeof(dst));
+      memset(dst, 0x7b, guarded);
       assert(!wll_decoder_decode(d, p, len, dst + 1, w, h, stride));
-      assert(dst[0] == 0x7b && dst[sizeof(dst) - 1] == 0x7b);
+      assert(dst[0] == 0x7b && dst[guarded - 1] == 0x7b);
       for (int y = 0; y < h; ++y) {
         const uint8_t *r = dst + 1 + y * stride;
         assert(!memcmp(r, baseline + y * row, row));
@@ -140,6 +142,9 @@ static void alpha_workspace(wll_encoder *e) {
   wll_decoder_free(d);
   wll_free(file);
   free(raw);
+  free(dst);
+  free(baseline);
+  free(input);
 }
 
 int main(void) {
@@ -154,7 +159,8 @@ int main(void) {
   }
   square(e, 0, 0, colors[0], 90);
   square(e, W - 32, H - 32, colors[1], 90);
-  alpha_workspace(e);
+  alpha_workspace(e, 81, 79, 32 << 10);     /* Shared color and mask workers. */
+  alpha_workspace(e, 259, 261, 128 << 10); /* Independent mask queue. */
   wll_encoder_free(e);
   puts("VP8 sprite edges, hidden RGB and bounded alpha decoding passed.");
   return 0;

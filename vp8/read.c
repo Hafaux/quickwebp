@@ -43,7 +43,7 @@ typedef struct {
   wll_status alpha_status;
   atomic_int alpha_ready, pending;
   int width, height, pitch, cols, capacity;
-  int start, rows, fused;
+  int start, rows, fused, paired;
   uint8_t *out;
   size_t stride;
   Progress *progress;
@@ -353,6 +353,13 @@ static int scan(Band *b, int id) {
   }
 }
 
+static void prepare_alpha(void *context) {
+  Band *b = context;
+  b->alpha_status = b->alpha->load(b->alpha->context);
+  if (!b->alpha_status)
+    atomic_store_explicit(&b->alpha_ready, 1, memory_order_release);
+}
+
 /* Claim work inside running jobs so a caller running alone can complete
  * every phase without waiting for an unstarted worker. */
 static int run_jobs(Band *b) {
@@ -370,6 +377,7 @@ static int run_jobs(Band *b) {
     }
     if (!wait_until(b, &b->ready, 4)) return 0;
   }
+  if (b->paired && id == 2) prepare_alpha(b);
   if (b->fused) return scan(b, id);
   if (id <= b->fmt.parts) {
     for (;;) {
@@ -421,13 +429,6 @@ static int decode_band(Band *b, int workers) {
 }
 
 #ifndef QUICKWEBP_NO_THREADS
-static void prepare_alpha(void *context) {
-  Band *b = context;
-  b->alpha_status = b->alpha->load(b->alpha->context);
-  if (!b->alpha_status)
-    atomic_store_explicit(&b->alpha_ready, 1, memory_order_release);
-}
-
 static void alpha_done(void *unused) { (void)unused; }
 #endif
 
@@ -454,7 +455,16 @@ wll_status qw_vp8_read(wll_mem *mem, int workers, const qw_frame *frame,
   const int parts = b->fmt.parts;
   const int limit = parts < 4 ? parts + 1 : qw_min(parts, frame->size < 8192 ? 5 : 6);
   int jobs = qw_min(limit, qw_workers(workers, b->cols * rows, parts < 8 ? 24 : 48));
-  b->fused = b->fmt.parts >= 4 || jobs == 1 || (mem && mem->skip_optional);
+#ifdef QUICKWEBP_NO_THREADS
+  b->paired = 0;
+#else
+  /* On small single-partition frames the second job can unpack alpha
+   * while the first consumes tokens, then both can reconstruct pixels.
+   * Reuse the worker reserved by the caller, avoiding a separate queue. */
+  b->paired = parts == 1 && rows > 1 && b->cols * rows < 192 &&
+              alpha && alpha->load && !(mem && mem->skip_optional);
+#endif
+  b->fused = parts >= 4 || (jobs == 1 && !b->paired) || (mem && mem->skip_optional);
   b->capacity = qw_min(rows, (b->fused ? 24576 : 8192) / b->cols);
   if (mem && mem->budget) {
     size_t available = mem->budget - mem->allocated + mem->cached;
@@ -462,6 +472,11 @@ wll_status qw_vp8_read(wll_mem *mem, int workers, const qw_frame *frame,
       b->capacity = (b->capacity + 1) / 2;
     if (b->capacity == 1) b->fused = 1;
   }
+  if (b->capacity != rows) {
+    b->paired = 0;
+    if (jobs == 1) b->fused = 1;
+  }
+  if (b->paired) jobs = 2;
   if (b->capacity == 1 || (mem && mem->skip_optional)) jobs = 1;
   void *memory = wll_mem_alloc(mem, space_needed(b));
   if (!memory) return mem && mem->exceeded ? WLL_ERR_LIMIT : WLL_ERR_OUT_OF_MEMORY;
@@ -485,7 +500,7 @@ wll_status qw_vp8_read(wll_mem *mem, int workers, const qw_frame *frame,
   atomic_init(&b->pending, 0);
 #ifndef QUICKWEBP_NO_THREADS
   dispatch_queue_t q = NULL;
-  if (alpha && alpha->load) {
+  if (alpha && alpha->load && !b->paired) {
     q = dispatch_queue_create("quickwebp.alpha.read",
         dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL,
                                                 QOS_CLASS_USER_INITIATED, 0));

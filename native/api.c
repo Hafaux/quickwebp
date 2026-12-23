@@ -297,7 +297,7 @@ static wll_status render(wll_decoder *d, const qw_frame *f, uint8_t *dst,
   int color_jobs = jobs;
   wll_status st = WLL_OK;
 #ifndef QUICKWEBP_NO_THREADS
-  if (jobs > 1 && n >= 16384 && !m->skip_optional) {
+  if (jobs > 1 && n >= 4096 && !m->skip_optional) {
     /* The common ALPH decoder writes green directly into the mask.
      * Reserve one worker for it and leave the rest for color. */
     task.jobs = 1;
