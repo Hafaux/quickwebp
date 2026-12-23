@@ -37,9 +37,9 @@ select:focus-visible,summary:focus-visible{outline:2px solid var(--ring,var(--fa
 .fill{height:8px;background:var(--hue);border-radius:4px;min-width:1px}
 #caption{margin:14px 0 8px;line-height:1.5}
 footer{line-height:1.5}
-#raw-toggle{cursor:pointer;display:flex;align-items:center;gap:6px;color:var(--ink)}
-#raw-toggle[hidden]{display:none}
-#raw{accent-color:var(--fast);margin:0}
+footer label{cursor:pointer;display:flex;align-items:center;gap:6px;color:var(--ink)}
+footer label[hidden]{display:none}
+footer input{accent-color:var(--fast);margin:0}
 details{margin-top:12px}
 summary{cursor:pointer;color:var(--note);font-size:13px;max-width:max-content}
 table{width:100%;border-collapse:collapse;font-size:13px}
@@ -72,7 +72,10 @@ th{font-size:12px;color:var(--note);font-weight:500}
 <section aria-label="Benchmark" aria-live="polite">
 <div id="bars"></div>
 <div id="caption"></div>
-<footer><span id="foot"></span><label id="raw-toggle"><input type="checkbox" id="raw">Include Google with uncompressed alpha</label></footer>
+<footer><span id="foot"></span>
+<label id="raw-toggle"><input type="checkbox" id="raw">Include Google with uncompressed alpha</label>
+<label id="cpu-toggle" hidden><input type="checkbox" id="decode-cpu">Show decoder CPU time</label>
+</footer>
 </section>
 <details>
 <summary>Image quality and method</summary>
@@ -97,11 +100,13 @@ function relative(x,y){
 function draw(){
   const s=data.samples[el("dataset").value], op=el("operation").value;
   const saving=["cpu","encode","size"].includes(op), single=el("dataset").value.endsWith("one worker");
-  const rows=s[saving?"encode":op], field=op==="size"?"bytes":op==="cpu"?"cpu_ms":"wall_ms";
-  const metric=op==="size"?"File size":op==="cpu"?"CPU time":"Elapsed time";
+  const cpu=op==="cpu"||(!saving&&el("decode-cpu").checked);
+  const rows=s[saving?"encode":op], field=op==="size"?"bytes":cpu?"cpu_ms":"wall_ms";
+  const metric=op==="size"?"File size":cpu?"CPU time":"Elapsed time";
   const format=op==="size"?prettyBytes:time;
   const order=saving?["Quick","Baseline","Compact","BaselineCompact","Head","Head2","Head4"]:["Quick","Baseline","Head","WPD"];
   el("raw-toggle").hidden=!saving;
+  el("cpu-toggle").hidden=saving;
   if(saving&&el("raw").checked) order.push("HeadRawAlpha");
   const names=order.filter(k=>rows[k]);
   const largest=Math.max(...names.map(k=>rows[k][field]),1e-10);
@@ -124,7 +129,10 @@ function draw(){
 }
 if(data){
   for(const name of Object.keys(data.samples)) el("dataset").add(new Option(name,name));
-  for(const id of ["dataset","operation","raw"]) el(id).addEventListener("change",draw);
+  for(const [key,method] of [["Head",0],["Head4",4]]){
+    if(data.build.sources.includes(key)) el("operation").add(new Option("Open · libwebp method "+method,key));
+  }
+  for(const id of ["dataset","operation","raw","decode-cpu"]) el(id).addEventListener("change",draw);
   draw();
 }
 </script>

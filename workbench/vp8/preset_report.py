@@ -49,7 +49,8 @@ def read(folder):
             run = json.load(data)
         meta, rows = run["meta"], run["raw"]
         signature = {
-            k: meta[k] for k in ("commit", "machine", "os", "hashes", "quality")
+            k: meta[k]
+            for k in ("commit", "machine", "os", "hashes", "quality", "sources")
         }
         if build is None:
             build = signature
@@ -68,6 +69,8 @@ def read(folder):
             if identity in seen:
                 raise ValueError(f"Duplicate image in {stem}")
             seen.add(identity)
+            if set(row["measurements"]) != {"encode", *meta["sources"]}:
+                raise ValueError(f"Missing operation on {row['name']}")
             streams = row["streams"]
             if any(
                 streams[k]["rgba"] != streams["Quick"]["rgba"]
@@ -83,7 +86,7 @@ def read(folder):
         for key in ("images", "pixels"):
             if run["summary"][key] != full[key]:
                 raise ValueError(f"Wrong {key} in {stem}")
-        for op in ("encode", "quick", "compact"):
+        for op in ("encode", *meta["sources"]):
             for name, metrics in full[op].items():
                 saved = run["summary"][op][name]
                 # Python 3.12+ uses compensated summation for floats. The

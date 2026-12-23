@@ -15,7 +15,7 @@ import race
 import resources
 from bench import Codec, library, stock, tuned
 
-OPS = ("encode", "quick", "compact")
+SOURCES = ("quick", "compact")
 
 
 def writers(args):
@@ -86,7 +86,9 @@ def collect(args, meta):
             files, metrics = verify(img, codecs, cross)
             # The native timer checks each decoder's output against libwebp
             # after timing and checks every timed encoder's file length.
-            timed = resources.costs(timer, img, files, enc, dec, args, rng, OPS)
+            timed = resources.costs(
+                timer, img, files, enc, dec, args, rng, ("encode", *args.sources)
+            )
         except Exception as exc:
             raise RuntimeError(f"Failed on {name}") from exc
         yield dict(
@@ -143,6 +145,11 @@ def main():
         action="store_true",
         help="Also measure the compact preset in a baseline that supports it",
     )
+    parser.add_argument(
+        "--external-decode",
+        action="store_true",
+        help="Also open the same libwebp method 0 and method 4 files in every decoder",
+    )
     parser.add_argument("--quality", type=int, default=75)
     parser.add_argument(
         "--threads",
@@ -169,7 +176,9 @@ def main():
         parser.error(
             "Expected positive rounds, positive limit and quality from 0 to 100"
         )
-    args.suite, args.ms, args.sources = "presets", 0, OPS[1:]
+    args.suite, args.ms, args.sources = "presets", 0, SOURCES
+    if args.external_decode:
+        args.sources += ("Head", "Head4")
     meta = race.stamp(args)
     meta["threads"] = args.threads
     if args.baseline:
