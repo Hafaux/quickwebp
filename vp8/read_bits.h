@@ -39,9 +39,13 @@ static inline __attribute__((always_inline)) void refill(Range *r) {
 static inline __attribute__((always_inline)) unsigned decision(Range *r, unsigned p) {
   if (__builtin_expect(r->bits < 0, 0)) refill(r);
   const unsigned length = r->range;
-  const unsigned pivot = ((length - 1) * p + 256) >> 8;
+  /* The right branch starts at floor(product / 256) + 1. Comparing the
+   * top byte times 256 with the unrounded product lets the processor
+   * decide the branch while it forms the interval widths. */
+  const unsigned product = (length - 1) * p;
+  const unsigned pivot = (product + 256) >> 8;
   const uint64_t base = (uint64_t)pivot << 56;
-  const int right = r->value >= base;
+  const int right = ((r->value >> 48) & 0xff00u) > product;
   if (right) {
     unsigned part = length - pivot;
     unsigned s = __builtin_clz(part) - 24;
