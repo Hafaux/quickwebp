@@ -8,7 +8,7 @@ from unittest import TestCase
 
 from PIL import Image
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bindings/python"))
 from quickwebp import Codec  # noqa: E402
 
 raises = TestCase().assertRaises
@@ -16,7 +16,9 @@ paths = sorted(Path(".cache").glob("*.png")) + sorted(
     Path(".cache/kodak").glob("*.png")
 )
 if not paths:
-    raise RuntimeError("Run ./workbench/build.sh to get the reference images first")
+    raise RuntimeError(
+        "Run ./benchmarks/native/build.sh to get the reference images first"
+    )
 controls = {}
 for settings in (
     dict(pipeline=False),

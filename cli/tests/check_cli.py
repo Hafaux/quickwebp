@@ -61,7 +61,10 @@ PASSES += ((0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2))
 
 def png_chunk(tag, data):
     return (
-        struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
+        struct.pack(">I", len(data))
+        + tag
+        + data
+        + struct.pack(">I", zlib.crc32(tag + data))
     )
 
 
@@ -97,7 +100,9 @@ def read_png(data):
     while at < len(data):
         (size,) = struct.unpack_from(">I", data, at)
         tag, body = data[at + 4 : at + 8], data[at + 8 : at + 8 + size]
-        assert struct.unpack_from(">I", data, at + 8 + size)[0] == zlib.crc32(tag + body)
+        assert struct.unpack_from(">I", data, at + 8 + size)[0] == zlib.crc32(
+            tag + body
+        )
         tags.append(tag)
         if tag == b"IHDR":
             width, height, *kind = struct.unpack(">IIBBBBB", body)
@@ -167,7 +172,9 @@ class CliTest(unittest.TestCase):
         for mode in LOSSLESS + LOSSY:
             if mode.encode() + b" " in help_text:
                 continue
-            rejected = run("encode", "-m", mode, "--raw", "1x1", "-", "-", stdin=b"RGBA", code=2)
+            rejected = run(
+                "encode", "-m", mode, "--raw", "1x1", "-", "-", stdin=b"RGBA", code=2
+            )
             self.assertIn(b"disabled", rejected.stderr)
         if b"lossy-only" in help_text:
             # Never silently change the lossless default to a lossy encode.
@@ -215,7 +222,9 @@ class CliTest(unittest.TestCase):
         self.assertEqual(self.to_rgba(out), data)
         # PPM refuses to drop transparency.
         path = self.dir / "a.ppm"
-        self.assertIn(b"transparency", run("decode", "-", path, stdin=webp, code=1).stderr)
+        self.assertIn(
+            b"transparency", run("decode", "-", path, stdin=webp, code=1).stderr
+        )
         self.assertFalse(path.exists())
         data = pixels(5, 3, opaque=True)
         webp = run("encode", "--raw", "5x3", "-", "-", stdin=data).stdout
@@ -241,7 +250,9 @@ class CliTest(unittest.TestCase):
         gamma = png_chunk(b"gAMA", struct.pack(">I", 100000))
         cases = {
             "palette": (
-                make_png(3, 1, 3, 2, [b"\x18"], palette + png_chunk(b"tRNS", b"\0\x80")),
+                make_png(
+                    3, 1, 3, 2, [b"\x18"], palette + png_chunk(b"tRNS", b"\0\x80")
+                ),
                 bytes([1, 2, 3, 0, 40, 50, 60, 128, 70, 80, 90, 255]),
             ),
             "gray1": (
@@ -254,11 +265,16 @@ class CliTest(unittest.TestCase):
             ),
             "gray alpha": (make_png(1, 1, 4, 8, [b"\x07\0"]), bytes([7, 7, 7, 0])),
             "rgb key": (
-                make_png(2, 1, 2, 8, [bytes(range(6))], png_chunk(b"tRNS", b"\0\0\0\1\0\2")),
+                make_png(
+                    2, 1, 2, 8, [bytes(range(6))], png_chunk(b"tRNS", b"\0\0\0\1\0\2")
+                ),
                 bytes([0, 1, 2, 0, 3, 4, 5, 255]),
             ),
             # Stored values are copied. No gamma conversion takes place.
-            "gamma": (make_png(1, 1, 2, 8, [b"\x10\x20\x30"], gamma), b"\x10\x20\x30\xff"),
+            "gamma": (
+                make_png(1, 1, 2, 8, [b"\x10\x20\x30"], gamma),
+                b"\x10\x20\x30\xff",
+            ),
         }
         for name, (file, expected) in cases.items():
             with self.subTest(name):
@@ -276,7 +292,14 @@ class CliTest(unittest.TestCase):
         flipped[len(good) // 2] ^= 255
         huge = make_png(16385, 1, 0, 1, [])
         path = self.dir / "a.webp"
-        for data in (good[:8], good[:40], good[: len(good) // 2], good[:-12], flipped, huge):
+        for data in (
+            good[:8],
+            good[:40],
+            good[: len(good) // 2],
+            good[:-12],
+            flipped,
+            huge,
+        ):
             self.assertTrue(run("encode", "-", path, stdin=bytes(data), code=1).stderr)
             self.assertFalse(path.exists())
 
@@ -300,7 +323,9 @@ class CliTest(unittest.TestCase):
         run(*args, "--force")
         self.assertEqual(target.read_bytes()[:4], b"RIFF")
         self.assertIn(b"--force", run("decode", target, source, code=1).stderr)
-        self.assertEqual(sorted(p.name for p in self.dir.iterdir()), ["a.rgba", "a.webp"])
+        self.assertEqual(
+            sorted(p.name for p in self.dir.iterdir()), ["a.rgba", "a.webp"]
+        )
 
     def test_unicode_paths(self):
         data = pixels(3, 5)
@@ -339,12 +364,17 @@ class CliTest(unittest.TestCase):
         # Writing to a closed or full stdout must not look like success.
         for command in (f"encode -r 1x1 '{source}' -", "--help", f"info '{target}'"):
             subprocess.run(
-                ["/bin/sh", "-c", f"\"$0\" {command} >&- 2>/dev/null && exit 9; exit 0", TOOL],
+                [
+                    "/bin/sh",
+                    "-c",
+                    f'"$0" {command} >&- 2>/dev/null && exit 9; exit 0',
+                    TOOL,
+                ],
                 check=True,
             )
             if Path("/dev/full").exists():
                 with open("/dev/full", "wb") as full:
-                    shell = f"\"$0\" {command} 2>/dev/null"
+                    shell = f'"$0" {command} 2>/dev/null'
                     code = subprocess.run(["/bin/sh", "-c", shell, TOOL], stdout=full)
                     self.assertEqual(code.returncode, 1)
 
@@ -367,7 +397,9 @@ class CliTest(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 1, result.stderr)
         self.assertEqual(old.read_bytes(), b"keep")
-        self.assertEqual(sorted(p.name for p in self.dir.iterdir()), ["a.rgba", "old.webp"])
+        self.assertEqual(
+            sorted(p.name for p in self.dir.iterdir()), ["a.rgba", "old.webp"]
+        )
 
     def test_names(self):
         self.write("-odd", b"abcd")
@@ -427,7 +459,13 @@ class CliTest(unittest.TestCase):
                 self.assertEqual(result.stdout, b"")
 
     def test_help(self):
-        for args in (["--help"], ["help"], ["-h"], ["encode", "--help"], ["info", "-h"]):
+        for args in (
+            ["--help"],
+            ["help"],
+            ["-h"],
+            ["encode", "--help"],
+            ["info", "-h"],
+        ):
             self.assertIn(b"Usage:", run(*args).stdout)
         self.assertTrue(run("--version").stdout.startswith(b"quickwebp "))
 
@@ -455,7 +493,9 @@ class CliTest(unittest.TestCase):
     def test_raised_pixel_limit(self):
         """The codec has its own default limit, which has to be raised as well."""
         size, data = "8192x4097", bytes(range(256)) * (8192 * 4097 // 64)
-        self.assertIn(b"--max-pixels", run("encode", "-r", size, "-", "-", code=1).stderr)
+        self.assertIn(
+            b"--max-pixels", run("encode", "-r", size, "-", "-", code=1).stderr
+        )
         limit = ("-p", 40_000_000)
         for mode in ("fast", "lossy"):
             args = ("encode", *limit, "-m", mode, "-r", size, "-", "-")

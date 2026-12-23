@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>QuickSprites · Sprite benchmarks</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font:14px/1.45 var(--font-sans,system-ui,sans-serif);color:var(--foreground,CanvasText);font-variant-numeric:tabular-nums}
+main{max-width:820px;margin:auto;padding:16px}
+.foot,.setting{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.fine,.foot{font-size:12px;color:var(--muted-foreground,GrayText)}
+h1{font-size:20px;margin-top:0}
+nav{display:flex;gap:4px;flex-wrap:wrap}
+nav button,select{font:inherit;font-size:13px;font-weight:560;background:transparent;border:1px solid var(--border,GrayText);color:inherit;cursor:pointer;border-radius:calc(var(--radius,10px)*.7);padding:5px 11px}
+nav button[aria-pressed=true]{color:var(--primary-foreground,HighlightText);background:var(--primary,Highlight);border-color:transparent}
+select{max-width:100%}
+option{background:var(--popover,Canvas);color:var(--popover-foreground,CanvasText)}
+#readout{display:flex;align-items:center;gap:14px;margin:17px 0 7px;min-height:45px}
+#big{font-size:clamp(26px,5vw,36px);letter-spacing:-.04em;font-weight:640;line-height:1.04}
+#context{font-size:14px;max-width:435px}
+#bars{margin:9px 0 7px}
+.bar{display:grid;grid-template-columns:minmax(145px,26%) 1fr 75px;align-items:center;gap:10px;height:34px;font-size:13px}
+.key{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.line{height:12px;overflow:hidden;border-radius:4px;background:color-mix(in srgb,var(--foreground,CanvasText) 7%,transparent)}
+.line div{height:12px;border-radius:4px;background:var(--chart-3,GrayText)}
+.first .line div{background:var(--chart-1,Highlight)}
+.first{font-weight:650}
+.num{text-align:right}
+.foot{border-top:1px solid var(--border,GrayText);margin-top:11px;padding-top:9px}
+#note{min-height:18px}
+@media(max-width:550px){
+ .setting nav,.setting select{width:100%}nav button{padding:5px 7px;flex:1}
+ .setting{gap:6px}
+ #readout{margin:12px 0 6px}
+ #context{font-size:13px}
+ .bar{grid-template-columns:126px 1fr 62px;gap:8px;font-size:12px;height:32px}
+ .foot{gap:3px}
+}
+@media(max-width:340px){nav button{font-size:12px}.bar{grid-template-columns:110px 1fr 58px;gap:6px}}
+</style>
+</head>
+<body>
+<main>
+<h1>QuickSprites benchmarks</h1>
+<section id="graph" hidden>
+ <div class="setting"><nav aria-label="Operation"></nav><select aria-label="Source workload" id="size"></select></div>
+ <div id="readout"><span id="big"></span><span id="context"></span></div>
+ <div id="what" class="fine"></div><div id="bars" role="list"></div><div id="note" class="fine"></div>
+ <div class="foot"><span id="method"></span><span>Less time is better</span></div>
+</section>
+</main>
+<script>
+const input=/*DATA*/null;
+const byId=id=>document.getElementById(id);
+function label(id,text){byId(id).textContent=text}
+const groups=input?.groups||[];
+if(groups.length){
+ byId("graph").hidden=false;
+ const nav=document.querySelector("nav"),sizes=byId("size");
+ let current=0;
+ function plot(){
+  const item=groups[current].cases[Number(sizes.value)];
+  const rows=item.bars;
+  const max=Math.max(...rows.map(r=>r.time));
+  const winner=rows[1], factor=winner.time/rows[0].time;
+  const us=max<1,scale=us?1000:max>=1000 ? .001 : 1;
+  const unit=us?" µs":max>=1000?" s":" ms";
+  const format=n=>(n*scale).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2})+unit;
+  label("big",factor>=1?factor.toFixed(2)+"×":(1/factor).toFixed(2)+"×");
+  label("context",factor>=1?rows[0].name+" vs "+winner.name+" on "+item.task:winner.name+" vs "+rows[0].name+" on "+item.task);
+  label("what",item.detail);label("note",item.note);
+  label("method",input.platform+" · Three passes · In memory");
+  const area=byId("bars");area.replaceChildren();
+  rows.map((r,i)=>({...r,i})).sort((a,b)=>a.time-b.time).forEach(({i,name,time,changed})=>{
+   const row=document.createElement("div");
+   row.className="bar"+(i===0?" first":"");row.setAttribute("role","listitem");
+   const key=document.createElement("span");key.className="key";key.title=name;
+   key.textContent=name+(changed?" *":"");
+   const track=document.createElement("div");track.className="line";
+   const fill=document.createElement("div");fill.style.width=(100*time/max)+"%";track.append(fill);
+   const value=document.createElement("span");value.className="num";value.textContent=format(time);
+   row.append(key,track,value);area.append(row);
+  });
+ }
+ function choose(i){
+  const before=(i<groups.length && groups[i].cases.length===sizes.options.length)?sizes.selectedIndex:-1;
+  current=i;sizes.replaceChildren();
+  groups[i].cases.forEach((v,k)=>sizes.add(new Option(v.label,k)));
+  sizes.selectedIndex=before>=0&&before<sizes.options.length?before:groups[i].index||0;
+  [...nav.children].forEach((b,k)=>b.setAttribute("aria-pressed",String(k===current)));
+  plot();
+ }
+ groups.forEach((g,i)=>{
+  const button=document.createElement("button");button.textContent=g.title;
+  button.addEventListener("click",()=>choose(i));nav.append(button);
+ });
+ sizes.addEventListener("change",plot);choose(0);
+}
+</script>
+</body>
+</html>

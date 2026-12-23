@@ -1,7 +1,8 @@
 QuickWebP
 
-The C API and memory cache in native/wll.h, native/mem.c and native/mem.h
-are adapted from WLL, Copyright 2026 Anlatan Inc., under Apache-2.0.
+The C API and memory cache in include/quickwebp/wll.h, src/core/mem.c and
+src/core/mem.h are adapted from WLL, Copyright 2026 Anlatan Inc.,
+under Apache-2.0.
 https://github.com/NovelAI/wll/tree/62546cf5a09a7da8af0c5e1b62905c63e504851f
 
 QuickWebP extends the interface, buffer ownership and resource limits.
@@ -13,7 +14,7 @@ The libwebp-derived files listed in that notice are absent from this tree.
 Format references
 
 RFC 6386, VP8 Data Format and Decoding Guide, including the numerical
-tables in sections 11, 13 and 14 used to generate vp8/tables.h.
+tables in sections 11, 13 and 14 used to generate src/vp8/tables.h.
 Copyright (c) 2011 IETF Trust and the persons identified as the
 document authors. All rights reserved.
 https://www.rfc-editor.org/rfc/rfc6386

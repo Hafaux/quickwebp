@@ -8,10 +8,11 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 if (HERE / "quickwebp.py").is_file():
     sys.path.insert(0, str(HERE))
-elif (HERE.parent / "quickwebp.py").is_file() and (
-    not sys.flags.isolated or (sys.flags.no_site and sys.platform == "darwin")
-):
-    sys.path.insert(0, str(HERE.parent))
+elif not sys.flags.isolated or sys.flags.no_site:
+    if (HERE.parent / "quickwebp.py").is_file():
+        sys.path.insert(0, str(HERE.parent))
+    elif (HERE.parent / ".cache").is_dir():
+        sys.path.insert(0, str(HERE.parent / "bindings/python"))
 import quickwebp as qw  # noqa: E402
 
 W, H = 65, 53
@@ -48,7 +49,9 @@ class Buffers(unittest.TestCase):
                         else:
                             n = self.codec.encode_into(src, W, H, slot, **options)
                             self.assertEqual(n, size)
-                            self.assertEqual(dst, b"!!!" + expected + b"!" * (capacity - n + 1))
+                            self.assertEqual(
+                                dst, b"!!!" + expected + b"!" * (capacity - n + 1)
+                            )
                     self.assertEqual(src, RGBA)
                     src.clear()
                     dst.clear()
@@ -57,17 +60,22 @@ class Buffers(unittest.TestCase):
                         self.assertEqual(self.codec.decode(exact)[2][3::4], RGBA[3::4])
 
     def test_encode_destinations(self):
-        for bad in (None, b"readonly", memoryview(bytearray(8))[::2], array.array("H", [0])):
+        for bad in (
+            None,
+            b"readonly",
+            memoryview(bytearray(8))[::2],
+            array.array("H", [0]),
+        ):
             with self.assertRaises(TypeError):
                 self.codec.encode_into(RGBA, W, H, bad)
         buf = bytearray(RGBA) + bytearray(len(self.data))
         with memoryview(buf) as view:
-            src = view[:len(RGBA)]
-            for a, b in ((src, view[len(RGBA) - 1:]), (src, view[:1])):
+            src = view[: len(RGBA)]
+            for a, b in ((src, view[len(RGBA) - 1 :]), (src, view[:1])):
                 with self.assertRaisesRegex(ValueError, "overlap"):
                     self.codec.encode_into(a, W, H, b)
             self.assertEqual(
-                self.codec.encode_into(src, W, H, view[len(RGBA):]), len(self.data)
+                self.codec.encode_into(src, W, H, view[len(RGBA) :]), len(self.data)
             )
         self.assertEqual(buf, RGBA + self.data)
         small = bytearray(3)

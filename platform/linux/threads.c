@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0
- * POSIX thread pool behind platform/linux/dispatch/dispatch.h.
+ * POSIX thread pool behind platform/dispatch/dispatch.h.
  *
  * Every wait is for work that a running thread already owns. A caller first
  * claims whatever has not started, so a busy pool, a single CPU or a failed

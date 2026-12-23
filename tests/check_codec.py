@@ -10,9 +10,13 @@ from itertools import repeat
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE if (HERE / "quickwebp.py").is_file() else HERE.parent
-if HERE == ROOT or not sys.flags.isolated or (sys.flags.no_site and sys.platform == "darwin"):
-    sys.path.insert(0, str(ROOT))
+if (HERE / "quickwebp.py").is_file():
+    sys.path.insert(0, str(HERE))
+elif not sys.flags.isolated or sys.flags.no_site:
+    if (HERE.parent / "quickwebp.py").is_file():
+        sys.path.insert(0, str(HERE.parent))
+    elif (HERE.parent / ".cache").is_dir():
+        sys.path.insert(0, str(HERE.parent / "bindings/python"))
 import quickwebp  # noqa: E402
 
 
@@ -68,7 +72,10 @@ def alpha_mapping(codec):
         exact = codec.encode(source, 16, 16, mode=mode, quality=100)
         for settings, expected in (
             (dict(alpha_lut=memoryview(table)), table),
-            (dict(alpha_levels=4), bytes(((i * 3 + 127) // 255) * 85 for i in range(256))),
+            (
+                dict(alpha_levels=4),
+                bytes(((i * 3 + 127) // 255) * 85 for i in range(256)),
+            ),
             (dict(alpha_levels=256), bytes(range(256))),
             (dict(alpha_lut=b"\xff" * 256), b"\xff" * 256),
         ):
@@ -88,8 +95,11 @@ def alpha_mapping(codec):
     ):
         with unittest.TestCase().assertRaises(ValueError):
             codec.encode(source, 16, 16, mode="lossy", **settings)
-    for settings in (dict(alpha_levels=True), dict(alpha_lut=1024),
-                     dict(alpha_lut=memoryview(before)[::4])):
+    for settings in (
+        dict(alpha_levels=True),
+        dict(alpha_lut=1024),
+        dict(alpha_lut=memoryview(before)[::4]),
+    ):
         with unittest.TestCase().assertRaises(TypeError):
             codec.encode(source, 16, 16, mode="lossy", **settings)
     with unittest.TestCase().assertRaises(ValueError):
@@ -274,7 +284,7 @@ def main():
     if not __debug__:
         parser.error("Run without -O so the checks are enabled")
     if args.expect_isa:
-        base = Path(quickwebp.__file__).resolve().parent
+        base = quickwebp._ROOT
         if (base / "_quickwebp").is_dir():
             base /= "_quickwebp"
         if sys.platform == "linux":
@@ -296,7 +306,7 @@ def main():
     print(sys.version, flush=True)
     print(
         "Selected",
-        quickwebp._library.relative_to(Path(quickwebp.__file__).resolve().parent),
+        quickwebp._library.relative_to(quickwebp._ROOT),
         flush=True,
     )
     with ThreadPoolExecutor(3) as pool:

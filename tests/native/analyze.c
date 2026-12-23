@@ -3,8 +3,8 @@
 /* Check the VP8 analysis against a plain scalar version of its rules and
  * against answers recorded from libwebp 1.6.0 through its public API:
  *
- *   clang -std=c11 -O2 -D_DARWIN_C_SOURCE -I. -Inative \
- *     tests/native/analyze.c vp8/analyze.c native/mem.c -o check-analyze
+ *   clang -std=c11 -O2 -D_DARWIN_C_SOURCE -I. -Isrc -Iinclude/quickwebp \
+ *     tests/native/analyze.c src/vp8/analyze.c src/core/mem.c -o check-analyze
  *
  * Add -DQW_REFERENCE and a separately installed libwebp (-lwebp) to compare
  * live. That build takes a number of random images and a first seed. Called

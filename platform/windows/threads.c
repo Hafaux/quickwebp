@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0
- * Windows thread pool behind platform/windows/dispatch/dispatch.h.
+ * Windows thread pool behind platform/dispatch/dispatch.h.
  *
  * Every wait is for work that a running thread already owns. Callbacks which
  * have not started are cancelled and the caller does their work, so a busy
@@ -19,7 +19,7 @@
 
 enum { MAX_HELPERS = 15 };
 
-void quick_yield(void) { SwitchToThread(); }
+void qw_platform_yield(void) { SwitchToThread(); }
 
 /* A parallel loop on its caller's stack. */
 typedef struct {

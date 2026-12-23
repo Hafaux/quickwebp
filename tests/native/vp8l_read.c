@@ -9,7 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "native/frame.h"
+#include "core/frame.h"
 
 /* Cross multiple Select tiles with an odd width, a short final tile
  * and a nonintegral number of SIMD row bands. */

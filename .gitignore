@@ -5,9 +5,24 @@
 /.local
 /build/
 /build-*/
+/cmake-build-*/
+/out/
 /install/
+/install-*/
 /dist/
 /wheelhouse/
+/simde-headers/
+CMakeUserPresets.json
+CMakeCache.txt
+CMakeFiles/
+CTestTestfile.cmake
+cmake_install.cmake
+install_manifest*.txt
+compile_commands.json
+.ninja_deps
+.ninja_log
+build.ninja
+Testing/
 *.whl
 /sprite-example/
 target
@@ -16,10 +31,19 @@ target
 *.a
 *.dylib
 *.dll
+*.so.*
+*.obj
+*.lib
+*.exp
+*.pdb
 *.pyd
 *.exe
 *.dSYM/
 *.zip
+*.profraw
+*.profdata
+*.gcda
+*.gcno
 
 # Local Python and editor state
 __pycache__/
@@ -29,6 +53,8 @@ __pycache__/
 .env.*
 .ruff_cache/
 .pytest_cache/
+.mypy_cache/
+*.egg-info/
 .DS_Store
 .idea/
 .vscode/

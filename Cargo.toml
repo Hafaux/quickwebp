@@ -6,32 +6,32 @@ rust-version = "1.81"
 description = "QuickWebP still-image codec with C bindings and safe Rust buffer APIs"
 license = "Apache-2.0"
 repository = "https://github.com/Hafaux/quickwebp"
-readme = "rust/README.md"
+readme = "bindings/rust/README.md"
 keywords = ["webp", "image", "encoder", "decoder", "ffi"]
 categories = ["external-ffi-bindings", "multimedia::images"]
 links = "quickwebp"
-build = "rust/build.rs"
+build = "bindings/rust/build.rs"
 include = [
   "/CMakeLists.txt",
   "/LICENSE",
   "/NOTICE",
   "/SECURITY.md",
-  "/cmake/**",
-  "/native/api.c",
-  "/native/frame.[ch]",
-  "/native/mem.[ch]",
-  "/native/parallel.h",
-  "/native/sources.txt",
-  "/native/wll.h",
-  "/platform/**",
-  "/rust/**",
-  "/vp8/**",
-  "/vp8l/**",
-  "!.DS_Store",
+  "/cmake/*.cmake",
+  "/cmake/*.cmake.in",
+  "/bindings/rust/README.md",
+  "/bindings/rust/**/*.rs",
+  "/include/quickwebp/wll.h",
+  "/platform/**/*.c",
+  "/platform/**/*.h",
+  "/platform/windows/quickwebp.def",
+  "/src/sources.txt",
+  "/src/core/*.[ch]",
+  "/src/vp8/*.[ch]",
+  "/src/vp8l/*.[ch]",
 ]
 
 [lib]
-path = "rust/lib.rs"
+path = "bindings/rust/lib.rs"
 
 [features]
 default = ["alloc", "decode", "lossless", "lossy", "threads", "x86-dispatch"]
@@ -50,28 +50,28 @@ cmake = "0.1.54"
 
 [[example]]
 name = "encode"
-path = "rust/examples/encode.rs"
+path = "bindings/rust/examples/encode.rs"
 required-features = ["alloc"]
 
 [[test]]
 name = "encoder"
-path = "rust/tests/encoder.rs"
+path = "bindings/rust/tests/encoder.rs"
 required-features = ["alloc", "lossy"]
 
 [[test]]
 name = "codec"
-path = "rust/tests/codec.rs"
+path = "bindings/rust/tests/codec.rs"
 required-features = ["decode", "lossless", "lossy"]
 
 [[test]]
 name = "features"
-path = "rust/tests/features.rs"
+path = "bindings/rust/tests/features.rs"
 
 [[test]]
 name = "header"
-path = "rust/tests/header.rs"
+path = "bindings/rust/tests/header.rs"
 
 [[test]]
 name = "decoder"
-path = "rust/tests/decoder.rs"
+path = "bindings/rust/tests/decoder.rs"
 required-features = ["alloc", "decode"]

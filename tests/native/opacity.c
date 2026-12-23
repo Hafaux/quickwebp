@@ -1,6 +1,6 @@
 /* Exhaustive native tests for ALPH encoding, decoding, all 4 RFC 9649 filters,
  * RGBA alpha merge, budget propagation, input immutability and threading.
- * Uses self-contained stubs for qw_encode_mask / qw_vp8l_mask so vp8/opacity.c
+ * Uses self-contained stubs for qw_encode_mask / qw_vp8l_mask so src/vp8/opacity.c
  * can be verified independently of the VP8L implementation. */
 #include <assert.h>
 #include <stdint.h>
@@ -8,9 +8,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "native/frame.h"
-#include "native/mem.h"
-#include "native/parallel.h"
+#include "core/frame.h"
+#include "core/mem.h"
+#include "core/parallel.h"
 #include "vp8/opacity.h"
 #include "vp8/opacity_filter.h"
 

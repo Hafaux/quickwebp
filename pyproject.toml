@@ -7,7 +7,8 @@ name = "quickwebp"
 version = "0.5.0"
 description = "Still WebP encoding, decoding and RGBA sprite compositing"
 requires-python = ">=3.10"
-readme = "packaging/python/README.md"
+readme = "bindings/python/README.md"
+license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 
 [project.urls]
@@ -15,16 +16,18 @@ Source = "https://github.com/Hafaux/quickwebp"
 
 [tool.scikit-build]
 minimum-version = "build-system.requires"
-cmake.source-dir = "packaging/python"
+cmake.source-dir = "bindings/python"
 cmake.version = ">=3.21"
 wheel.packages = []
 wheel.py-api = "cp310"
 sdist.inclusion-mode = "explicit"
 sdist.include = [
   "pyproject.toml", "CMakeLists.txt", "LICENSE", "NOTICE", "SECURITY.md",
-  "cmake/**", "packaging/python/**", "platform/**",
-  "bridge.c", "native/**", "vp8/**", "vp8l/**",
-  "quickwebp.py", "quicksprites.py", "sprites/*.c", "sprites/*.h",
-  "sprites/python/collect.c", "tests/check_buffers.py",
+  "bindings/python/CMakeLists.txt", "bindings/python/README.md",
+  "bindings/python/quickwebp.py", "bindings/python/quicksprites.py",
+  "bindings/python/bridge.c", "bindings/python/collect.c",
+  "cmake/*.cmake", "cmake/*.cmake.in", "include/quickwebp/*.h",
+  "platform/**/*.c", "platform/**/*.h", "platform/windows/quickwebp.def",
+  "src/sources.txt", "src/**/*.c", "src/**/*.h",
+  "tests/check_buffers.py",
 ]
-sdist.exclude = ["**/__pycache__/**", "**/*.pyc", "**/.DS_Store"]

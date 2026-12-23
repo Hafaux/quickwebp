@@ -5,6 +5,9 @@
 set(QUICKWEBP_CLI_PNG AUTO CACHE STRING
     "PNG support in the command-line tool: AUTO (if libpng is found), ON or OFF")
 set_property(CACHE QUICKWEBP_CLI_PNG PROPERTY STRINGS AUTO ON OFF)
+if(NOT QUICKWEBP_CLI_PNG MATCHES "^(AUTO|ON|OFF)$")
+  message(FATAL_ERROR "QUICKWEBP_CLI_PNG must be AUTO, ON or OFF")
+endif()
 
 add_executable(quickwebp_cli main.c files.c images.c png.c)
 set_target_properties(quickwebp_cli PROPERTIES

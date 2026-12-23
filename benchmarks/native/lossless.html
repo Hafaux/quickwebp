@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QuickWebP · Lossless WebP</title>
+<style>
+:root {
+  color-scheme:light dark;
+  --ink:var(--foreground,light-dark(#142025,#e7edef));
+  --note:var(--muted-foreground,light-dark(#596b74,#a2b3bb));
+  --line:var(--border,light-dark(#dce3e6,#344349));
+  --track:color-mix(in srgb,var(--ink) 6%,transparent);
+  --quick:var(--chart-2,light-dark(#007f70,#4cd4b6));
+  --ref:var(--chart-4,light-dark(#95602b,#edb670));
+}
+* {box-sizing:border-box}
+body {margin:0;color:var(--ink);font:14px/1.5 var(--font-sans,system-ui,sans-serif);font-variant-numeric:tabular-nums}
+main {max-width:820px;margin:auto;padding:16px}
+header,.controls,.scale {display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px}
+header {margin:4px 0 16px}
+h1 {font-size:18px;margin:0;font-weight:650}
+#host,.scale,small,details {color:var(--note);font-size:12px}
+select {font:inherit;max-width:100%;border-radius:7px;border:1px solid var(--line);color:var(--ink);background:var(--track);padding:6px 8px}
+option {color:CanvasText;background:Canvas}
+select:focus-visible,summary:focus-visible {outline:2px solid var(--ring,var(--quick));outline-offset:3px}
+.scale {padding:16px 0 6px;border-bottom:1px solid var(--line)}
+.row {display:grid;grid-template-columns:145px 1fr 102px;gap:16px;align-items:center;min-height:55px;border-bottom:1px solid var(--line)}
+.row span,.row small {display:block}
+.row span {font-weight:550}
+.row b {text-align:right;font-size:13px;font-weight:600;white-space:nowrap}
+.track,.fill {background:var(--track);height:12px;border-radius:4px}
+.fill {background:var(--ref);min-width:1px}
+.quick .fill {background:var(--quick)}
+#finding {margin:16px 0 4px;font-weight:600}
+#note {margin:0 0 18px;font-size:13px}
+details {border-top:1px solid var(--line);padding-top:10px}
+summary {cursor:pointer;width:fit-content;color:var(--ink)}
+@media(max-width:520px) {
+  .row {grid-template-columns:106px 1fr 77px;gap:8px;font-size:13px}
+  .row b {font-size:12px}
+  select {font-size:13px;width:100%}
+}
+</style>
+</head>
+<body>
+<main>
+<header><h1>Lossless WebP</h1><span id="host"></span></header>
+<div class="controls">
+<select id="op" aria-label="Operation">
+<option value="Fast">Encode · Fast</option>
+<option value="Compact">Encode · Compact</option>
+<option value="Decode">Decode · All five sources</option>
+<option value="fast">Decode · WLL Fast</option>
+<option value="z0">Decode · libwebp level 0</option>
+<option value="z6">Decode · libwebp level 6</option>
+<option value="zen">Decode · zenwebp</option>
+<option value="rust">Decode · image-webp</option>
+</select>
+<select id="metric" aria-label="Measurement"></select>
+</div>
+<section aria-live="polite">
+<div class="scale"><span id="count"></span><span id="unit"></span></div>
+<div id="bars"></div>
+<p id="finding"></p><p id="note"></p>
+</section>
+<details>
+<summary>How to read these numbers</summary>
+<p>Shorter bars are better. The native codec calls ran on one machine with warm input buffers. Each result sums per-image medians across the collection, then takes the median of three shuffled passes. The two comparisons were timed separately. CPU time sums work across threads.</p>
+<p>The same 2,821 originals were encoded with one worker and automatic scheduling. Each preset produced identical files across worker counts. The decode tests opened five streams per original and verified every RGBA byte, including hidden colors under fully transparent pixels.</p>
+<p id="build"></p>
+</details>
+</main>
+<script>
+const data=/*DATA*/null;
+const id=name=>document.getElementById(name);
+const paired="Elapsed · vs baseline", elapsed="Elapsed · vs other codecs", cpu="CPU · vs other codecs", size="File size";
+const enc=op=>op==="Fast"||op==="Compact";
+const change=(v,ref)=>{
+  const d=100*(v/ref-1);
+  return Math.abs(d)<0.005?"unchanged":Math.abs(d).toFixed(2)+"% "+(d>0?"higher":"lower");
+};
+function updateOptions(){
+  const op=id("op").value, menu=id("metric"), previous=menu.value;
+  const items=[paired];
+  if(enc(op)||op==="Decode") items.push(elapsed,cpu);
+  if(enc(op)) items.push(size);
+  menu.replaceChildren(...items.map(name=>new Option(name,name)));
+  if(items.includes(previous)) menu.value=previous;
+  draw();
+}
+function draw(){
+  const op=id("op").value, view=id("metric").value;
+  const record=data.lossless, controls=data.controls, saving=enc(op);
+  const a=record[op==="Decode"?"Decode auto":op], s=record[op+" 1"];
+  const rows=[];
+  const add=(name,detail,value,quick=false)=>rows.push({name,detail,value,quick});
+  let note,finding;
+  if(view===paired){
+    for(const [run,label] of [[s,"One worker"],[a,"Auto"]]){
+      add("Working tree",label,run.after_ms,true);
+      add("Baseline",label,run.before_ms);
+    }
+    finding="With one worker, elapsed time was "+change(s.after_ms,s.before_ms)+" for the working tree.";
+    note="With automatic threading, elapsed time was "+change(a.after_ms,a.before_ms)+". The two builds ran in shuffled order on the same inputs.";
+  }else if(view===size){
+    const files=controls.bytes, level=op==="Fast"?0:6;
+    add("Working tree",op,a.after_bytes,true);
+    add("Baseline",op,a.before_bytes);
+    add("WLL","Fast",files.fast);
+    add("libwebp","Level "+level,files["z"+level]);
+    finding="Compared with the baseline, the total for "+op+" was "+change(a.after_bytes,a.before_bytes)+".";
+    note="Compared with libwebp level "+level+", the total was "+change(a.after_bytes,files["z"+level])+". One MB is 1,000,000 bytes.";
+  }else{
+    const values=saving?controls.encode:controls.external_decode;
+    const prefix=saving?op:"Quick", field=view===cpu?"cpu_ms":"wall_ms";
+    const name=saving?"WLL Fast":"WPD", ref=values[saving?name:"WPD 1"][field];
+    const serial=values[prefix+" 1"][field];
+    add("Working tree","One worker",serial,true);
+    add(name,"One worker",ref);
+    const unit=view===cpu?"CPU time":"elapsed time";
+    finding="With one worker each, QuickWebP "+unit+" was "+change(serial,ref)+" compared with "+name+".";
+    note=saving?"File sizes vary by preset.":"Both decoders opened identical files from five encoders.";
+  }
+  id("count").textContent=op==="Decode"?"14,105 files":saving?"2,821 originals":"2,821 files";
+  id("unit").textContent=view===size?"File size":view===cpu?"CPU time":"Elapsed time";
+  const max=Math.max(...rows.map(r=>r.value));
+  id("bars").replaceChildren(...rows.map(row=>{
+    const bar=document.createElement("div");
+    bar.className="row"+(row.quick?" quick":"");
+    bar.innerHTML='<div><span></span><small></small></div><div class="track"><div class="fill"></div></div><b></b>';
+    bar.querySelector("span").textContent=row.name;
+    bar.querySelector("small").textContent=row.detail;
+    bar.querySelector(".fill").style.width=(row.value/max*100)+"%";
+    bar.querySelector("b").textContent=view===size?(row.value/1e6).toFixed(2)+" MB":(row.value/1000).toFixed(3)+" s";
+    return bar;
+  }));
+  id("finding").textContent=finding;
+  id("note").textContent=note;
+}
+if(data){
+  id("host").textContent=data.build.machine+" · macOS "+data.build.os;
+  id("build").textContent="Source revision "+data.build.commit;
+  id("op").onchange=updateOptions;
+  id("metric").onchange=draw;
+  updateOptions();
+}
+</script>
+</body>
+</html>

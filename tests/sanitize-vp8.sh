@@ -2,13 +2,13 @@
 # The reference encoder is optional and is linked only to the comparison test.
 set -eu
 cd "$(dirname "$0")/.."
-. ./toolchain.sh
+. ./scripts/macos/toolchain.sh
 . ./tests/codec-stages.sh
 base=.work/vp8/sanitizers
 mkdir -p "$base"
 compile() {
   clang -mcpu=native -std=c11 -O2 -g -D_DARWIN_C_SOURCE -ffp-contract=off \
-    -I. -Inative -Wall -Wextra -Werror -fno-omit-frame-pointer \
+    -I. -Isrc -Iinclude/quickwebp -Wall -Wextra -Werror -fno-omit-frame-pointer \
     -fsanitize="$sanitizer" -fno-sanitize-recover=all "$@"
 }
 check_stage() {
@@ -21,7 +21,7 @@ check_stage() {
 for sanitizer in address,undefined thread; do
   name="libquick-${sanitizer%%,*}.dylib"
   compile -DNDEBUG -dynamiclib "-Wl,-install_name,@rpath/$name" \
-    @native/sources.txt -o "$base/$name"
+    @src/sources.txt -o "$base/$name"
   check_stage codec_api "$base/$name"
   check_stage embedding "$base/$name"
   check_stage cutouts "$base/$name"

@@ -1,10 +1,10 @@
 /* Uses both libraries through their public headers, without any special
  * compiler flags. The images are large enough to start worker threads. */
-#include <quicksprites.h>
+#include <quickwebp/quicksprites.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <wll.h>
+#include <quickwebp/wll.h>
 
 enum { WIDTH = 640, HEIGHT = 480, BYTES = WIDTH * HEIGHT * 4 };
 

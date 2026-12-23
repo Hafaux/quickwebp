@@ -1,38 +1,38 @@
 LIBRARY quickwebp
 EXPORTS
-    create
-    destroy
-    encode_image
-    release_image
-    wll_get_info
-    decode_image
-    wll_encode_rgba
-    wll_encode_lossy_rgba
+    wll_decode_rgba
+    wll_decoder_decode
+    wll_decoder_decode_alloc
+    wll_decoder_free
+    wll_decoder_new
+    wll_decoder_set_cache_limit
+    wll_decoder_set_limits
+    wll_decoder_set_threads
     wll_encode_lossy_compact_rgba
-    wll_free
-    wll_encoder_new
-    wll_encoder_free
-    wll_encoder_set_threads
-    wll_encoder_set_level
+    wll_encode_lossy_rgba
+    wll_encode_rgba
     wll_encoder_encode
     wll_encoder_encode_lossy
     wll_encoder_encode_lossy_compact
-    wll_decode_rgba
-    wll_decoder_new
-    wll_decoder_free
-    wll_decoder_set_limits
-    wll_decoder_decode_alloc
-    qw_sprite_decoder
-    qw_set_limits
-    qw_decode_status
-    qw_session_encoder
-    qw_encode_status
-    qw_encode_into
-    wll_decoder_set_threads
-    wll_decoder_decode
-    wll_encoder_set_cache_limit
-    wll_decoder_set_cache_limit
-    wll_status_str
+    wll_encoder_encode_to
+    wll_encoder_free
+    wll_encoder_new
     wll_encoder_set_alpha_levels
     wll_encoder_set_alpha_lut
-    wll_encoder_encode_to
+    wll_encoder_set_cache_limit
+    wll_encoder_set_level
+    wll_encoder_set_threads
+    wll_free
+    wll_get_info
+    wll_status_str
+    qw_create
+    qw_decode_image
+    qw_decode_status
+    qw_destroy
+    qw_encode_image
+    qw_encode_into
+    qw_encode_status
+    qw_release_image
+    qw_session_encoder
+    qw_set_limits
+    qw_sprite_decoder

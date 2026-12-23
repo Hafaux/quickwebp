@@ -1,0 +1,10 @@
+src/core/api.c
+src/core/frame.c
+src/core/mem.c
+src/vp8/analyze.c
+src/vp8/convert.c
+src/vp8/opacity.c
+src/vp8/read.c
+src/vp8/write.c
+src/vp8l/read.c
+src/vp8l/write.c
