@@ -1,38 +1,14 @@
 # libwebp C interface
 
-Build QuickWebP for programs that call the 73 public functions in libwebp 1.6's
-`encode.h`, `decode.h` and `types.h`. The optional library uses QuickWebP for
-encoding and decoding. Its [headers](NOTICE) reproduce the public interface.
-
-Use trusted still images. Install into a separate directory to avoid overwriting
-an existing libwebp installation.
-
-## Build and use
-
-```sh
-cmake -S compat/libwebp -B build-webp -DCMAKE_BUILD_TYPE=Release
-cmake --build build-webp --parallel
-ctest --test-dir build-webp --output-on-failure
-cmake --install build-webp --prefix "$PWD/install-webp"
-```
-
-On x86-64, set `SIMDE_ROOT` or pass `-DQUICKWEBP_FETCH_SIMDE=ON`.
-Set `CMAKE_PREFIX_PATH` to your install directory to use either CMake target.
-
-```cmake
-find_package(WebP CONFIG REQUIRED)
-target_link_libraries(app PRIVATE WebP::webp)  # or WebP::webp_static
-```
-
-For `pkg-config`, add the installed `lib/pkgconfig` directory to `PKG_CONFIG_PATH`
-and use `pkg-config --cflags --libs libwebp`. The static archive contains the
-codec. Link it once.
+[Build from the repository root](../../docs/build.md) and link `WebP::webp`. The project supplies [the public headers](../../include/webp) and implements libwebp 1.6's 73 public codec functions. Use `-DBUILD_SHARED_LIBS=OFF` for a static archive. Keep QuickWebP and Google libwebp in separate install prefixes.
 
 ## What to expect
 
 - Existing C and C++ programs can use the original libwebp 1.6 headers.
   Shared builds use the corresponding library names, including `libwebp.so.7`
   and `libwebp.7.dylib`.
+- The simple encoders use one worker and effort 1. The lossless calls preserve
+  RGB behind zero alpha. When using `WebPEncode`, set `exact = 1` for that guarantee.
 - QuickWebP rounds quality to an integer. Lossy methods 0–1 select effort 0
   and 2–6 select effort 1. Lossless methods 0–1 select effort 0. Methods
   2–4 use effort 1 below quality 90 and effort 2 at 90 or higher.

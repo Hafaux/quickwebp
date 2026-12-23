@@ -16,9 +16,13 @@ static int round_trip(int lossless, int effort) {
   size_t size = 0;
   int w = 0, h = 0;
   const qw_encode_options options = {lossless, 100, effort};
-  qw_status status = qw_encode_rgba(input, 3, 2, 12, &options, &file, &size);
+  qw_encoder *encoder = qw_encoder_new();
+  qw_decoder *decoder = qw_decoder_new();
+  qw_status status = qw_encoder_encode(encoder, input, 3, 2, 12, &options, &file, &size);
   if (status == QW_OK)
-    status = qw_decode_rgba(file, size, &pixels, &w, &h);
+    status = qw_decoder_decode_alloc(decoder, file, size, &pixels, &w, &h);
+  qw_encoder_free(encoder);
+  qw_decoder_free(decoder);
   qw_free(file);
   if (status != QW_OK) {
     fprintf(stderr, "%s\n", qw_status_str(status));

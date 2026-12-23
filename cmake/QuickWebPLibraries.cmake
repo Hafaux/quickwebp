@@ -3,23 +3,46 @@ include("${CMAKE_CURRENT_LIST_DIR}/QuickWebPSources.cmake")
 quickwebp_sources(_codec_sources)
 if(BUILD_SHARED_LIBS)
   quickwebp_write_exports(_exports)
-  if(NOT QUICKWEBP_NO_DECODE)
+  if(QUICKWEBP_CORE_ONLY AND NOT QUICKWEBP_NO_DECODE)
     list(APPEND _codec_sources "${QuickWebP_SOURCE_DIR}/bindings/python/bridge.c")
+  endif()
+endif()
+
+if(NOT QUICKWEBP_CORE_ONLY)
+  set(_webp_sources config container decode distortion encode encode_alpha encode_vp8
+    jpeg_size memory output picture rescale sharp vp8_rows vp8l_rows)
+  list(TRANSFORM _webp_sources PREPEND "${_webp_dir}/src/")
+  list(TRANSFORM _webp_sources APPEND ".c")
+  list(APPEND _codec_sources ${_webp_sources})
+  if(NOT MSVC)
+    set_source_files_properties(${_webp_sources} PROPERTIES COMPILE_OPTIONS -Wno-unused-function)
   endif()
 endif()
 
 function(_quickwebp_library target)
   target_include_directories(${target} PUBLIC
     "$<BUILD_INTERFACE:${QuickWebP_SOURCE_DIR}/include>"
-    "$<BUILD_INTERFACE:${QuickWebP_SOURCE_DIR}/include/quickwebp>"
+    "$<BUILD_INTERFACE:${QuickWebP_SOURCE_DIR}/include/${_library}>"
     "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>"
-    "$<INSTALL_INTERFACE:${_include_dir}>")
+    "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/${_library}>")
   set_target_properties(${target} PROPERTIES
     OUTPUT_NAME quickwebp
     VERSION ${PROJECT_VERSION}
     SOVERSION ${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}
     C_EXTENSIONS OFF
     C_VISIBILITY_PRESET hidden)
+  if(NOT QUICKWEBP_CORE_ONLY)
+    target_compile_definitions(${target} PRIVATE QUICKWEBP_WEBP_API=1)
+    # libwebp 1.6.0 uses libtool 9:0:2.
+    set_target_properties(${target} PROPERTIES OUTPUT_NAME webp VERSION 7.2.0 SOVERSION 7
+      MACHO_CURRENT_VERSION 10.0.0 MACHO_COMPATIBILITY_VERSION 10.0.0)
+    if(WIN32 AND BUILD_SHARED_LIBS)
+      set_target_properties(${target} PROPERTIES RUNTIME_OUTPUT_NAME libwebp)
+      if(MSVC)
+        set_target_properties(${target} PROPERTIES ARCHIVE_OUTPUT_NAME libwebp)
+      endif()
+    endif()
+  endif()
   if(NOT MSVC)
     target_compile_options(${target} PRIVATE
       "-ffile-prefix-map=${QuickWebP_SOURCE_DIR}=.")

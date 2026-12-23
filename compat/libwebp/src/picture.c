@@ -296,13 +296,16 @@ int WebPPictureRescale(WebPPicture *p, int width, int height) {
 
 /* ---- RGB to YUV ---- */
 
-/* Fills the planes from tight RGBA. The alpha plane is only kept if needed. */
-static int planes_from_rgba(WebPPicture *p, const uint8_t *rgba) {
+/* Fills the planes from RGBA. The alpha plane is only kept if needed. */
+static int planes_from_rgba(WebPPicture *p, const uint8_t *rgba, size_t stride) {
   uint8_t *block = new_planes(p);
   if (!block) return qwc_fail(p, VP8_ENC_ERROR_OUT_OF_MEMORY);
+  /* Read all pixels before releasing any storage owned by the picture. */
+  const size_t n = (size_t)p->width * p->height;
+  const size_t uv = ((size_t)p->width + 1) / 2 * (((size_t)p->height + 1) / 2);
+  const int alpha = qw_import(rgba, stride, p->width, p->height, 1, block, block + n,
+                              block + n + uv, block + n + 2 * uv);
   adopt_planes(p, block, 1);
-  const int alpha = qw_import(rgba, 4 * (size_t)p->width, p->width, p->height, 1, p->y, p->u,
-                              p->v, p->a);
   if (!alpha) {
     p->a = NULL;
     p->a_stride = 0;
@@ -325,9 +328,14 @@ typedef struct {
 } Layout;
 
 static int import(WebPPicture *p, const uint8_t *pixels, int stride, Layout l) {
-  if (!p || !pixels || abs(stride) < l.step * (int64_t)p->width) return 0;
+  if (!p || !pixels || llabs((long long)stride) < l.step * (int64_t)p->width) return 0;
   if (!valid_size(p)) return 0;
   const int w = p->width, h = p->height;
+  if (!p->use_argb && stride > 0 && l.step == 4 && l.r == 0 && l.a == 3) {
+    const int ok = planes_from_rgba(p, pixels, (size_t)stride);
+    if (ok) drop_argb(p);
+    return ok;
+  }
   uint8_t *rgba = NULL;
   if (p->use_argb) {
     WebPPictureFree(p);
@@ -355,7 +363,7 @@ static int import(WebPPicture *p, const uint8_t *pixels, int stride, Layout l) {
   }
   if (!rgba) return 1;
   drop_argb(p);
-  const int ok = planes_from_rgba(p, rgba);
+  const int ok = planes_from_rgba(p, rgba, 4u * p->width);
   free(rgba);
   return ok;
 }
@@ -427,7 +435,7 @@ static int argb_to_yuva(WebPPicture *p, float dithering, int sharp) {
   if (!valid_size(p)) return 0;
   uint8_t *rgba = rgba_from_argb(p);
   if (!rgba) return qwc_fail(p, VP8_ENC_ERROR_OUT_OF_MEMORY);
-  int ok = planes_from_rgba(p, rgba);
+  int ok = planes_from_rgba(p, rgba, 4u * p->width);
   if (ok && sharp)
     ok = qwc_sharpen(rgba, p) || qwc_fail(p, VP8_ENC_ERROR_OUT_OF_MEMORY);
   else if (ok && dithering > 0)

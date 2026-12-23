@@ -30,6 +30,7 @@ endif()
 
 set(BUILD_SHARED_LIBS ON)
 set(QUICKWEBP_INSTALL OFF)
+set(QUICKWEBP_CORE_ONLY ON)
 set(QUICKWEBP_BUILD_CLI OFF)
 set(QUICKWEBP_BUILD_TESTS OFF)
 add_subdirectory("${root}" core)

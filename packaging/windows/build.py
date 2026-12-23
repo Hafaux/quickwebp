@@ -186,7 +186,7 @@ def main():
         (PROJECT / "LICENSE", "LICENSE"),
         (PROJECT / "NOTICE", "NOTICE"),
         (simde / "COPYING", "SIMDe-LICENSE.txt"),
-        (INCLUDE / "quickwebp.h", "quickwebp.h"),
+        (PROJECT / "include/webp/quickwebp.h", "quickwebp.h"),
         (PYTHON / "quickwebp.py", "quickwebp.py"),
         (PROJECT / "tests/check_codec.py", "check.py"),
         (PROJECT / "tests/check_buffers.py", "check_buffers.py"),

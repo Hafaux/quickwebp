@@ -40,8 +40,9 @@ WEBP_EXTERN size_t WebPEncodeBGRA(const uint8_t* bgra, int width, int height,
                                   int stride, float quality_factor,
                                   uint8_t** output);
 
-/* Lossless. The color of fully transparent pixels is still discarded. Use
- * WebPEncode() with WebPConfig::exact to keep it. */
+/* QuickWebP preserves RGB under zero alpha in these lossless calls.
+ * For the same guarantee across implementations use WebPEncode() with
+ * WebPConfig::exact set to 1. */
 WEBP_EXTERN size_t WebPEncodeLosslessRGB(const uint8_t* rgb, int width,
                                          int height, int stride,
                                          uint8_t** output);

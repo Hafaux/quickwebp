@@ -2,7 +2,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <quickwebp/quickwebp.h>
+#include <webp/encode.h>
+#include <webp/decode.h>
+#include <webp/quickwebp.h>
 
 enum { WIDTH = 640, HEIGHT = 480, BYTES = WIDTH * HEIGHT * 4 };
 
@@ -17,6 +19,12 @@ int main(void) {
     rgba[4 * i + 2] = (uint8_t)(y / 3);
     rgba[4 * i + 3] = (uint8_t)(x / 40 * 17);
   }
+
+  uint8_t *encoded = NULL;
+  size_t bytes = WebPEncodeLosslessRGBA(rgba, WIDTH, HEIGHT, WIDTH * 4, &encoded);
+  if (!bytes || !WebPDecodeRGBAInto(encoded, bytes, pixels, BYTES, WIDTH * 4) ||
+      memcmp(pixels, rgba, BYTES)) return 6;
+  WebPFree(encoded);
 
   qw_encoder* encoder = qw_encoder_new();
   qw_decoder* decoder = qw_decoder_new();

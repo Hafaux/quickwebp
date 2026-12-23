@@ -10,7 +10,7 @@ use std::path::Path;
 const SOURCES: &[&str] = &[
     "CMakeLists.txt",
     "cmake",
-    "include/quickwebp/quickwebp.h",
+    "include",
     "platform",
     "bindings/rust/build.rs",
     "src/sources.txt",
@@ -44,6 +44,7 @@ fn main() {
     config.define("CMAKE_INSTALL_LIBDIR", "lib");
     for (name, on) in [
         ("BUILD_SHARED_LIBS", false),
+        ("QUICKWEBP_CORE_ONLY", true),
         ("QUICKWEBP_BUILD_CLI", false),
         ("QUICKWEBP_BUILD_TESTS", false),
         ("QUICKWEBP_INSTALL", true),

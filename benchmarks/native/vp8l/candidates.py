@@ -18,7 +18,7 @@ def build(name, files=None, flags=()):
     with TemporaryDirectory(prefix=name + "-", dir=".work") as tmp:
         folder = Path(tmp)
         edits = dict(files or {})
-        for unit in ("src/vp8l", "src/core", "include/quickwebp"):
+        for unit in ("src/vp8l", "src/core", "include/quickwebp", "include/webp"):
             for path in Path(unit).glob("*.[ch]"):
                 dst = folder / path
                 dst.parent.mkdir(exist_ok=True, parents=True)

@@ -162,6 +162,7 @@ qw_status qw_encoder_encode(qw_encoder *e, const uint8_t *src, int w, int h,
   return save(e, src, w, h, pitch, options, dst, n);
 }
 
+#ifndef QUICKWEBP_WEBP_API
 qw_status qw_encode_rgba(const uint8_t *src, int w, int h, size_t pitch,
                            const qw_encode_options *options,
                            uint8_t **dst, size_t *n) {
@@ -171,6 +172,7 @@ qw_status qw_encode_rgba(const uint8_t *src, int w, int h, size_t pitch,
   qw_workspace_clear(&e.mem);
   return st;
 }
+#endif
 
 #ifndef QUICKWEBP_NO_DECODE
 static void decoder_init(qw_decoder *d) {
@@ -347,6 +349,7 @@ qw_status qw_decoder_decode_alloc(qw_decoder *d, const uint8_t *data,
   return QW_OK;
 }
 
+#ifndef QUICKWEBP_WEBP_API
 qw_status qw_decode_rgba(const uint8_t *data, size_t size, uint8_t **out,
                            int *width, int *height) {
   qw_decoder d;
@@ -355,4 +358,5 @@ qw_status qw_decode_rgba(const uint8_t *data, size_t size, uint8_t **out,
   qw_workspace_clear(&d.mem);
   return st;
 }
+#endif
 #endif

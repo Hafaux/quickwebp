@@ -70,16 +70,16 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   endif()
   if(BUILD_SHARED_LIBS AND NOT QUICKWEBP_NO_DECODE AND NOT QUICKWEBP_NO_LOSSY)
     add_executable(unload unload.c)
-    target_link_libraries(unload PRIVATE quickwebp_flags ${CMAKE_DL_LIBS})
+    target_link_libraries(unload PRIVATE quickwebp_codec_flags ${CMAKE_DL_LIBS})
     target_compile_options(unload PRIVATE -UNDEBUG)
     if(CMAKE_C_COMPILER_ID MATCHES "Clang")
       target_compile_options(unload PRIVATE -fno-sanitize=function)
     endif()
-    add_test(NAME unload COMMAND unload $<TARGET_FILE:quickwebp>)
+    add_test(NAME unload COMMAND unload $<TARGET_FILE:${_library}>)
   endif()
 endif()
 
-if(QUICKWEBP_NO_DECODE OR QUICKWEBP_NO_LOSSLESS OR QUICKWEBP_NO_LOSSY)
+if(QUICKWEBP_CORE_ONLY)
   return()
 endif()
 
@@ -96,7 +96,6 @@ foreach(_mode package subdirectory)
     -DWORK=${CMAKE_CURRENT_BINARY_DIR}/${_mode}
     -DCONFIG=$<CONFIG>
     -DSHARED=${BUILD_SHARED_LIBS} -DSERIAL=${QUICKWEBP_NO_THREADS}
-    -DVERSION=${PROJECT_VERSION}
     -DGENERATOR=${CMAKE_GENERATOR}
     -DMAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}
     -DCOMPILER=${CMAKE_C_COMPILER}

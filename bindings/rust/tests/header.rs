@@ -4,7 +4,10 @@ use std::collections::BTreeSet;
 
 use quickwebp_sys::*;
 
-const HEADER: &str = include_str!("../../../include/quickwebp/quickwebp.h");
+const HEADER: &str = concat!(
+    include_str!("../../../include/webp/quickwebp.h"),
+    include_str!("../../../include/quickwebp/quickwebp.h")
+);
 const BINDINGS: &str = include_str!("../lib.rs");
 
 /// Collects each identifier that directly follows `before` and precedes `after`.

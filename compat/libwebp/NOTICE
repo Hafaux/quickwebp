@@ -3,8 +3,9 @@ QuickWebP libwebp interface
 This library is an independent implementation on top of QuickWebP. It contains
 no code of the libwebp encoder, decoder or utilities.
 
-The declarations in include/webp (names, types, constants, structure layouts
-and the short inline functions of the public headers) reproduce the interface
+The declarations in webp/encode.h, webp/decode.h and webp/types.h
+(names, types, constants, structure layouts and short inline functions)
+reproduce the interface
 of libwebp 1.6.0, so that existing programs compile and link unchanged. Their
 license follows. The rest of this directory is covered by the LICENSE of
 QuickWebP. This project is not affiliated with or endorsed by Google.

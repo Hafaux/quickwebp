@@ -21,8 +21,7 @@ if(MODE STREQUAL "package")
     --prefix "${WORK}/staged")
   # The package has to work from any location.
   file(RENAME "${WORK}/staged" "${WORK}/prefix")
-  list(APPEND args "-DCMAKE_PREFIX_PATH=${WORK}/prefix"
-    "-DEXPECTED_VERSION=${VERSION}")
+  list(APPEND args "-DCMAKE_PREFIX_PATH=${WORK}/prefix")
 else()
   list(APPEND args "-DQUICKWEBP_SOURCE=${ROOT}" -DQUICKWEBP_LTO=OFF)
   if(SIMDE)

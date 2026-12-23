@@ -22,12 +22,17 @@ def package(prefix: Path, png: Path, platform: str, dest: Path) -> Path:
     suffix = "dylib" if platform.startswith("Mac-") else "so"
     expected = [
         "bin/quickwebp",
-        f"lib/libquickwebp.{suffix}",
-        "include/quickwebp/quickwebp.h",
-        "lib/cmake/QuickWebP/QuickWebPConfig.cmake",
-        "lib/cmake/QuickWebP/QuickWebPConfigVersion.cmake",
-        "lib/cmake/QuickWebP/QuickWebPTargets.cmake",
-        "lib/cmake/QuickWebP/QuickWebPTargets-release.cmake",
+        f"lib/libwebp.{suffix}",
+        "include/webp/quickwebp.h",
+        "include/webp/encode.h",
+        "include/webp/decode.h",
+        "include/webp/types.h",
+        "lib/pkgconfig/libwebp.pc",
+        "share/doc/QuickWebP/libwebp-NOTICE",
+        "lib/cmake/WebP/WebPConfig.cmake",
+        "lib/cmake/WebP/WebPConfigVersion.cmake",
+        "lib/cmake/WebP/WebPTargets.cmake",
+        "lib/cmake/WebP/WebPTargets-release.cmake",
         "share/doc/QuickWebP/NOTICE",
         "share/doc/QuickWebP/LICENSE",
     ]
@@ -36,7 +41,7 @@ def package(prefix: Path, png: Path, platform: str, dest: Path) -> Path:
         if (prefix / "lib/_qw_cpu.so").is_file():
             expected.append("lib/_qw_cpu.so")
             for level in ("v2", "v3"):
-                expected.append(f"lib/glibc-hwcaps/x86-64-{level}/libquickwebp.so")
+                expected.append(f"lib/glibc-hwcaps/x86-64-{level}/libwebp.so")
 
     dest.mkdir(parents=True, exist_ok=True)
     name = f"QuickWebP-{platform}"
@@ -64,18 +69,15 @@ def package(prefix: Path, png: Path, platform: str, dest: Path) -> Path:
             shutil.copyfile(
                 png / "licenses" / notice, root / "share/doc/QuickWebP" / notice
             )
-        shutil.copyfile(ROOT / "bindings/python/quickwebp.py", root / "quickwebp.py")
         for file in (
             "SECURITY.md",
-            "tests/check_buffers.py",
-            "tests/check_codec.py",
+            "tests/cmake/consumer/main.c",
             "tests/check_link.c",
             "tests/native/embedding.c",
             "cli/tests/check_cli.py",
         ):
             (root / file).parent.mkdir(exist_ok=True, parents=True)
             shutil.copyfile(ROOT / file, root / file)
-        (root / "_quickwebp").symlink_to("lib", target_is_directory=True)
         write_guides(root, windows=False)
         (root / "README.md").write_text(
             f"""# QuickWebP for {PLATFORMS[platform]}
@@ -96,20 +98,11 @@ See [command options](CLI.md) for formats, quality, effort and limits.
 ## C and CMake
 
 Point `CMAKE_PREFIX_PATH` at this directory and use
-`find_package(QuickWebP CONFIG REQUIRED)`. Link `QuickWebP::quickwebp`. See
-[the example](tests/check_link.c) and the [header](include/quickwebp/quickwebp.h).
+`find_package(WebP CONFIG REQUIRED)`. Link `WebP::webp`.
+See [the example](tests/cmake/consumer/main.c) and [headers](include/webp).
+Use a separate prefix to avoid overwriting a system libwebp.
 
-## Python
-
-Run the included checks from this directory with Python 3.10 or later.
-They require no extra packages. To install QuickWebP in a virtual environment,
-download the separate Python package for your system.
-
-```sh
-python3 tests/check_codec.py
-python3 tests/check_buffers.py
-python3 cli/tests/check_cli.py bin/quickwebp
-```
+Python users can install the separate QuickWebP Python package.
 
 See the [codec guide](CODEC.md) for the full API.
 

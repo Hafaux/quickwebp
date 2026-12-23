@@ -24,11 +24,11 @@ On x86-64, set `SIMDE_ROOT` to the directory containing `simde/arm/neon.h` or in
 Set `CMAKE_PREFIX_PATH` to the install prefix. The same target is available through `add_subdirectory(path/to/quickwebp)`.
 
 ```cmake
-find_package(QuickWebP CONFIG REQUIRED)
-target_link_libraries(app PRIVATE QuickWebP::quickwebp)
+find_package(WebP 1.6 CONFIG REQUIRED)
+target_link_libraries(app PRIVATE WebP::webp)
 ```
 
-Include `<quickwebp/quickwebp.h>`. The CMake target also supports `<quickwebp.h>`.
+Include `<webp/encode.h>` or `<webp/decode.h>`. The same library provides [context extensions](../include/webp/quickwebp.h) in `<webp/quickwebp.h>`. With pkg-config, point `PKG_CONFIG_PATH` at the installed `lib/pkgconfig` directory and run `pkg-config --cflags --libs libwebp`. Use a separate prefix to avoid replacing another libwebp installation.
 
 ## Static embedding
 
@@ -43,13 +43,14 @@ cmake --build build-static --parallel
 cmake --install build-static --prefix "$PWD/install-static"
 ```
 
-This retains compressed alpha and header inspection. For a self-contained Linux executable, build against musl and pass `-static` when linking the application. For a custom build, [src/sources.txt](../src/sources.txt) is the core compiler response file. [QuickWebPSources.cmake](../cmake/QuickWebPSources.cmake) handles feature exclusions and x86 dispatch.
+Reduced builds omit the standard interface and provide only the core codec as `QuickWebP::quickwebp`. Include `<webp/quickwebp.h>` for context functions. The example retains compressed alpha and header inspection. For a self-contained Linux executable, build against musl and pass `-static` when linking the application. For a custom build, [src/sources.txt](../src/sources.txt) is the core compiler response file. [QuickWebPSources.cmake](../cmake/QuickWebPSources.cmake) handles feature exclusions and x86 dispatch.
 
 ## Options
 
 | Option | Default | Effect |
 | --- | --- | --- |
 | `BUILD_SHARED_LIBS` | ON | OFF builds static archives |
+| `QUICKWEBP_CORE_ONLY` | OFF | Build the core for bindings. Automatic when a codec or decoder is omitted |
 | `QUICKWEBP_NO_THREADS` | OFF | Compile out the worker pool |
 | `QUICKWEBP_NO_DECODE` | OFF | Omit decoding and the CLI |
 | `QUICKWEBP_NO_LOSSLESS`, `QUICKWEBP_NO_LOSSY` | OFF | Remove one image format |

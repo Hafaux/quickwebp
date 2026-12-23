@@ -30,7 +30,6 @@ static int decode_plain(const uint8_t *data, size_t size, const qwc_file *f,
   uint8_t *rgba = direct ? b->rgba : malloc(stride * h);
   qw_decoder_set_threads(d, o && o->use_threads ? 0 : 1);
   qw_decoder_set_limits(d, SIZE_MAX, SIZE_MAX, SIZE_MAX);
-  qw_decoder_set_cache_limit(d, 0);
   const int ok = rgba && !qw_decoder_decode(d, data, size, rgba, w, h, stride);
   qw_decoder_free(d);
   if (ok) {

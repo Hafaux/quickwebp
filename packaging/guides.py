@@ -7,9 +7,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def write_guides(root: Path, *, windows: bool) -> None:
-    header = "quickwebp.h" if windows else "include/quickwebp/quickwebp.h"
     destinations = {
-        "quickwebp.h": header,
+        "quickwebp.h": "include/webp/quickwebp.h",
         "check_link.c": "check_link.c" if windows else "tests/check_link.c",
         "embedding.c": "embedding.c" if windows else "tests/native/embedding.c",
         "SECURITY.md": "SECURITY.md",
@@ -27,8 +26,6 @@ def write_guides(root: Path, *, windows: bool) -> None:
 
     def render(path, end=None):
         text = (ROOT / path).read_text(encoding="utf-8")
-        if windows:
-            text = text.replace("QuickWebP::quickwebp", "libquickwebp.dll.a")
         if end:
             text = text.partition(end)[0]
         return re.sub(r"\[([^\]\n]+)\]\(([^ )\n]+)\)", link, text).rstrip() + "\n"

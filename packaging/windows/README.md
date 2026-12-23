@@ -10,7 +10,7 @@ Extract the complete ZIP. Use [trusted still images](../../SECURITY.md). Run the
 
 The [CLI](../../cli/README.md) lists all formats.
 
-Python 3.10+ uses `_qw_cpu.dll` to select a compatible DLL from the root, `ssse3` or `avx2`. Keep the three folders together. The root executables use the baseline build. For C, include `quickwebp.h` and link `libquickwebp.dll.a` with MinGW. For MSVC applications, build with ClangCL.
+Python 3.10+ uses `_qw_cpu.dll` to select a compatible DLL from the root, `ssse3` or `avx2`. Keep the three folders together. The root executables use the baseline build. For C, include `<webp/encode.h>` or `<webp/decode.h>` from `include`, link `lib/libwebp.dll.a` with MinGW and deploy `bin/libwebp.dll`. The C DLL selects SIMD kernels at runtime. For MSVC applications, build with ClangCL.
 
 ## Check the archive
 
@@ -24,7 +24,7 @@ python check_cli.py .\quickwebp.exe
 
 ## Rebuild from source
 
-Set `MINGW_ROOT` to the extracted [LLVM-MinGW toolchain](https://github.com/mstorsjo/llvm-mingw/releases) and `SIMDE_ROOT` to a clean Git checkout of SIMDe 0.8.4. Use Python 3.12+ from the repository root.
+Set `MINGW_ROOT` to the extracted [LLVM-MinGW toolchain](https://github.com/mstorsjo/llvm-mingw/releases) and `SIMDE_ROOT` to a clean Git checkout of SIMDe 0.8.4. Install CMake 3.21+ and Ninja. Use Python 3.12+ from the repository root.
 
 ```sh
 python3 packaging/png_deps.py --windows --prefix .work/png-win

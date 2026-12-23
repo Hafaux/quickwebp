@@ -58,7 +58,9 @@ static void check(qw_encoder *enc, qw_encode_options options, const uint8_t *sou
   qw_free(copy);
 #ifndef QUICKWEBP_NO_DECODE
   uint8_t *out;
-  assert(!qw_decode_rgba(p, n, &out, &w, &h));
+  qw_decoder *decoder = qw_decoder_new();
+  assert(decoder && !qw_decoder_decode_alloc(decoder, p, n, &out, &w, &h));
+  qw_decoder_free(decoder);
   for (int y = 0; y < H; ++y) {
     for (int x = 0; x < W; ++x) {
       const uint8_t *a = expected + y * PITCH + 4 * x;

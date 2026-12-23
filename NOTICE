@@ -18,3 +18,7 @@ The x86-64 build uses SIMDe headers. The pinned revision is
 built with SIMDe include its license. PNG support in the optional CLI
 uses libpng and zlib. Packages bundling these libraries include their
 respective license notices.
+
+The standard C declarations in include/webp/encode.h, decode.h and
+types.h reproduce the libwebp 1.6 interface. See compat/libwebp/NOTICE
+in the source tree or libwebp-NOTICE in installations with these headers.

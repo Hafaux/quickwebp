@@ -1,5 +1,6 @@
 /* A host can close the library while pool threads are idle, as with a plugin.
  * The worker threads must still have valid code to return to. */
+#include "quickwebp.h"
 #include <assert.h>
 #include <dlfcn.h>
 #include <stdint.h>
@@ -17,22 +18,20 @@ int main(int argc, char** argv) {
     void* lib = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
     if (!lib) fprintf(stderr, "%s\n", dlerror());
     assert(lib);
-    void* (*create)(int) = (void* (*)(int))dlsym(lib, "qw_create");
-    void (*destroy)(void*) = (void (*)(void*))dlsym(lib, "qw_destroy");
-    size_t (*encode)(void*, int, const uint8_t*, int, int, uint8_t**) =
-        (size_t(*)(void*, int, const uint8_t*, int, int, uint8_t**))dlsym(
-            lib, "qw_encode_image");
-    void (*release)(int, uint8_t*) =
-        (void (*)(int, uint8_t*))dlsym(lib, "qw_release_image");
+    qw_encoder *(*create)(void) = dlsym(lib, "qw_encoder_new");
+    void (*destroy)(qw_encoder *) = dlsym(lib, "qw_encoder_free");
+    qw_status (*encode)(qw_encoder *, const uint8_t *, int, int, size_t,
+                        const qw_encode_options *, uint8_t **, size_t *) =
+        dlsym(lib, "qw_encoder_encode");
+    void (*release)(void *) = dlsym(lib, "qw_free");
     assert(create && destroy && encode && release);
-    /* Internal functions stay private. libwebp may be loaded as well. */
-    assert(!dlsym(lib, "create") && !dlsym(lib, "destroy"));
-    assert(!dlsym(lib, "WebPEncode") && !dlsym(lib, "qw_platform_apply_f") &&
-           !dlsym(lib, "_Block_copy"));
-    void* codec = create(8);
-    uint8_t* out = NULL;
-    assert(codec && encode(codec, 256 + 75, rgba, SIDE, SIDE, &out));
-    release(256 + 75, out);
+    assert(!dlsym(lib, "qw_platform_apply_f") && !dlsym(lib, "_Block_copy"));
+    qw_encoder *codec = create();
+    uint8_t *out = NULL;
+    size_t bytes = 0;
+    assert(codec && !encode(codec, rgba, SIDE, SIDE, SIDE * 4, NULL, &out, &bytes));
+    assert(bytes);
+    release(out);
     destroy(codec);
     assert(!dlclose(lib));
     usleep(20000);

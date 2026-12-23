@@ -477,63 +477,83 @@ int WebPEncode(const WebPConfig *config, WebPPicture *p) {
   return error ? qwc_fail(p, error) : 1;
 }
 
-typedef int Import(WebPPicture *, const uint8_t *, int);
-
-static size_t encode(const uint8_t *pixels, int width, int height, int stride, Import *import,
-                     float quality, int lossless, uint8_t **output) {
-  WebPConfig config;
-  WebPPicture p;
-  WebPMemoryWriter out;
+/* Simple calls use the same compact preset as method 4. Borrow RGBA
+ * whenever possible. Other layouts need one conversion, including bottom-up
+ * images whose stride cannot be represented by the core's size_t pitch. */
+static size_t encode(const uint8_t *pixels, int width, int height, int stride,
+                     int channels, int blue_first, float quality, int lossless,
+                     uint8_t **output) {
   if (!output) return 0;
   *output = NULL;
-  if (!WebPConfigPreset(&config, WEBP_PRESET_DEFAULT, quality) || !WebPPictureInit(&p)) return 0;
-  config.lossless = p.use_argb = lossless;
-  p.width = width;
-  p.height = height;
-  p.writer = WebPMemoryWrite;
-  p.custom_ptr = &out;
-  WebPMemoryWriterInit(&out);
-  const int ok = import(&p, pixels, stride) && WebPEncode(&config, &p);
-  WebPPictureFree(&p);
-  if (!ok) {
-    WebPMemoryWriterClear(&out);
+  if (!pixels || width < 1 || height < 1 || width > WEBP_MAX_DIMENSION ||
+      height > WEBP_MAX_DIMENSION || !(quality >= 0 && quality <= 100) ||
+      (stride > -channels * width && stride < channels * width))
     return 0;
+  const uint8_t *rgba = pixels;
+  size_t pitch = (size_t)stride;
+  uint8_t *converted = NULL;
+  if (channels != 4 || blue_first || stride < 0) {
+    pitch = 4u * width;
+    converted = malloc(pitch * height);
+    if (!converted) return 0;
+    for (int y = 0; y < height; ++y) {
+      const uint8_t *in = pixels + (ptrdiff_t)y * stride;
+      uint8_t *out = converted + y * pitch;
+      for (int x = 0; x < width; ++x, in += channels, out += 4) {
+        out[0] = in[blue_first ? 2 : 0];
+        out[1] = in[1];
+        out[2] = in[blue_first ? 0 : 2];
+        out[3] = channels == 4 ? in[3] : 255;
+      }
+    }
+    rgba = converted;
   }
-  *output = out.mem;
-  return out.size;
+  qw_workspace workspace;
+  qw_workspace_init(&workspace, 0);
+  size_t bytes = 0;
+  uint8_t *file = NULL;
+  const qw_status status = lossless
+      ? qw_vp8l_write(&workspace, 1, 1, rgba, width, height, pitch, &file, &bytes)
+      : qw_vp8_write(&workspace, 1, 1, rgba, width, height, pitch,
+                     (int)(quality + .5f), NULL, &file, &bytes);
+  qw_workspace_clear(&workspace);
+  free(converted);
+  if (status) return 0;
+  *output = file;
+  return bytes;
 }
 
 enum { LOSSLESS_QUALITY = 70 };
 
 size_t WebPEncodeRGB(const uint8_t *rgb, int width, int height, int stride, float quality,
                      uint8_t **output) {
-  return encode(rgb, width, height, stride, WebPPictureImportRGB, quality, 0, output);
+  return encode(rgb, width, height, stride, 3, 0, quality, 0, output);
 }
 size_t WebPEncodeBGR(const uint8_t *bgr, int width, int height, int stride, float quality,
                      uint8_t **output) {
-  return encode(bgr, width, height, stride, WebPPictureImportBGR, quality, 0, output);
+  return encode(bgr, width, height, stride, 3, 1, quality, 0, output);
 }
 size_t WebPEncodeRGBA(const uint8_t *rgba, int width, int height, int stride, float quality,
                       uint8_t **output) {
-  return encode(rgba, width, height, stride, WebPPictureImportRGBA, quality, 0, output);
+  return encode(rgba, width, height, stride, 4, 0, quality, 0, output);
 }
 size_t WebPEncodeBGRA(const uint8_t *bgra, int width, int height, int stride, float quality,
                       uint8_t **output) {
-  return encode(bgra, width, height, stride, WebPPictureImportBGRA, quality, 0, output);
+  return encode(bgra, width, height, stride, 4, 1, quality, 0, output);
 }
 size_t WebPEncodeLosslessRGB(const uint8_t *rgb, int width, int height, int stride,
                              uint8_t **output) {
-  return encode(rgb, width, height, stride, WebPPictureImportRGB, LOSSLESS_QUALITY, 1, output);
+  return encode(rgb, width, height, stride, 3, 0, LOSSLESS_QUALITY, 1, output);
 }
 size_t WebPEncodeLosslessBGR(const uint8_t *bgr, int width, int height, int stride,
                              uint8_t **output) {
-  return encode(bgr, width, height, stride, WebPPictureImportBGR, LOSSLESS_QUALITY, 1, output);
+  return encode(bgr, width, height, stride, 3, 1, LOSSLESS_QUALITY, 1, output);
 }
 size_t WebPEncodeLosslessRGBA(const uint8_t *rgba, int width, int height, int stride,
                               uint8_t **output) {
-  return encode(rgba, width, height, stride, WebPPictureImportRGBA, LOSSLESS_QUALITY, 1, output);
+  return encode(rgba, width, height, stride, 4, 0, LOSSLESS_QUALITY, 1, output);
 }
 size_t WebPEncodeLosslessBGRA(const uint8_t *bgra, int width, int height, int stride,
                               uint8_t **output) {
-  return encode(bgra, width, height, stride, WebPPictureImportBGRA, LOSSLESS_QUALITY, 1, output);
+  return encode(bgra, width, height, stride, 4, 1, LOSSLESS_QUALITY, 1, output);
 }

@@ -32,6 +32,7 @@ RUNTIME = [
         for p in sorted(Path(tree).rglob("*.[ch]"))
     ),
     Path("include/quickwebp/quickwebp.h"),
+    Path("include/webp/quickwebp.h"),
     Path("src/sources.txt"),
     Path("platform/windows/quickwebp.def"),
     Path("bindings/python/bridge.c"),

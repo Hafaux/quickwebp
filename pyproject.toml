@@ -4,7 +4,7 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "quickwebp"
-version = "0.5.1"
+version = "0.6.0"
 description = "Lossless and lossy WebP encoding and decoding for RGBA buffers"
 requires-python = ">=3.10"
 readme = "bindings/python/README.md"
@@ -25,7 +25,7 @@ sdist.include = [
   "pyproject.toml", "CMakeLists.txt", "LICENSE", "NOTICE", "SECURITY.md",
   "bindings/python/CMakeLists.txt", "bindings/python/README.md",
   "bindings/python/quickwebp.py", "bindings/python/bridge.c",
-  "cmake/*.cmake", "cmake/*.cmake.in", "include/quickwebp/*.h",
+  "cmake/*.cmake", "cmake/*.cmake.in", "include/quickwebp/*.h", "include/webp/quickwebp.h",
   "platform/**/*.c", "platform/**/*.h", "platform/windows/quickwebp.def",
   "src/sources.txt", "src/**/*.c", "src/**/*.h",
   "tests/check_buffers.py",

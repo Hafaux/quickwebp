@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+import os
 import shutil
 import subprocess
 import sys
@@ -19,6 +20,7 @@ def distribute(variants, dest, compare):
     target = dest / (name + ".zip")
     with tempfile.TemporaryDirectory(dir=dest) as scratch:
         package = Path(scratch) / name
+        shutil.copytree(variants / "sdk", package)
         for isa in ("sse2", "ssse3", "avx2"):
             src = variants / isa
             out = package if isa == "sse2" else package / isa
@@ -30,7 +32,6 @@ def distribute(variants, dest, compare):
                 "boundaries.exe",
                 "check-link.exe",
                 "embedding.exe",
-                "libquickwebp.dll.a",
             ]
             if compare:
                 selected.append("compare.dll")
@@ -39,7 +40,6 @@ def distribute(variants, dest, compare):
                     "quickwebp.py",
                     "_qw_cpu.dll",
                     "README.md",
-                    "quickwebp.h",
                     "check.py",
                     "check_buffers.py",
                     "check_cli.py",
@@ -121,6 +121,28 @@ def build(opts, variants):
             ],
             check=True,
         )
+    # One dispatching public DLL. The ISA-specific DLLs serve Python and
+    # the bundled tools and keep their private adapters separate.
+    env = os.environ.copy()
+    if env.get("MINGW_ROOT"):
+        env["PATH"] = str(Path(env["MINGW_ROOT"]) / "bin") + os.pathsep + env["PATH"]
+    build_dir = variants / "build-sdk"
+    subprocess.run(
+        [
+            "cmake", "-G", "Ninja", "-S", PROJECT, "-B", build_dir,
+            "-DCMAKE_SYSTEM_NAME=Windows",
+            "-DCMAKE_C_COMPILER=x86_64-w64-mingw32-clang",
+            "-DCMAKE_RC_COMPILER=x86_64-w64-mingw32-windres",
+            "-DQUICKWEBP_BUILD_CLI=OFF", "-DQUICKWEBP_BUILD_TESTS=OFF",
+            "-DCMAKE_BUILD_TYPE=Release",
+        ],
+        env=env, check=True,
+    )
+    subprocess.run(["cmake", "--build", build_dir], env=env, check=True)
+    subprocess.run(
+        ["cmake", "--install", build_dir, "--prefix", variants / "sdk"],
+        env=env, check=True,
+    )
     distribute(variants, opts.dest, False)
     if opts.compare:
         distribute(variants, opts.dest, True)

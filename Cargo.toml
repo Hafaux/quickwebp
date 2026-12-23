@@ -1,6 +1,6 @@
 [package]
 name = "quickwebp-sys"
-version = "0.5.1"
+version = "0.6.0"
 edition = "2021"
 rust-version = "1.81"
 description = "QuickWebP still-image codec with C bindings and safe Rust buffer APIs"
@@ -20,7 +20,8 @@ include = [
   "/cmake/*.cmake.in",
   "/bindings/rust/README.md",
   "/bindings/rust/**/*.rs",
-  "/include/quickwebp/quickwebp.h",
+  "/include/quickwebp/*.h",
+  "/include/webp/quickwebp.h",
   "/platform/**/*.c",
   "/platform/**/*.h",
   "/platform/windows/quickwebp.def",

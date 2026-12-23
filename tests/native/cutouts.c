@@ -44,7 +44,9 @@ static void square(qw_encoder *e, int left, int top, const uint8_t rgb[3],
   }
   int w, h;
   uint8_t *pixels;
-  assert(!qw_decode_rgba(data, size, &pixels, &w, &h));
+  qw_decoder *decoder = qw_decoder_new();
+  assert(decoder && !qw_decoder_decode_alloc(decoder, data, size, &pixels, &w, &h));
+  qw_decoder_free(decoder);
   assert(w == W && h == H);
   for (int i = 0; i < N; i += 4) {
     assert(pixels[i + 3] == src[i + 3]);

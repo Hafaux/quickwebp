@@ -1,8 +1,8 @@
 # Encoding and decoding
 
-Use straight RGBA8 in row order. By default, the encoder uses lossy 4:2:0 color at quality 75 and preserves alpha. Quality ranges from 0 to 100. Set `lossless` to preserve all four channels, including colors behind zero alpha. Lossless ignores quality. Effort 0 is fastest, 1 spends more time compressing and 2 enables additional lossless search.
+The CLI, language bindings and QuickWebP contexts use straight RGBA8 in row order. By default, the encoder uses lossy 4:2:0 color at quality 75 and preserves alpha. Quality ranges from 0 to 100. Set `lossless` to preserve all four channels, including colors behind zero alpha. Lossless ignores quality. Effort 0 is fastest, 1 spends more time compressing and 2 enables additional lossless search.
 
-Keep one codec per calling thread. Set `threads=1` if your application already distributes images across workers. The default `threads=0` chooses up to 16 tasks per call.
+For these APIs, keep one codec per calling thread. Set `threads=1` if your application already distributes images across workers. The default `threads=0` chooses up to 16 tasks per call.
 
 ## Python API
 
@@ -49,21 +49,28 @@ For lossy WebP, pass `alpha_levels=64` to round alpha to 64 evenly spaced values
 
 ## C API
 
-Include [quickwebp.h](../include/quickwebp/quickwebp.h) and link `QuickWebP::quickwebp`. Strides are in bytes. Check `qw_status_str(status)` on failure. Free library-allocated output with `qw_free`. The [C example](../tests/check_link.c) checks lossless RGBA and exact alpha at both lossy effort settings.
+Link `WebP::webp`. The simple encoders use one worker and effort 1. Strides are in bytes. Use `WebPEncodeLosslessRGBA` for exact RGBA. For advanced settings use `WebPConfig`, `WebPPicture` and `WebPEncode`. See [method mapping and differences](../compat/libwebp/README.md).
 
 ```c
-qw_encode_options options = QW_ENCODE_OPTIONS_INIT;
-options.quality = 85;
-options.effort = 1;
-uint8_t *webp = NULL;
-size_t bytes = 0;
-qw_status result = qw_encode_rgba(rgba, width, height, stride,
-                                  &options, &webp, &bytes);
-if (result == QW_OK) {
-    /* Use the encoded bytes here. */
-    qw_free(webp);
+#include <webp/encode.h>
+#include <webp/decode.h>
+
+uint8_t *file = NULL;
+size_t size = WebPEncodeRGBA(rgba, width, height, stride, 85, &file);
+if (size) {
+    int w, h;
+    uint8_t *pixels = WebPDecodeRGBA(file, size, &w, &h);
+    if (pixels) {
+        /* Use w × h straight RGBA pixels. */
+        WebPFree(pixels);
+    }
+    WebPFree(file);
 }
 ```
+
+### Context extensions
+
+Include [`<webp/quickwebp.h>`](../include/webp/quickwebp.h) for reusable workspaces, effort 0, explicit worker counts and memory limits. See the [context example](../tests/check_link.c). Check `qw_status_str(status)` on failure and free allocated results with `qw_free`.
 
 - For repeated calls, use `qw_encoder_new` and `qw_decoder_new` and release both contexts when finished.
 - `qw_encoder_encode_to` calls your reserve callback once the final size is known. Return writable storage or `NULL` to decline. Keep it valid through the call and avoid reentering the encoder. See [embedding.c](../tests/native/embedding.c).
@@ -71,4 +78,4 @@ if (result == QW_OK) {
 
 ## Resource limits
 
-The default decoder allows 32 million pixels, 256 MiB of compressed input and 512 MiB of workspace. Configure `qw_decoder_set_limits` in C, or `max_pixels` per decode and `max_input_bytes` and `max_workspace_bytes` on the Python codec. `cache_limit=0` disables idle buffer retention. See [memory and input limits](../SECURITY.md#input-and-memory-model).
+The standard WebP functions have no QuickWebP context limits. The context decoder defaults to 32 million pixels, 256 MiB of compressed input and 512 MiB of workspace. Configure `qw_decoder_set_limits` in C, or `max_pixels` per decode and `max_input_bytes` and `max_workspace_bytes` on the Python codec. `cache_limit=0` disables idle buffer retention. See [memory and input limits](../SECURITY.md#input-and-memory-model).

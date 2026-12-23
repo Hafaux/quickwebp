@@ -69,27 +69,27 @@ static void limits(qw_decoder* dec, const uint8_t* file, size_t size,
 }
 
 int main(void) {
+  qw_encoder* enc = qw_encoder_new();
+  qw_decoder* dec = qw_decoder_new();
+  assert(enc && dec);
   /* No output allocation for a large image, even with just a VP8L header. */
   const uint8_t huge[] = {0x2f, 0xff, 0xff, 0xff, 0x0f};
   uint8_t *one = NULL, *fresh = NULL, *fast = NULL;
   size_t n, count, bytes;
-  assert(qw_decode_rgba(huge, sizeof(huge), &one, NULL, NULL) == QW_ERR_LIMIT);
+  assert(qw_decoder_decode_alloc(dec, huge, sizeof(huge), &one, NULL, NULL) == QW_ERR_LIMIT);
   assert(!one);
   /* Only a still-image decoder is provided. */
   const uint8_t animation[] = "RIFF\x1e\0\0\0WEBPVP8X\x0a\0\0\0"
                               "\x02\0\0\0\0\0\0\0\0\0ANIM\0\0\0\0";
-  assert(qw_decode_rgba(animation, sizeof(animation) - 1, &one, NULL, NULL)
+  assert(qw_decoder_decode_alloc(dec, animation, sizeof(animation) - 1, &one, NULL, NULL)
          == QW_ERR_UNSUPPORTED);
   assert(!one);
-  qw_encoder* enc = qw_encoder_new();
-  qw_decoder* dec = qw_decoder_new();
-  assert(enc && dec);
   qw_encode_options options = QW_ENCODE_OPTIONS_INIT;
   assert(qw_encoder_set_threads(enc, QW_MAX_WORKERS + 1) == QW_ERR_INVALID_ARG);
   assert(qw_decoder_set_threads(dec, QW_MAX_WORKERS + 1) == QW_ERR_INVALID_ARG);
-  assert(qw_encode_rgba(src, W, H, SIZE_MAX, NULL, &one, &n) == QW_ERR_INVALID_ARG);
+  assert(qw_encoder_encode(enc, src, W, H, SIZE_MAX, NULL, &one, &n) == QW_ERR_INVALID_ARG);
   for (int i = 0; i < N * 4; ++i) src[i] = (uint8_t)(i * (i >> 4) + 71 * i);
-  assert(qw_encode_rgba(src, W, H, ROW, NULL, &one, &n) == QW_OK);
+  assert(qw_encoder_encode(enc, src, W, H, ROW, NULL, &one, &n) == QW_OK);
   assert(qw_encoder_encode(enc, src, W, H, ROW, &options, &fresh, &count) == QW_OK);
   assert(qw_encoder_set_threads(enc, 0) == QW_OK);
   assert(qw_encoder_encode(enc, src, W, H, ROW, NULL, &fast, &bytes) == QW_OK);

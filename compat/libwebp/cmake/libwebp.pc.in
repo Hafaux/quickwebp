@@ -4,7 +4,7 @@ includedir=@_pc_INCLUDEDIR@
 
 Name: libwebp
 Description: Library for the WebP graphics format (QuickWebP)
-Version: @PROJECT_VERSION@
+Version: 1.6.0
 Cflags: -I${includedir}
 Libs: -L${libdir} -lwebp
 Libs.private: @_private_libs@
