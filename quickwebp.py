@@ -7,7 +7,7 @@ from sys import implementation, platform, version_info
 from threading import current_thread
 from weakref import finalize
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 DEFAULT_MAX_PIXELS = 32_000_000
 DEFAULT_MAX_INPUT_BYTES = 256 << 20
 DEFAULT_MAX_WORKSPACE_BYTES = 512 << 20
@@ -97,6 +97,19 @@ if _decode_status is not None:
     _decode_status.argtypes = [_ptr, _ptr, _size, _int, _int, _ptr]
 
 
+_encode_status = getattr(_lib, "qw_encode_status", None)
+if _encode_status is not None:
+    _encode_status.restype = _int
+    _encode_status.argtypes = [
+        _ptr, _int, _ptr, _int, _int, _size, _ptr, _int,
+        C.POINTER(_ptr), C.POINTER(_size),
+    ]
+    _lib.qw_session_encoder.restype = _ptr
+    _lib.qw_session_encoder.argtypes = [_ptr]
+    _lib.wll_status_str.restype = C.c_char_p
+    _lib.wll_status_str.argtypes = [_int]
+
+
 def _limit(name, value, minimum=1):
     if type(value) is not int:
         raise TypeError(f"{name} must be an integer")
@@ -184,6 +197,38 @@ def _encode_mode(mode, quality, width, height):
     return int(mode == "compact")
 
 
+def _encode_surface(encoder, level, src, width, height, stride, alpha_lut, alpha_levels):
+    if alpha_lut is not None or alpha_levels is not None:
+        if level < 256:
+            raise ValueError("Alpha mapping requires a lossy mode")
+        if alpha_lut is not None:
+            if alpha_levels is not None:
+                raise ValueError("Specify only one of alpha_lut and alpha_levels")
+            with memoryview(alpha_lut) as view:
+                _validate_view(view)
+                if view.nbytes != 256:
+                    raise ValueError("alpha_lut must contain exactly 256 bytes")
+                alpha_lut = view.tobytes()
+        elif type(alpha_levels) is not int:
+            raise TypeError("alpha_levels must be an integer")
+        elif not 2 <= alpha_levels <= 256:
+            raise ValueError("alpha_levels must be between 2 and 256")
+    out, n = _ptr(), _size()
+    status = _encode_status(
+        encoder, level, src, width, height, stride, alpha_lut, alpha_levels or 0,
+        C.byref(out), C.byref(n),
+    )
+    if status:
+        reason = _lib.wll_status_str(status).decode("ascii")
+        if status == 2:
+            raise MemoryError(reason)
+        raise ValueError(reason)
+    try:
+        return C.string_at(out, n.value)
+    finally:
+        _lib.release_image(level, out)
+
+
 class Codec:
     """One reusable encoder/decoder per caller. Use threads=1 to disable parallel work.
 
@@ -227,6 +272,8 @@ class Codec:
         if not self._ctx:
             raise MemoryError("Could not allocate WebP workspace")
         self._release = finalize(self, _lib.destroy, self._ctx)
+        if _encode_status is not None:
+            self._encoder = _lib.qw_session_encoder(self._ctx)
         if _set_limits is not None and _set_limits(
             self._ctx, max_input_bytes, max_workspace_bytes, cache_limit
         ):
@@ -252,16 +299,19 @@ class Codec:
         self.close()
 
     def encode(
-        self, rgba, width: int, height: int, *, mode: str = "fast", quality=None
+        self, rgba, width: int, height: int, *, mode: str = "fast", quality=None,
+        alpha_lut=None, alpha_levels=None,
     ) -> bytes:
         """Encode a contiguous buffer of packed, unpremultiplied RGBA bytes.
 
         Keep the source unchanged until this call returns.
 
         Fast and compact preserve all bytes. Lossy and lossy-compact take
-        integer quality 0..100 (default 75), preserve alpha and can change RGB
+        integer quality 0..100 (default 75), preserve alpha by default and can change RGB
         even at quality 100. Lossy-compact spends slightly more time on
         prediction and rate-distortion quantization for smaller files.
+        Map lossy alpha for this call with a 256-byte alpha_lut or with
+        alpha_levels from 2 to 256. Both options apply even at quality 100.
         """
         self._check()
         if type(width) is not int or type(height) is not int:
@@ -271,13 +321,19 @@ class Codec:
         level = _encode_mode(mode, quality, width, height)
         needed = width * height * 4
         if type(rgba) is bytes:
-            return self._encode(rgba, len(rgba), width, height, level)
+            return self._encode(rgba, len(rgba), width, height, level, alpha_lut, alpha_levels)
         with _read_buffer(rgba, needed) as (src, size):
-            return self._encode(src, size, width, height, level)
+            return self._encode(src, size, width, height, level, alpha_lut, alpha_levels)
 
-    def _encode(self, src, size, width, height, level):
+    def _encode(self, src, size, width, height, level, alpha_lut, alpha_levels):
         if size != width * height * 4:
             raise ValueError("Invalid RGBA byte count")
+        if _encode_status is not None:
+            return _encode_surface(
+                self._encoder, level, src, width, height, width * 4, alpha_lut, alpha_levels
+            )
+        if alpha_lut is not None or alpha_levels is not None:
+            raise RuntimeError("Rebuild the native library to configure alpha")
         out = _ptr()
         n = _lib.encode_image(self._ctx, level, src, width, height, C.byref(out))
         if not n:

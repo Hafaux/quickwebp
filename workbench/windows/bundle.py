@@ -30,7 +30,7 @@ def distribute(variants, dest, compare):
                 "quicksprites.dll",
                 "boundaries.exe",
                 "check-link.exe",
-                "masks.exe",
+                "embedding.exe",
                 "libquickwebp.dll.a",
                 "libquicksprites.dll.a",
             ]
@@ -57,8 +57,6 @@ def distribute(variants, dest, compare):
                     "check_link.c",
                     "LICENSE",
                     "NOTICE",
-                    "libwebp-PATENTS.txt",
-                    "libwebp-AUTHORS.txt",
                     *[
                         p.name
                         for p in src.iterdir()

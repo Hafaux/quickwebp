@@ -1,0 +1,72 @@
+[package]
+name = "quickwebp-sys"
+version = "0.5.0"
+edition = "2021"
+rust-version = "1.81"
+description = "Raw bindings to the QuickWebP still-image codec, built from source"
+license = "Apache-2.0"
+repository = "https://github.com/Hafaux/quickwebp"
+readme = "rust/README.md"
+keywords = ["webp", "image", "encoder", "decoder", "ffi"]
+categories = ["external-ffi-bindings", "multimedia::images"]
+links = "quickwebp"
+build = "rust/build.rs"
+include = [
+  "/CMakeLists.txt",
+  "/LICENSE",
+  "/NOTICE",
+  "/SECURITY.md",
+  "/cmake/**",
+  "/native/api.c",
+  "/native/frame.[ch]",
+  "/native/mem.[ch]",
+  "/native/parallel.h",
+  "/native/sources.txt",
+  "/native/wll.h",
+  "/platform/**",
+  "/rust/**",
+  "/vp8/**",
+  "/vp8l/**",
+  "!.DS_Store",
+]
+
+[lib]
+path = "rust/lib.rs"
+
+[features]
+default = ["alloc", "decode", "lossless", "lossy", "threads", "x86-dispatch"]
+alloc = []
+decode = []
+lossless = []
+lossy = []
+threads = []
+# Choose SSE4.1 or AVX2 code at run time on x86-64.
+x86-dispatch = []
+# Let CMake clone the pinned SIMDe revision if an x86-64 build finds none.
+fetch-simde = []
+
+[build-dependencies]
+cmake = "0.1.54"
+
+[[example]]
+name = "encode"
+path = "rust/examples/encode.rs"
+required-features = ["alloc"]
+
+[[test]]
+name = "encoder"
+path = "rust/tests/encoder.rs"
+required-features = ["alloc", "lossy"]
+
+[[test]]
+name = "codec"
+path = "rust/tests/codec.rs"
+required-features = ["decode", "lossless", "lossy"]
+
+[[test]]
+name = "features"
+path = "rust/tests/features.rs"
+
+[[test]]
+name = "header"
+path = "rust/tests/header.rs"

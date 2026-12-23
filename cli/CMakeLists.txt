@@ -15,7 +15,9 @@ set_target_properties(quickwebp_cli PROPERTIES
 target_link_libraries(quickwebp_cli PRIVATE QuickWebP::quickwebp)
 if(WIN32)
   target_sources(quickwebp_cli PRIVATE windows.c)
-  target_link_options(quickwebp_cli PRIVATE -municode)
+  if(MINGW)
+    target_link_options(quickwebp_cli PRIVATE -municode)
+  endif()
 endif()
 if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
   target_compile_options(quickwebp_cli PRIVATE -Wall -Wextra)
@@ -60,10 +62,19 @@ if(QUICKWEBP_BUILD_TESTS)
   enable_testing()
   find_package(Python3 COMPONENTS Interpreter QUIET)
   if(Python3_Interpreter_FOUND)
+    set(_cli_tests "")
+    if(QUICKWEBP_NO_LOSSLESS)
+      set(_cli_tests CliTest.test_lossy_modes_keep_alpha CliTest.test_help
+        CliTest.test_available_modes)
+    elseif(QUICKWEBP_NO_LOSSY)
+      set(_cli_tests CliTest.test_lossless_modes_keep_every_byte CliTest.test_help
+        CliTest.test_available_modes CliTest.test_netpbm_input CliTest.test_netpbm_output
+        CliTest.test_bad_images CliTest.test_bad_webp CliTest.test_png_round_trip)
+    endif()
     add_test(NAME quickwebp_cli
       COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_cli.py"
-        "$<TARGET_FILE:quickwebp_cli>")
+        "$<TARGET_FILE:quickwebp_cli>" ${_cli_tests})
     if(WIN32)
       set_property(TEST quickwebp_cli PROPERTY
         ENVIRONMENT_MODIFICATION

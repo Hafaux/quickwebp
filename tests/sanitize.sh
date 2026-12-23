@@ -2,29 +2,37 @@
 set -eu
 cd "$(dirname "$0")/.."
 . ./toolchain.sh
-mkdir -p .work
-clang -mcpu=native -O3 -Wall -Wextra -Werror -Wno-unused-function -fblocks -std=c11 -Inative \
-  tests/native/masks.c -o .work/masks
-.work/masks
-set --
+. ./tests/codec-stages.sh
+base=.work/lossless-sanitizers
+mkdir -p "$base"
 fixtures=
 if [ -f .work/corpus/kodak/index.json ] && [ -f .cache/stock.dylib ]; then
   "${PYTHON:-python3}" workbench/reference_paths.py
   fixtures=.work/reference-streams.txt
 fi
-if [ -f .cache/ref/libwebp.a ]; then
-  set -- -DWITH_REFERENCE -I.cache/libwebp-1.6.0/src .cache/ref/libwebp.a .cache/ref/libsharpyuv.a
-fi
-clang -mcpu=native -g -O2 -Wall -Wextra -Werror -fblocks -std=c11 -Inative \
-  -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer \
-  tests/native/boundaries.c native/*.c "$@" -o .work/boundaries
-.work/boundaries $fixtures
-clang -mcpu=native -g -O2 -Wall -Wextra -Werror -fblocks -std=c11 -Inative \
-  -fsanitize=thread -fno-omit-frame-pointer tests/native/boundaries.c native/*.c -o .work/concurrency
-TSAN_OPTIONS=halt_on_error=1 .work/concurrency $fixtures
+compile() {
+  clang -mcpu=native -g -O2 -std=c11 -Wall -Wextra -Werror -ffp-contract=off \
+    -I. -Inative -D_DARWIN_C_SOURCE -fsanitize="$sanitizer" \
+    -fno-sanitize-recover=all -fno-omit-frame-pointer "$@"
+}
+check_stage() {
+  stage=$1
+  shift
+  program="$base/check-$stage-$sanitizer"
+  compile "tests/native/$stage.c" "$@" -o "$program"
+  TSAN_OPTIONS=halt_on_error=1 "$program"
+}
 for sanitizer in address,undefined thread; do
-  clang -mcpu=native -g -O2 -Wall -Wextra -Werror -fblocks -std=c11 -Inative \
-    -fsanitize="$sanitizer" -fno-sanitize-recover=all -fno-omit-frame-pointer \
-    tests/native/band_checks.c native/*.c -o ".work/bands-$sanitizer"
-  TSAN_OPTIONS=halt_on_error=1 ".work/bands-$sanitizer"
+  check_vp8l_stages
+  name="libquick-${sanitizer%%,*}.dylib"
+  compile -DNDEBUG -dynamiclib "-Wl,-install_name,@rpath/$name" \
+    @native/sources.txt -o "$base/$name"
+  set -- "$base/$name" -Wl,-rpath,@loader_path
+  check_stage band_checks "$@"
+  if [ -f .cache/ref/libwebp.a ] && [ -f .cache/ref/libsharpyuv.a ]; then
+    set -- "$@" -DWITH_REFERENCE -I.cache/libwebp-1.6.0/src \
+      .cache/ref/libwebp.a .cache/ref/libsharpyuv.a
+  fi
+  compile tests/native/boundaries.c "$@" -o "$base/boundaries-$sanitizer"
+  TSAN_OPTIONS=halt_on_error=1 "$base/boundaries-$sanitizer" $fixtures
 done

@@ -7,94 +7,91 @@ function(_quickwebp_test name)
   set_tests_properties(${name} PROPERTIES TIMEOUT 600)
 endfunction()
 
-# Public headers and exported functions only.
-add_executable(check-link "${_root}/tests/check_link.c")
-add_executable(boundaries "${_root}/tests/native/boundaries.c")
-target_link_libraries(check-link PRIVATE QuickWebP::quickwebp QuickWebP::quicksprites)
-target_link_libraries(boundaries PRIVATE quickwebp_flags QuickWebP::quickwebp)
-# These tests report failures with assert.
-target_compile_options(boundaries PRIVATE -UNDEBUG)
-_quickwebp_test(check-link)
-_quickwebp_test(boundaries)
-add_executable(codec_api "${_root}/tests/native/codec_api.c")
-target_link_libraries(codec_api PRIVATE quickwebp_flags QuickWebP::quickwebp)
-target_compile_options(codec_api PRIVATE -UNDEBUG)
-_quickwebp_test(codec_api)
-add_executable(roundtrip "${_root}/tests/properties/roundtrip.c")
-target_link_libraries(roundtrip PRIVATE quickwebp_flags QuickWebP::quickwebp)
-target_compile_options(roundtrip PRIVATE -UNDEBUG)
-_quickwebp_test(roundtrip)
+# Public API tests use the same definitions as downstream consumers.
+function(_quickwebp_public name source)
+  add_executable(${name} "${_root}/tests/${source}")
+  target_link_libraries(${name} PRIVATE quickwebp_flags QuickWebP::quickwebp)
+  target_compile_options(${name} PRIVATE -UNDEBUG)
+  _quickwebp_test(${name})
+endfunction()
 
-# Internal stages, compiled from the sources with the flags of the codec.
+_quickwebp_public(embedding native/embedding.c)
+if(NOT QUICKWEBP_NO_DECODE AND NOT QUICKWEBP_NO_LOSSY)
+  _quickwebp_public(cutouts native/cutouts.c)
+endif()
+if(NOT QUICKWEBP_NO_DECODE AND NOT QUICKWEBP_NO_LOSSY AND NOT QUICKWEBP_NO_LOSSLESS)
+  _quickwebp_public(boundaries native/boundaries.c)
+  _quickwebp_public(codec_api native/codec_api.c)
+  _quickwebp_public(roundtrip properties/roundtrip.c)
+  if(QUICKWEBP_BUILD_SPRITES)
+    _quickwebp_public(check-link check_link.c)
+    target_link_libraries(check-link PRIVATE QuickWebP::quicksprites)
+  endif()
+endif()
+
+# Direct unit tests use the native single-ISA kernels. The public tests above
+# exercise the CPU dispatch and the actual library that will be installed.
 function(_quickwebp_stage name)
   add_executable(${name} "${_root}/tests/native/${name}.c" ${ARGN} ${_codec_platform})
   target_link_libraries(${name} PRIVATE quickwebp_codec_flags)
-  target_compile_options(${name} PRIVATE -UNDEBUG -ffunction-sections -fdata-sections)
-  # The stages include files with references to parts they do not call.
-  if(APPLE)
-    target_link_options(${name} PRIVATE LINKER:-dead_strip)
-  else()
-    target_link_options(${name} PRIVATE ${_lto} LINKER:--gc-sections)
-  endif()
+  target_compile_options(${name} PRIVATE -UNDEBUG)
   _quickwebp_test(${name})
 endfunction()
-_quickwebp_stage(masks)
-# Source options follow -Wall on the command line.
-set_property(SOURCE "${_root}/tests/native/masks.c" PROPERTY
-  COMPILE_OPTIONS -Wno-unused-function)
-_quickwebp_stage(boolean)
-_quickwebp_stage(gradient)
-_quickwebp_stage(rgba_vp8)
-# PE linkers resolve every reference before they discard unused functions.
-if(NOT WIN32)
-  _quickwebp_stage(coefficients)
-  _quickwebp_stage(import_vp8
-    "${_root}/third_party/libwebp/src/dsp/cpu.c"
-    "${_root}/third_party/libwebp/src/enc/picture_tools_enc.c")
+set(_mem "${_root}/native/mem.c")
+if(NOT QUICKWEBP_NO_LOSSY)
+  _quickwebp_stage(analyze "${_root}/vp8/analyze.c" ${_mem})
+  _quickwebp_stage(convert)
+  _quickwebp_stage(vp8_writer)
+  _quickwebp_stage(vp8_symbols)
+  if(NOT QUICKWEBP_NO_DECODE)
+    _quickwebp_stage(limits "${_root}/vp8/analyze.c" "${_root}/vp8/convert.c"
+      "${_root}/vp8/read.c" "${_root}/native/frame.c" ${_mem})
+    _quickwebp_stage(gradient)
+    _quickwebp_stage(opacity "${_root}/vp8/opacity.c" ${_mem})
+    _quickwebp_stage(vp8_read "${_root}/vp8/read.c" ${_mem})
+  endif()
 endif()
-
-add_executable(sprite_checks "${_root}/tests/native/sprite_checks.c"
-  ${_sprite_sources} ${_sprite_platform})
-target_compile_definitions(sprite_checks PRIVATE QS_RAW_TEST QS_BUILD)
-target_compile_options(sprite_checks PRIVATE -UNDEBUG -ffp-contract=off)
-target_include_directories(sprite_checks PRIVATE "${_root}/native" "${_root}/sprites")
-target_link_libraries(sprite_checks PRIVATE quickwebp_flags)
-_quickwebp_test(sprite_checks)
-
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+if(NOT QUICKWEBP_NO_LOSSLESS AND NOT QUICKWEBP_NO_DECODE)
+  _quickwebp_stage(vp8l_read "${_root}/vp8l/read.c" ${_mem})
+  _quickwebp_stage(vp8l_write "${_root}/vp8l/write.c" "${_root}/vp8l/read.c" ${_mem})
+endif()
+if(QUICKWEBP_BUILD_SPRITES)
+  add_executable(sprite_checks "${_root}/tests/native/sprite_checks.c"
+    ${_sprite_sources} ${_sprite_platform})
+  target_compile_definitions(sprite_checks PRIVATE QS_RAW_TEST QS_BUILD)
+  target_compile_options(sprite_checks PRIVATE -UNDEBUG)
+  target_include_directories(sprite_checks PRIVATE "${_root}/native" "${_root}/sprites")
+  target_link_libraries(sprite_checks PRIVATE quickwebp_flags)
+  _quickwebp_test(sprite_checks)
+endif()
+if(NOT QUICKWEBP_NO_THREADS AND NOT APPLE)
   add_executable(threads threads.c ${_codec_platform})
   target_link_libraries(threads PRIVATE quickwebp_codec_flags)
   target_compile_options(threads PRIVATE -UNDEBUG)
   target_compile_definitions(threads PRIVATE QUICK_POOL_WORKERS=7)
   _quickwebp_test(threads)
+endif()
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   if(_family STREQUAL "arm")
     add_executable(dot dot.c)
     target_link_libraries(dot PRIVATE quickwebp_codec_flags)
-    target_compile_options(dot PRIVATE -UNDEBUG -Wno-builtin-macro-redefined)
+    target_compile_options(dot PRIVATE -UNDEBUG)
     _quickwebp_test(dot)
   endif()
-  add_executable(unload unload.c)
-  target_link_libraries(unload PRIVATE quickwebp_flags ${CMAKE_DL_LIBS})
-  # The test has no header for the bridge, so its pointers use void.
-  target_compile_options(unload PRIVATE -UNDEBUG -fno-sanitize=function)
-  add_test(NAME unload COMMAND unload $<TARGET_FILE:quickwebp>)
+  if(BUILD_SHARED_LIBS AND NOT QUICKWEBP_NO_DECODE AND NOT QUICKWEBP_NO_LOSSY)
+    add_executable(unload unload.c)
+    target_link_libraries(unload PRIVATE quickwebp_flags ${CMAKE_DL_LIBS})
+    target_compile_options(unload PRIVATE -UNDEBUG)
+    if(CMAKE_C_COMPILER_ID MATCHES "Clang")
+      target_compile_options(unload PRIVATE -fno-sanitize=function)
+    endif()
+    add_test(NAME unload COMMAND unload $<TARGET_FILE:quickwebp>)
+  endif()
 endif()
 
-# The CMake source list has to agree with the list of the shell builds.
-find_package(Python3 QUIET COMPONENTS Interpreter)
-if(Python3_Interpreter_FOUND)
-  list(JOIN _lossy_sources "\n" _text)
-  file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/sources.txt"
-    CONTENT "${_text}\n" @ONLY)
-  if(_family STREQUAL "arm")
-    set(_arch arm64)
-  else()
-    set(_arch avx2)
-  endif()
-  add_test(NAME sources COMMAND ${CMAKE_COMMAND}
-    -DPYTHON=${Python3_EXECUTABLE} -DROOT=${_root} -DARCH=${_arch}
-    -DLIST=${CMAKE_CURRENT_BINARY_DIR}/sources.txt
-    -P "${CMAKE_CURRENT_SOURCE_DIR}/sources.cmake")
+if(NOT QUICKWEBP_BUILD_SPRITES OR QUICKWEBP_NO_LOSSLESS OR QUICKWEBP_NO_LOSSY)
+  return()
 endif()
 
 # Install to a temporary prefix, move it, then build a separate project with
@@ -109,6 +106,7 @@ foreach(_mode package subdirectory)
     -DBUILD=${QuickWebP_BINARY_DIR}
     -DWORK=${CMAKE_CURRENT_BINARY_DIR}/${_mode}
     -DCONFIG=$<CONFIG>
+    -DSHARED=${BUILD_SHARED_LIBS} -DSERIAL=${QUICKWEBP_NO_THREADS}
     -DVERSION=${PROJECT_VERSION}
     -DGENERATOR=${CMAKE_GENERATOR}
     -DMAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}

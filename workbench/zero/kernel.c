@@ -2,9 +2,11 @@
 #include <stdint.h>
 #include <string.h>
 #include <time.h>
-#define COMPACT 0
 #include "compare.h"
-#include "encoder_shared.h"
+/* Stand-alone 16-pixel control for the two 64-pixel experiments. */
+static inline uint16_t equality16(const uint32_t* a, const uint32_t* b) {
+  return vaddvq_u16(sixteen_flags(a, b));
+}
 
 #define LEAF(name, body)                                                     \
   __attribute__((noinline)) uint64_t name(const void* data, size_t len) {    \

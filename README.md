@@ -1,8 +1,10 @@
 # QuickWebP
 
-Encode and decode **lossy and lossless still WebP** from the command line, Python or C. Build sprite sheets with QuickSprites. All four modes preserve transparency exactly. Its lossless modes also preserve every color, including RGB under fully transparent pixels. QuickSprites packs, rotates, resizes and composites images in memory. The two libraries can also run independently.
+Encode and decode **lossy and lossless still WebP** in C, Rust, Python or the command line. QuickSprites packs, rotates, resizes and composites images in memory. All four encoding modes preserve transparency by default. Both lossless modes also preserve RGB under fully transparent pixels.
 
-[Downloads](https://github.com/Hafaux/quickwebp/releases/latest) · [CLI](cli/README.md) · [Codec](docs/codec.md) · [Sprites](sprites/README.md) · [Build](docs/build.md) · [Benchmarks](docs/benchmarks.md) · [Tests](tests/README.md) · [Origins](docs/origins.md)
+**0.5 development branch.** This tree includes new VP8 and VP8L codecs and builds without libwebp or the Swift Blocks runtime. It supports static linking, one-file x86-64 CPU dispatch, optional internal threading and direct output to caller-owned storage. The [origins guide](docs/origins.md) describes the retained WLL interface and memory cache. Use [trusted inputs](SECURITY.md).
+
+[Downloads](https://github.com/Hafaux/quickwebp/releases/latest) · [CLI](cli/README.md) · [Codec](docs/codec.md) · [Rust](rust/README.md) · [Sprites](sprites/README.md) · [Build](docs/build.md) · [Benchmarks](docs/benchmarks.md) · [Tests](tests/README.md) · [Origins](docs/origins.md)
 
 | Packed sheet | Frames restored from the sheet |
 | :---: | :---: |
@@ -12,7 +14,11 @@ The [demo](sprites/demo.py) generates these 12 sprites, stores nine sideways and
 
 ## Get started
 
-Choose a [v0.4.0 download](https://github.com/Hafaux/quickwebp/releases/tag/v0.4.0). The native archive includes a PNG-capable command-line program, headers, libraries, Python modules and checks. The wheel installs the Python modules and their libraries without a compiler or extra Python packages.
+For this branch, follow the [build guide](docs/build.md) or the [Rust crate guide](rust/README.md). The [static example](docs/build.md#static-embedding) builds just the lossy encoder for applications that already have a worker pool.
+
+### Previous release
+
+The [v0.4.0 downloads](https://github.com/Hafaux/quickwebp/releases/tag/v0.4.0) use the earlier implementation. The native archive includes a PNG-capable command-line program, headers, libraries, Python modules and checks. The wheel installs the Python modules and their libraries without a compiler or extra Python packages.
 
 | Platform | Native archive | CPython 3.10+ wheel |
 | --- | --- | --- |
@@ -93,9 +99,15 @@ with Codec() as codec:
 
 The codec takes straight, packed RGBA8. Decoding automatically recognizes VP8, VP8 with an alpha plane, and VP8L. Both lossy modes accept integer quality 0–100 and default to 75. Even quality 100 can change RGB. Animation, color management and metadata round trips are outside its scope.
 
+## Embed in a batch tool
+
+For Rust, enable the `alloc`, `lossy` and `x86-dispatch` features with defaults disabled. Keep one encoder per worker. The [crate guide](rust/README.md) shows the dependency declaration and an example that appends to a `Vec<u8>`.
+
+In C, [wll_encoder_encode_to](native/wll.h) reserves the exact file size through a callback and writes directly into your buffer. [Alpha mapping](docs/codec.md#alpha-mapping) lets you quantize a mask while reading a borrowed surface. The original pixels stay intact.
+
 ## Build from source
 
-See the [build guide](docs/build.md) for Clang, SIMDe on x86-64, optional PNG support and Windows cross-compilation. On Apple Silicon and Linux with the prerequisites installed, use
+See the [build guide](docs/build.md) for GCC, Clang, the Windows MSVC ABI with ClangCL, SIMDe on x86-64, optional PNG support and Windows cross-compilation. On Apple Silicon and Linux with the prerequisites installed, use
 
 ```sh
 cmake -S . -B build -DCMAKE_C_COMPILER=clang -DCMAKE_BUILD_TYPE=Release
@@ -108,4 +120,4 @@ CMake consumers can link `QuickWebP::quickwebp` and `QuickWebP::quicksprites`. *
 
 [Native codec](native/wll.h) · [Native compositor](sprites/quicksprites.h) · [C example](tests/check_link.c) · [Release packaging](docs/releases.md) · [Benchmark tools](workbench/README.md)
 
-QuickWebP builds on [WLL](https://github.com/NovelAI/wll/tree/62546cf5a09a7da8af0c5e1b62905c63e504851f) and a [pinned subset of libwebp](third_party/libwebp/). The [origins guide](docs/origins.md) explains what comes from upstream and what changed here. See [LICENSE](LICENSE) and [NOTICE](NOTICE) for terms and attribution.
+See [LICENSE](LICENSE), [NOTICE](NOTICE) and [origins](docs/origins.md) for attribution and implementation history.

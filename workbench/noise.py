@@ -89,6 +89,7 @@ def measure():
                 k: bench.Codec(lib, mode, workers)
                 for (k, lib, mode, workers) in [
                     ("WLL Fast", bench.stock, 0, 1),
+                    ("Fast 1", bench.tuned, 0, 1),
                     ("Fast auto", bench.tuned, 0, 0),
                     ("Compact auto", bench.tuned, 1, 0),
                     ("Compact 1", bench.tuned, 1, 1),
@@ -105,10 +106,12 @@ def measure():
             }
             streams = {k: v.encode(img, True) for k, v in encs.items()}
             key = "Compact auto"
-            assert streams[key] == streams["Compact 1"]
-            assert streams["WLL Fast"] == streams["Fast auto"]
-            for v in [streams[key], streams["WLL Fast"]]:
-                decode_ms(decs["libwebp"], img, v, out, 1)
+            for preset in ("Fast", "Compact"):
+                if streams[preset + " 1"] != streams[preset + " auto"]:
+                    raise ValueError((w, h, ch, preset, "different worker output"))
+            for v in [streams[key], streams["Fast auto"], streams["WLL Fast"]]:
+                for decoder in ("libwebp", "Quick 1", "Quick auto"):
+                    decode_ms(decs[decoder], img, v, out, 1)
             funcs = {
                 k: (lambda v=v, k=k: encode_ms(v, img, len(streams[k]), 1))
                 for k, v in encs.items()

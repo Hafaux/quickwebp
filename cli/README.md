@@ -17,6 +17,8 @@ picture.webp: 640x480, lossless, alpha, 48210 bytes
 
 ## Encoding modes
 
+A full build supports all four modes. A lossless-only build accepts Fast and Compact. A lossy-only build requires an explicit `-m lossy` or `-m lossy-compact` so omitting the mode can never silently discard color detail.
+
 | `--mode` | Result |
 | --- | --- |
 | `fast` (default) | Lossless, for the shortest encoding time |

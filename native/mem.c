@@ -22,6 +22,16 @@ void wll_mem_init(wll_mem* m, size_t limit) {
   m->limit = limit;
   m->budget = m->allocated = 0;
   m->exceeded = m->skip_optional = 0;
+  m->reserve = NULL;
+  m->reserve_context = NULL;
+  m->refused = 0;
+}
+
+uint8_t* wll_mem_output(wll_mem* m, size_t bytes) {
+  if (!m || !m->reserve) return malloc(bytes);
+  uint8_t* dst = m->reserve(m->reserve_context, bytes);
+  if (!dst) m->refused = 1;
+  return dst;
 }
 
 static int smallest_block(const wll_mem* m) {

@@ -145,8 +145,10 @@ def compare(r, go, rng):
                         files["go"] = result
                     elif k == ALTERNATIVE:
                         files["gowebper"] = result
-                    elif files["fast"] != result:
+                    elif files.setdefault("quick_fast", result) != result:
                         raise ValueError(f"Different Fast output on {r['name']}")
+                    elif codecs[k].decode(result) != img:
+                        raise ValueError(f"Fast round trip failed on {r['name']}")
                     sizes[k] = len(result)
                 else:
                     expected = img[2] if k == NAME else img

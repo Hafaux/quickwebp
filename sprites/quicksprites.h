@@ -14,7 +14,9 @@
 extern "C" {
 #endif
 
-#ifdef _WIN32
+#ifdef QS_STATIC
+#define QS_API
+#elif defined(_WIN32)
 #ifdef QS_BUILD
 #define QS_API __declspec(dllexport)
 #else

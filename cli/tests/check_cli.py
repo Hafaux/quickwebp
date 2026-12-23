@@ -162,6 +162,17 @@ class CliTest(unittest.TestCase):
                 self.assertEqual(out[3::4], data[3::4])
                 self.assertNotEqual(out, data)
 
+    def test_available_modes(self):
+        help_text = run("--help").stdout
+        for mode in LOSSLESS + LOSSY:
+            if mode.encode() + b" " in help_text:
+                continue
+            rejected = run("encode", "-m", mode, "--raw", "1x1", "-", "-", stdin=b"RGBA", code=2)
+            self.assertIn(b"disabled", rejected.stderr)
+        if b"lossy-only" in help_text:
+            # Never silently change the lossless default to a lossy encode.
+            self.assertIn(b"--mode", run("encode", "-", "-", code=2).stderr)
+
     def test_defaults(self):
         data = pixels(300, 200)
         sizes = ("--raw", "300x200", "-", "-")

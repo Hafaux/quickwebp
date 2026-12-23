@@ -54,7 +54,7 @@ static inline int qs_max(int x, int y) { return x > y ? x : y; }
 
 int qs_geometry(qs_job* job);
 void qs_walk(qs_job* job);
-#if defined(__ARM_FEATURE_SME) && !defined(QS_NO_SME)
+#if defined(__clang__) && defined(__ARM_FEATURE_SME) && !defined(QS_NO_SME)
 #define QS_MATRIX_TILES 1
 #endif
 static inline int qs_enlargement(const qs_job* j) {

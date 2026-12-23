@@ -71,11 +71,11 @@ mkdir -p "$out/libvpx-head" "$out/ffmpeg-head"
 )
 # Give both video decoders the same fast, exact RGBA conversion as QuickWebP.
 # The libvpx encoder also gets our fast RGBA import and a reusable context.
-clang -O3 -mcpu=native -flto -std=c11 -fblocks -DNDEBUG -dynamiclib -DHAVE_CONFIG_H \
-  -I. -Inative -I.cache/ref -I.cache/libwebp-1.6.0 -I.cache/libwebp-1.6.0/src \
+clang -O3 -mcpu=native -flto -std=c11 -D_DARWIN_C_SOURCE -DNDEBUG -dynamiclib \
+  -I. -Inative \
   -I"$out/ffmpeg-head" -I"$src/ffmpeg" -I"$out/libvpx-head" -I"$src/libvpx" \
-  workbench/vp8/other.c lossy/color.c "$out/libvpx-head/libvpx.a" \
+  workbench/vp8/other.c vp8/convert.c "$out/libvpx-head/libvpx.a" \
   "$out/ffmpeg-head/libavcodec/libavcodec.a" "$out/ffmpeg-head/libavutil/libavutil.a" \
-  .cache/ref/libwebp.a .cache/ref/libsharpyuv.a -o "$out/other.dylib"
+  -o "$out/other.dylib"
 
 PYTHONPATH=workbench:. "${PYTHON:-python3}" -c 'from compare_go import build; print(build())'

@@ -86,11 +86,17 @@ static void print_help(void) {
       "INPUT and OUTPUT can be - for stdin and stdout.\n"
       "\n"
       "Encode reads %s8-bit binary PAM, PPM and PGM, or raw RGBA:\n"
+#ifndef QUICKWEBP_NO_LOSSLESS
       "  -m, --mode MODE       fast (default)  lossless, fastest\n"
       "                        compact         lossless, usually smaller\n"
+#else
+      "  -m, --mode MODE       required in this lossy-only build\n"
+#endif
+#ifndef QUICKWEBP_NO_LOSSY
       "                        lossy           fastest for photos\n"
       "                        lossy-compact   photos, usually smaller\n"
       "  -q, --quality N       0 to 100 for the lossy modes (default %d)\n"
+#endif
       "  -r, --raw WxH         read INPUT as raw RGBA bytes of this size\n"
       "\n"
       "Decode picks the format from the extension of OUTPUT:\n"
@@ -104,7 +110,10 @@ static void print_help(void) {
       "\n"
       "  -h, --help            show this help\n"
       "      --version         show the version\n",
-      png_available() ? "PNG, " : "", DEFAULT_QUALITY,
+      png_available() ? "PNG, " : "",
+#ifndef QUICKWEBP_NO_LOSSY
+      DEFAULT_QUALITY,
+#endif
       png_available() ? "png, " : "", WLL_MAX_WORKERS,
       WLL_DEFAULT_MAX_PIXELS);
 }
@@ -215,6 +224,13 @@ static int check_options(Options* options) {
                      options->file_count, options->file_count == 1 ? "" : "s");
   if (options->command == ENCODE) {
     const int lossy = options->mode == LOSSY || options->mode == LOSSY_COMPACT;
+#ifdef QUICKWEBP_NO_LOSSLESS
+    if (!lossy)
+      return log_error("lossless support disabled. Specify --mode lossy or lossy-compact");
+#elif defined(QUICKWEBP_NO_LOSSY)
+    if (lossy)
+      return log_error("lossy support disabled. Use --mode fast or compact");
+#endif
     if (options->quality >= 0 && !lossy)
       return log_error("--quality needs --mode lossy or --mode lossy-compact");
     if (options->quality < 0) options->quality = DEFAULT_QUALITY;
@@ -245,10 +261,13 @@ static const char* describe(wll_status status) {
     case WLL_ERR_OUT_OF_MEMORY: return "out of memory";
     case WLL_ERR_INVALID_DATA: return "not a WebP file, or it is damaged";
     case WLL_ERR_UNSUPPORTED:
-      return "unsupported WebP file. Animations cannot be read";
+      return "unsupported WebP file or disabled codec. Animations cannot be read";
+    case WLL_ERR_PARTITION:
+      return "VP8 partition too large. Try a lower quality or lossless mode";
+    case WLL_ERR_DIMENSIONS:
+    case WLL_ERR_OUTPUT:
     case WLL_ERR_LIMIT:
-      return "image exceeds a VP8 size limit. Try a lower quality or a "
-             "lossless mode";
+      return wll_status_str(status);
   }
   return "unknown codec error";
 }

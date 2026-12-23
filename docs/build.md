@@ -1,137 +1,147 @@
 # Build with CMake
 
-The CMake build produces the QuickWebP and QuickSprites shared libraries, their headers and a CMake package, plus the [CLI](../cli/README.md) by default. It supports Linux on x86-64 and AArch64, macOS on Apple Silicon, and Windows x64 with LLVM-MinGW.
+QuickWebP builds a still-image codec, an optional sprite compositor and a [CLI](../cli/README.md). CMake exports both shared and static libraries. A default build needs no network access. The codec has no libwebp or Blocks runtime dependency.
 
 ```sh
-cmake -S . -B build -DCMAKE_C_COMPILER=clang -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel
 ctest --test-dir build --output-on-failure
-cmake --install build --prefix "$HOME/.local"
+cmake --install build --prefix "$PWD/install"
 ```
 
-The default is an optimized build for the portable baseline of the target. The default CMake configuration does not fetch dependencies. Use the [release guide](releases.md) for installing wheels and packaging native downloads.
+With a multi-configuration generator add `--config Release` to the build and install commands and `-C Release` to CTest. A top-level single-configuration build defaults to Release.
 
 ## Requirements
 
-| | Needed for | Notes |
-| --- | --- | --- |
-| Clang | All builds | The sources use C blocks, which GCC does not have. Tested with Clang 14, 19 and 20, Apple Clang 21 and LLVM-MinGW 20261215 |
-| CMake 3.21 or later | All builds | With Ninja or Make |
-| [SIMDe 0.8.4](https://github.com/simd-everywhere/simde/tree/v0.8.4) | x86-64 only | Headers only, commit `2a00b791016f71a2f49e2a51553e53987ad28a58` |
-| LLD | Recommended on Linux | Used for link-time optimization if the default linker cannot read LLVM bitcode |
-| libpng 1.6 and zlib with headers | Optional | Enable PNG in the CLI. PAM, PGM input, PPM and raw RGBA work without it |
-| CPython 3.10 or later with headers | Optional | Builds the batch accelerator for `quicksprites.py` |
-
-On Debian or Ubuntu, install `clang lld cmake ninja-build`, plus `python3-dev` for the accelerator and `libpng-dev` for PNG.
-
-Applications which use the installed libraries can be compiled with GCC or any other C or C++ compiler.
+- CMake 3.21 or later with an appropriate build tool such as Ninja or Make.
+- A C11 compiler with vector extensions. Use Apple Clang on macOS, Clang or GCC on Linux, and ClangCL or MinGW on Windows x64. The public headers work with C and C++. Microsoft's `cl.exe` cannot compile the vector implementation.
+- A 64-bit little-endian target. Linux supports AArch64 and x86-64, including musl. macOS targets Apple Silicon or Intel, one architecture per build. Windows targets x86-64. See [verification](../tests/README.md) for what has run on hardware.
+- On x86-64, the [SIMDe headers](#simde). Arm uses the compiler's NEON header.
+- Optional libpng 1.6 and zlib development files for the CLI. PAM, PGM input, PPM and raw RGBA work without them.
+- Optional CPython 3.10+ headers for the sprite batch accelerator. See [release packaging](releases.md) for the wheel build.
 
 ### SIMDe
 
-Set `SIMDE_ROOT` to a checkout, either in the environment or with `-DSIMDE_ROOT=...`. One checkout can serve any number of builds, including [the Windows cross-build](../workbench/windows/README.md#rebuild-from-source).
+Set the environment variable or CMake cache entry `SIMDE_ROOT` to a directory containing `simde/arm/neon.h`. One checkout serves all x86 builds.
 
 ```sh
-git clone --depth 1 --branch v0.8.4 https://github.com/simd-everywhere/simde.git ~/src/simde
-SIMDE_ROOT=~/src/simde cmake -S . -B build -DCMAKE_C_COMPILER=clang
+git clone --depth 1 --branch v0.8.4 https://github.com/simd-everywhere/simde.git simde-headers
+export SIMDE_ROOT="$PWD/simde-headers"
 ```
 
-If `SIMDE_ROOT` is not set, CMake looks in the system include path. It prints a warning for any version other than 0.8.4. Pass `-DQUICKWEBP_FETCH_SIMDE=ON` to let CMake clone the pinned commit if there is no other copy.
+CMake searches the system include path if no location is given. The tested [0.8.4 revision](https://github.com/simd-everywhere/simde/tree/2a00b791016f71a2f49e2a51553e53987ad28a58) is pinned in [QuickWebPSimde.cmake](../cmake/QuickWebPSimde.cmake). `-DQUICKWEBP_FETCH_SIMDE=ON` permits a download if no local copy is found. Binary distributors should include SIMDe's COPYING file.
 
-### Threads and blocks on Linux
+## Static embedding
 
-[platform/linux](../platform/linux) contains everything else the Linux build needs.
+For a tool that already parallelizes across images and only needs lossy encoding, use
 
-- `threads.c` runs parallel loops and the ordered decoder queue on POSIX threads. Threads start on first use, up to one fewer than the CPUs available to the process. Codecs keep working in child processes after `fork`.
-- `blocks` holds the unmodified Blocks runtime from [swift-corelibs-libdispatch](https://github.com/swiftlang/swift-corelibs-libdispatch/tree/20b4c8b2e168a20a661edf8ce9c2bcc6dc79793b/src/BlocksRuntime) with its license. It is the revision used by the Windows build.
-- `simde/arm_neon.h` maps NEON to SIMDe on x86-64. `arm/arm_neon.h` supplies dot products for AArch64 processors without those instructions.
+```sh
+cmake -S . -B build-static -DCMAKE_BUILD_TYPE=Release \
+  -DBUILD_SHARED_LIBS=OFF -DQUICKWEBP_NO_THREADS=ON \
+  -DQUICKWEBP_NO_DECODE=ON -DQUICKWEBP_NO_LOSSLESS=ON \
+  -DQUICKWEBP_BUILD_TESTS=OFF
+cmake --build build-static --parallel
+cmake --install build-static --prefix "$PWD/install-static"
+```
 
-The libraries depend only on the system C library and libm. All of these internals are private to each library.
+This produces a single codec archive. It retains compressed transparency, caller-owned output and header inspection. It omits the thread pool, full-image lossless encoder, decoders, CLI, Python bridge and sprites. For Rust use the corresponding [Cargo features](../rust/README.md).
+
+The archive format and the linkage of the final executable are separate choices. To make a self-contained Linux executable, compile all objects against musl and link the application statically. On an x86-64 musl host use the native compiler. On a glibc host targeting musl, select a matching compiler, for example `-DCMAKE_C_COMPILER=musl-gcc` on x86-64 with the musl development headers installed. For other cross-builds pass a CMake toolchain file with the target compiler and sysroot. For a CMake-built application add `-static` to its executable link options. Check the resulting binary with
+
+```sh
+readelf -l ./app | grep INTERP
+readelf -d ./app | grep NEEDED
+```
+
+Both searches should return no matches. A static PIE can have a dynamic section with no shared library dependencies. A minimum glibc version on a prebuilt wheel only applies to that wheel.
+
+For a custom build, [native/sources.txt](../native/sources.txt) lists the ten core source files. It doubles as a GCC or Clang response file. [QuickWebPSources.cmake](../cmake/QuickWebPSources.cmake) applies feature exclusions. CMake also selects the platform runtime, CPU variants and optional shared-library bridge. There is no upstream source exclusion list.
 
 ## Use from another project
 
-```cmake
-find_package(QuickWebP 0.4 REQUIRED CONFIG)
-target_link_libraries(app PRIVATE QuickWebP::quickwebp QuickWebP::quicksprites)
-```
-
-Add the install prefix to `CMAKE_PREFIX_PATH` if it is not a system location. The targets provide the include path for `wll.h` and `quicksprites.h`. QuickSprites does not link to the codec, so link both if you draw WebP files with `QS_WEBP_API`.
-
-The same target names work without installing.
+For an installed package, put its prefix in `CMAKE_PREFIX_PATH` and use
 
 ```cmake
-add_subdirectory(third_party/quickwebp)
+find_package(QuickWebP 0.5 REQUIRED CONFIG)
 target_link_libraries(app PRIVATE QuickWebP::quickwebp)
 ```
 
-As a subproject, QuickWebP does not build its tests, command-line tool or Python accelerator, and it needs Clang for the parent project's C compiler. Before version 1.0 a package only satisfies requests for the same minor version.
+For a source checkout, use the same targets after `add_subdirectory`.
+
+```cmake
+set(BUILD_SHARED_LIBS OFF)
+set(QUICKWEBP_NO_THREADS ON)
+add_subdirectory(third_party/quickwebp)
+target_link_libraries(app PRIVATE QuickWebP::quickwebp QuickWebP::quicksprites)
+```
+
+The targets propagate include paths, feature macros and platform libraries. Include `wll.h` for the codec and `quicksprites.h` for the compositor. QuickSprites can operate on raw surfaces alone. Link both libraries if you provide `QS_WEBP_API`. Direct Windows users of the static compositor define `QS_STATIC`. CMake does that automatically. Before 1.0, installed packages accept requests within the same minor version.
 
 ## Options
 
-| Option | Default | Meaning |
+| Option | Default | Effect |
 | --- | --- | --- |
-| `QUICKWEBP_CPU` | empty | Value for `-mcpu` on Arm or `-march` on x86-64. `native` targets the build machine |
-| `QUICKWEBP_X86_HWCAPS` | `OFF` | Also build SSSE3 and AVX2 libraries for x86-64 Linux |
-| `QUICKWEBP_LTO` | `ON` | Link-time optimization, if the toolchain supports it |
-| `QUICKWEBP_FETCH_SIMDE` | `OFF` | Allow CMake to clone the pinned SIMDe |
-| `QUICKWEBP_PYTHON_ACCELERATOR` | `AUTO` | `ON` requires Python headers. `AUTO` skips cross-builds |
-| `QUICKWEBP_BUILD_CLI` | `ON` at top level | Build the command-line tool in `cli` |
-| `QUICKWEBP_CLI_PNG` | `AUTO` | `ON` requires libpng. `OFF` removes PNG support |
-| `QUICKWEBP_BUILD_TESTS` | `ON` at top level | Build the tests for `ctest` |
-| `QUICKWEBP_INSTALL` | `ON` | Generate the install rules and package |
+| `BUILD_SHARED_LIBS` | `ON` | Set to `OFF` for static archives |
+| `QUICKWEBP_NO_THREADS` | `OFF` | Compile out the runtime for both libraries and always use the calling thread |
+| `QUICKWEBP_NO_DECODE` | `OFF` | Keep encoders and header inspection. Disable decoding, sprites and CLI |
+| `QUICKWEBP_NO_LOSSLESS` | `OFF` | Omit standalone VP8L. Retain the VP8L subset used in ALPH |
+| `QUICKWEBP_NO_LOSSY` | `OFF` | Omit VP8 and ALPH. At least one image codec must remain enabled |
+| `QUICKWEBP_BUILD_SPRITES` | `ON` | Include the compositor |
+| `QUICKWEBP_X86_DISPATCH` | Automatic | Select SSE2, SSE4.1 or AVX2 kernels within one x86-64 library |
+| `QUICKWEBP_CPU` | Empty | Pass a fixed `-mcpu` on Arm or `-march` on x86-64. The value `native` targets the build machine |
+| `QUICKWEBP_X86_HWCAPS` | `OFF` | Build separate SSSE3 and AVX2 shared libraries on glibc x86-64 |
+| `QUICKWEBP_LTO` | `ON` | Try link-time optimization on shared builds with a compatible linker |
+| `QUICKWEBP_FETCH_SIMDE` | `OFF` | Permit a pinned dependency download |
+| `QUICKWEBP_PYTHON_ACCELERATOR` | `AUTO` | Optional CPython batch module for shared builds. Auto skips cross-builds and subprojects |
+| `QUICKWEBP_BUILD_CLI` | Top level | Build the program in [cli](../cli/) |
+| `QUICKWEBP_CLI_PNG` | `AUTO` | `ON` requires libpng. `OFF` omits PNG |
+| `QUICKWEBP_BUILD_TESTS` | Top level | Build relevant tests for CTest |
+| `QUICKWEBP_INSTALL` | `ON` | Generate install rules and package metadata |
 
 ### Processor targets
 
-The Linux AArch64 baseline uses NEON with a fallback for CPUs without the dot product extension. The compiler can use dot product instructions if the target allows it. Set `QUICKWEBP_CPU` to a specific model such as `neoverse-n1`, or to `generic+dotprod`.
+The portable x86-64 build checks CPUID and OS support for vector state once. Selected kernels cover RGB import, analysis, VP8 block transforms, decoded color output and lossless pixels. Unselected code stays on the baseline. This works in a single archive with no loader probe DLL. Turn off `QUICKWEBP_X86_DISPATCH` to minimize code size. Use a fresh build directory or explicitly disable dispatch when switching to a fixed CPU or glibc hardware variants.
 
-The x86-64 baseline needs only SSE2. For packages which run on different machines, `QUICKWEBP_X86_HWCAPS=ON` adds two more builds of both libraries.
-
-```text
-lib/libquickwebp.so.0.4                              SSE2
-lib/glibc-hwcaps/x86-64-v2/libquickwebp.so.0.4       SSSE3
-lib/glibc-hwcaps/x86-64-v3/libquickwebp.so.0.4       AVX2
-lib/_qw_cpu.so
-```
-
-With glibc 2.33 or later the dynamic loader picks the best one for a linked application. This does not apply to `dlopen` with a full path. `_qw_cpu.so` exports `int qw_cpu_level(void)` for such loaders, and returns 0, 1 or 2 for the three builds. The Python modules use it. On a host with a known CPU feature set, run `python3 -I tests/check_codec.py --expect-isa avx2` with the installed wheel to verify selection. The other accepted values are `ssse3` and `sse2`.
+On Linux AArch64 the baseline supports processors without the dot-product extension. Select an appropriate `QUICKWEBP_CPU` to use additional instructions. Preserve the default floating-point semantics. Fast math can change alpha-weighted colors.
 
 ### Library names
 
-Linux libraries have a versioned file and soname with the usual symbolic links. Wheels and ZIP files do not preserve these links. Pass `-DCMAKE_PLATFORM_NO_VERSIONED_SONAME=ON` to build plain `libquickwebp.so` and `libquicksprites.so` files, or the `.dylib` equivalents.
+Unix shared libraries normally install versioned files and symlinks. Set `-DCMAKE_PLATFORM_NO_VERSIONED_SONAME=ON` for plain `.so` or `.dylib` files in wheels or ZIPs. Build packages against the oldest system libraries you intend to support.
 
-Build on the oldest distribution you want to support. Libraries built on Ubuntu 22.04 need glibc 2.34 or later.
+## Windows and cross-builds
 
-## Cross-builds
+With the Visual Studio ClangCL toolset, Windows SDK and a SIMDe checkout, run this from a developer shell.
 
-From another Linux architecture, set the target and install its C library headers, for example `libc6-dev-amd64-cross` and `libgcc-14-dev-amd64-cross` on Debian.
-
-```sh
-cmake -S . -B build-x64 -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=x86_64 \
-  -DCMAKE_C_COMPILER=clang -DCMAKE_C_COMPILER_TARGET=x86_64-linux-gnu \
-  -DSIMDE_ROOT="$SIMDE_ROOT" -DQUICKWEBP_X86_HWCAPS=ON
+```powershell
+cmake -S . -B build-win -A x64 -T ClangCL -DBUILD_SHARED_LIBS=OFF
+cmake --build build-win --config Release --parallel
 ```
 
-For Windows, point `MINGW_ROOT` at an unpacked LLVM-MinGW release.
+For Ninja use `-G Ninja -DCMAKE_C_COMPILER=clang-cl` instead of the architecture and toolset switches. Match the application's CRT. For static CRT on Release builds set `-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded`. The [Rust build](../rust/build.rs) follows the target's `crt-static` setting.
+
+An LLVM-MinGW cross-build is also available.
 
 ```sh
 cmake -G Ninja -S . -B build-windows -DCMAKE_SYSTEM_NAME=Windows \
   -DCMAKE_C_COMPILER="$MINGW_ROOT/bin/x86_64-w64-mingw32-clang" \
   -DCMAKE_RC_COMPILER="$MINGW_ROOT/bin/x86_64-w64-mingw32-windres"
+cmake --build build-windows --parallel
 ```
 
-This builds `quickwebp.dll`, `quicksprites.dll` and their import libraries. [The Windows scripts](../workbench/windows/README.md#rebuild-from-source) remain the way to build the release archive with its CPU variants and Python accelerator.
+See the [Windows scripts](../workbench/windows/README.md#rebuild-from-source) for the ZIP layout including separate DLLs and the Python accelerator.
 
 ## Tests
 
-`ctest` runs the C tests which need no downloads. They cover the public libraries, vector code, entropy coding, color conversion and sprite rendering. On Linux they also check the thread pool, `fork` and unloading. Two tests build [a separate project](../tests/cmake/consumer), once from a relocated install and once from the source tree.
-
-For sanitizers, disable link-time optimization and pass the flags to all targets. `QUICK_POOL_WORKERS` replaces the CPU count, which helps to find races on small machines.
+CTest selects tests for the active feature set. [The test guide](../tests/README.md) describes the external checks. For an instrumented Linux build use
 
 ```sh
 cmake -S . -B build-asan -DCMAKE_C_COMPILER=clang -DCMAKE_BUILD_TYPE=RelWithDebInfo \
   -DQUICKWEBP_LTO=OFF -DQUICKWEBP_PYTHON_ACCELERATOR=OFF \
-  -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all -DQUICK_POOL_WORKERS=11"
+  -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all"
+cmake --build build-asan --parallel
+ctest --test-dir build-asan --output-on-failure
 ```
 
 ## Other scripts
 
-`build-native.sh` and `build-sprites.sh` still build the macOS libraries in `.cache` for development and the legacy ZIP packager. They target the local CPU by default. The CMake build does not use or change `.cache`. For Python development, install the [wheel](releases.md) or build with `python3 -m pip install .` in a virtual environment using Clang. Use a SIMDe checkout with `COPYING` on x86-64. Run installed imports from outside the repository to avoid shadowing them with source files.
+`build-native.sh` and `build-sprites.sh` build macOS development libraries in `.cache` for the local CPU. For Python, install with `python3 -m pip install .` in a virtual environment and import from outside the source checkout.

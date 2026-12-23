@@ -22,6 +22,8 @@ CASES = ("production", "one_mask", "two_masks", "intrinsics", "pairwise", "origi
 
 
 def build(zero, dest, src):
+    if not (src / "encoder_shared.h").is_file():
+        raise SystemExit("Use the v0.4.0 source and matching tools for this historical experiment")
     code = verify.verify(zero, dest)
     both = verify.verify(zero, dest, True)
     asm = dest / "leaf.s"

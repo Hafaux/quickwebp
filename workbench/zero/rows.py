@@ -51,6 +51,8 @@ def injected(source):
 
 
 def build(zero, dest):
+    if not Path("native/dec.c").is_file():
+        raise SystemExit("Use the v0.4.0 source and matching tools for this historical experiment")
     if (platform.system(), platform.machine()) != ("Darwin", "arm64"):
         raise RuntimeError("The decoder trial requires an Apple Silicon Mac")
     raw = verify.verify_leaf(zero, dest, "rows", verify.ROWS_DIGEST)

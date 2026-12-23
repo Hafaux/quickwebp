@@ -23,7 +23,7 @@ and concurrent request limits outside that process.
 
 The default decoder limits are 32,000,000 pixels, 256 MiB of compressed input
 and 512 MiB of codec workspace per decoder. The workspace includes cached
-and active scratch buffers and a reservation for VP8 frame setup. Account
+and active decoder scratch buffers, including VP8 reconstruction bands. Account
 separately for caller memory, output pixels, stacks, the allocator, runtime
 overhead, encoders, image format conversion and sprite surfaces. A 32 million
 pixel RGBA output alone occupies 128 million bytes. Several concurrent

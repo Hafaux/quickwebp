@@ -1,4 +1,4 @@
-"""Check default and legacy high-effort lossless calls against WLL and libwebp."""
+"""Check C defaults, every lossless effort and WLL interoperability."""
 
 import argparse
 import ctypes as C
@@ -15,7 +15,7 @@ integer = C.c_int
 into = C.POINTER
 
 
-def bind(lib):
+def bind(lib, *, control=False):
     signatures = {
         "wll_encode_rgba": (ptr, integer, integer, size, into(ptr), into(size)),
         "wll_decode_rgba": (ptr, size, into(ptr), into(integer), into(integer)),
@@ -31,6 +31,9 @@ def bind(lib):
         "wll_decoder_decode": (ptr, ptr, size, ptr, integer, integer, size),
         "wll_free": (ptr,),
     }
+    if not control:
+        signatures["wll_encoder_set_threads"] = (ptr, integer)
+        signatures["wll_decoder_set_threads"] = (ptr, integer)
     for name, signature in signatures.items():
         fn = getattr(lib, name)
         fn.argtypes = signature
@@ -80,12 +83,14 @@ def verify_decode(lib, data, image, handle):
     finally:
         lib.wll_free(rgba)
     out = C.create_string_buffer(len(raw))
-    C.memset(out, 0xD5, len(raw))
-    if (
-        lib.wll_decoder_decode(handle, data, len(data), out, w, h, 4 * w)
-        or out.raw != raw
-    ):
-        raise ValueError("Reusable decoder mismatch")
+    for n in bench.WORKERS:
+        C.memset(out, 0xD5, len(raw))
+        if (
+            lib.wll_decoder_set_threads(handle, n)
+            or lib.wll_decoder_decode(handle, data, len(data), out, w, h, 4 * w)
+            or out.raw != raw
+        ):
+            raise ValueError(f"Reusable decoder mismatch with threads={n}")
 
 
 def inputs(seed):
@@ -96,32 +101,44 @@ def inputs(seed):
 
 def check(lib, seed=7, limit=None):
     bind(lib)
-    base = bind(bench.stock)
+    base = bind(bench.stock, control=True)
     ref = bench.Codec(base, 1)
     enc = lib.wll_encoder_new()
-    high = lib.wll_encoder_new()
+    explicit = lib.wll_encoder_new()
     dec = lib.wll_decoder_new()
     count = pixels = matched = 0
     try:
-        if not enc or not high or not dec:
+        if not enc or not explicit or not dec:
             raise MemoryError("WLL context")
-        if lib.wll_encoder_set_level(high, 1):  # WLL_LEVEL_HIGH
-            raise ValueError("High-effort encoder unavailable")
         for name, image in itertools.islice(inputs(seed), limit):
             cache = (0, 131072, 256 << 20)[(count + seed) % 3]
-            if lib.wll_encoder_set_cache_limit(
-                enc, cache
-            ) or lib.wll_decoder_set_cache_limit(dec, cache):
+            if (
+                lib.wll_encoder_set_cache_limit(enc, cache)
+                or lib.wll_encoder_set_cache_limit(explicit, cache)
+                or lib.wll_decoder_set_cache_limit(dec, cache)
+            ):
                 raise ValueError(f"{name} cache setting")
             payload = encode(lib, image)
             if encode(lib, image, enc) != payload:
                 raise ValueError(f"{name} context reuse changed default bytes")
-            original = encode(base, image)
-            legacy = encode(lib, image, high)
-            matched += legacy == original
-            for data in dict.fromkeys((payload, legacy, original)):
+            # C levels differ from bridge mode numbers. A new context uses
+            # Fast, while the historical WLL_LEVEL_DEFAULT aliases High.
+            streams = {"fast": payload}
+            for mode, level in (("fast", 0), ("high", 1), ("compact", 2)):
+                if lib.wll_encoder_set_level(explicit, level):
+                    raise ValueError(f"{name} cannot select {mode}")
+                for n in bench.WORKERS:
+                    if lib.wll_encoder_set_threads(explicit, n):
+                        raise ValueError(f"{name} cannot select threads={n}")
+                    data = encode(lib, image, explicit)
+                    if streams.setdefault(mode, data) != data:
+                        raise ValueError((name, mode, n, "different output"))
+            streams["wll"] = encode(base, image)
+            matched += streams["high"] == streams["wll"]
+            for data in dict.fromkeys(streams.values()):
                 verify_decode(lib, data, image, dec)
                 out = C.create_string_buffer(len(image[2]))
+                C.memset(out, 0xA5, len(image[2]))
                 ref.decode(image, data, out)
                 if out.raw != image[2]:
                     raise ValueError(f"{name} libwebp mismatch")
@@ -130,7 +147,7 @@ def check(lib, seed=7, limit=None):
     finally:
         lib.wll_decoder_free(dec)
         lib.wll_encoder_free(enc)
-        lib.wll_encoder_free(high)
+        lib.wll_encoder_free(explicit)
     return dict(
         seed=seed, images=count, pixel_count=pixels, upstream_byte_matches=matched
     )

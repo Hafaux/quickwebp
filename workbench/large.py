@@ -57,12 +57,7 @@ def synthetic():
 
 
 def check():
-    formats = {"fast": 0, "compact": 1}
-    codecs = {
-        (name, n): bench.Codec(bench.tuned, mode, n)
-        for name, mode in formats.items()
-        for n in (1, 2, 0)
-    }
+    codecs = bench.quick_encoders()
     stock = bench.Codec(bench.stock, 0)
     ref = bench.Codec(bench.stock, 1)
     results = []
@@ -70,23 +65,22 @@ def check():
         w, h, raw = img
         output = C.create_string_buffer(4 * w * h)
         sizes = {}
-        for name in formats:
+        for name in ("fast", *codecs):
             source = (
                 stock.encode(img, True)
                 if name == "fast"
-                else codecs[name, 1].encode(img, True)
+                else bench.checked_encode(img, codecs[name], (label, name))
             )
             sizes[name] = len(source)
-            for n in (1, 2, 0):
-                enc = codecs[name, n]
-                if name == "fast" or n != 1:
-                    assert enc.encode(img, True) == source, (label, w, h, name, n)
+            for n, decoder in codecs["quick_fast"].items():
                 C.memset(output, 0xA9, len(output))
-                enc.decode(img, source, output)
-                assert output.raw == raw, (label, w, h, name, n)
+                decoder.decode(img, source, output)
+                if output.raw != raw:
+                    raise ValueError((label, w, h, name, n))
             C.memset(output, 0x52, len(output))
             ref.decode(img, source, output)
-            assert output.raw == raw, (label, w, h, name, "libwebp")
+            if output.raw != raw:
+                raise ValueError((label, w, h, name, "libwebp"))
         results.append(dict(kind=label, w=w, h=h, bytes=sizes))
         print(label, w, h, sizes, flush=True)
     artifact("large.json").write_text(json.dumps(results, indent=2) + "\n")

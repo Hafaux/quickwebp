@@ -20,8 +20,8 @@ cmake -G Ninja -S "$src" -B "$out" -DCMAKE_BUILD_TYPE=Release \
   -DWEBP_BUILD_GIF2WEBP=OFF -DWEBP_BUILD_IMG2WEBP=OFF -DWEBP_BUILD_VWEBP=OFF \
   -DWEBP_BUILD_WEBPINFO=OFF -DWEBP_BUILD_WEBPMUX=OFF
 cmake --build "$out" --target webp sharpyuv
-clang -mcpu=native -O3 -flto -std=c11 -dynamiclib -fblocks \
-  -I.cache/wll/src -I"$src/src" -I.cache/wpd/include bridge.c .cache/wll/src/*.c \
+clang -mcpu=native -O3 -flto -std=c11 -dynamiclib \
+  -I.cache/wll/src -I"$src/src" -I.cache/wpd/include workbench/control_bridge.c .cache/wll/src/*.c \
   "$out/libwebp.a" "$out/libsharpyuv.a" .cache/wpd/target/release/libwpd_capi.a \
   -o .cache/libwebp-head.dylib
 wuffs_ref=38daabfd0423f56e4d9f691039760de68c1446a8

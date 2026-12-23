@@ -12,7 +12,7 @@ Run commands from the repository root. Start with [the local tests](../tests/REA
 | Prepare and measure the full image collection | [holdout.sh](holdout.sh) |
 | Inspect the method, expected results and dependencies | [Benchmark guide](../docs/benchmarks.md) |
 | Measure packing, transforms and complete sprite sheets | [Sprite guide](../sprites/README.md#reproduce-the-checks-and-timings) and [measure-sprites.sh](measure-sprites.sh) |
-| Try a verified ARM kernel inside the codec | [Zerolang experiments](zero/README.md) |
+| Reproduce the v0.4.0 verified ARM kernel experiment | [Zerolang experiments](zero/README.md) |
 | Build and test Windows DLLs | [Windows x64 guide](windows/README.md) |
 | Prepare local downloads | [Release guide](../docs/releases.md) |
 
@@ -22,6 +22,6 @@ Run commands from the repository root. Start with [the local tests](../tests/REA
 
 [atlas_workflow.py](atlas_workflow.py) covers the full atlas pipeline. [sprite_bench.py](sprite_bench.py), [transform_bench.py](transform_bench.py) and [pack_bench.py](pack_bench.py) time individual steps. [analyze_sprites.py](analyze_sprites.py) verifies the measurements and separates comparisons with identical pixels from those with visible or hidden pixel changes.
 
-The Rust crates under [challengers](challengers/) and [rotation](rotation/) are comparison adapters. [pins](pins/) contains download checksums. [patches/apple.patch](patches/apple.patch) reconstructs an older baseline from WLL. The codec uses [native](../native/), [lossy](../lossy/) and [the pinned VP8 sources](../third_party/libwebp/).
+The Rust crates under [challengers](challengers/) and [rotation](rotation/) are comparison adapters. [pins](pins/) contains download checksums. [patches/apple.patch](patches/apple.patch) reconstructs an older baseline from WLL. The current codec uses [native](../native/), [VP8](../vp8/) and [VP8L](../vp8l/). The frozen `.fast` inputs are WLL control files. New results identify QuickWebP Fast as `quick_fast` and check its decoded RGBA and worker determinism independently.
 
 Results go under `.work`. Use a fresh `QUICKWEBP_RESULTS` path for a different codec build. Keep spare space for several gigabytes of reference inputs when running the full suite.

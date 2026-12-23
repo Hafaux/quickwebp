@@ -49,7 +49,19 @@ PYTHON=python3 ./tests/run.sh
 
 These scripts compile local test executables under `.work`. They run AddressSanitizer and UndefinedBehaviorSanitizer together and ThreadSanitizer separately. The [native tests](native/) cover vector masks, boundaries, thread configurations, ordered blending, rotations and filtering. The codec script also reads external reference streams if the [comparison build and fixtures](../docs/benchmarks.md#reproduce-the-checks) are present. Set `PYTHON` to the same interpreter used to prepare them.
 
-The [VP8 tests](native/lossy.c) use a separately linked stock decoder and encoder. They check both lossy presets against an independent decoder, exact alpha, default and custom filtering, odd strides, worker counts, still streams with one to eight coefficient partitions and concurrent callers. They also force the image rows to wrap in the decoder's temporary buffer with the filter active. Extra mask cases exercise worker changes and an almost opaque source with one non-opaque pixel. The optional `--large` cases force the bounded working area to fill. [The loop filter test](native/filter.c) compares 262,144 filtered blocks with the independent decoder. [The partition tests](native/limits.c) force both lossy presets through header retries and through the second pass used with limited scratch memory. They check all 4,095 signed coefficient levels for all four coefficient types, every 16-block transparency pattern and the paired transform against separate transforms. They also compare all ten intra4 predictors and 124,672 flat and near-flat macroblocks against full reconstruction, across all 128 quantizer indices. The [boolean writer](native/boolean.c), [coefficient reader](native/coefficients.c), [RGBA import](native/import_vp8.c) and [color output](native/rgba_vp8.c) also have direct checks in the offline suite.
+The [VP8 interoperability tests](native/lossy.c) use a separately linked stock codec. They compare decoded pixels, check alpha, exercise padded rows and vary quality, dimensions and thread counts. The optional `--large` case stresses the high-resolution path.
+
+| Area | Focused checks |
+| --- | --- |
+| Public integration | [embedding](native/embedding.c) checks callback ownership, errors, feature flags, exact alpha, quantization and strided input. [cutouts](native/cutouts.c) checks transparent borders and saturated hidden RGB. |
+| VP8 encoding | [Import](native/convert.c), [analysis](native/analyze.c), [range writer](native/vp8_writer.c), [coefficients and quantization](native/vp8_symbols.c), [header retries](native/limits.c) and [alpha filters](native/opacity.c) |
+| Decoding | [VP8 syntax and reconstruction](native/vp8_read.c), [handwritten VP8L streams](native/vp8l_read.c), [residual strips](native/band_checks.c) and [boundaries](native/boundaries.c) |
+| VP8L encoding | [Worker determinism and round trips](native/vp8l_write.c), [repeating textures](../workbench/periods.py) and [forced fallbacks](../workbench/fallbacks.py) |
+| Rust | `cargo test --release` and `cargo test --release --no-default-features --features alloc,lossy,x86-dispatch` test a full and an encoder-only archive. |
+
+## Verification scope
+
+Local development uses Apple Silicon. Linux containers, cross-compilation, CPU emulation and Wine exercise additional targets. Such runs test build and behavior only. They cannot establish speed on physical Intel or AMD machines. ClangCL checks using substitute headers also leave validation against the native Windows SDK open.
 
 ## Generated-image checks
 

@@ -1,8 +1,21 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-#include <stdatomic.h>
-
 #include "raster.h"
 
+#ifdef QUICKWEBP_NO_THREADS
+typedef size_t qs_atomic_size;
+typedef int qs_atomic_int;
+#define qs_atomic_load(p) (*(p))
+#define qs_atomic_store(p, v) (*(p) = (v))
+#define qs_atomic_inc(p) ((*(p))++)
+#else
+#include <stdatomic.h>
+typedef _Atomic(size_t) qs_atomic_size;
+typedef atomic_int qs_atomic_int;
+#define qs_atomic_load(p) atomic_load_explicit((p), memory_order_relaxed)
+#define qs_atomic_store(p, v) \
+  atomic_store_explicit((p), (v), memory_order_relaxed)
+#define qs_atomic_inc(p) \
+  atomic_fetch_add_explicit((p), 1, memory_order_relaxed)
 #ifdef _WIN32
 #ifndef _WIN32_WINNT
 #define _WIN32_WINNT 0x0601
@@ -11,6 +24,7 @@
 #else
 #include <dispatch/dispatch.h>
 #include <unistd.h>
+#endif
 #endif
 
 typedef struct {
@@ -46,6 +60,10 @@ qs_context* qs_create(int workers, const qs_webp_api* api) {
   qs_context* ctx = calloc(1, sizeof(*ctx));
   if (!ctx) return NULL;
   if (api) ctx->api = *api;
+#ifdef QUICKWEBP_NO_THREADS
+  ctx->workers = 1;
+  ctx->limit = 1;
+#else
   int cpus;
 #ifdef _WIN32
   SYSTEM_INFO info;
@@ -56,6 +74,7 @@ qs_context* qs_create(int workers, const qs_webp_api* api) {
 #endif
   ctx->workers = workers;
   ctx->limit = workers ? workers : qs_max(1, qs_min(QS_THREADS, cpus));
+#endif
   return ctx;
 }
 
@@ -524,18 +543,18 @@ typedef struct {
   qs_job* staging;
   size_t stage_count, frame_bytes;
   uint32_t color;
-  _Atomic(size_t) next;
-  atomic_int error;
+  qs_atomic_size next;
+  qs_atomic_int error;
 } render_task;
 
 static void draw_lane(void* arg, size_t index) {
   render_task* t = arg;
   const qs_plan* p = t->plan;
+#ifndef QUICKWEBP_NO_THREADS
   if (t->staging) {
     qs_lane* lane = t->ctx->lane + index;
     uint8_t* pixels = (uint8_t*)(t->staging + t->stage_count);
-    for (size_t i = index; i < t->stage_count;
-         i = atomic_fetch_add_explicit(&t->next, 1, memory_order_relaxed)) {
+    for (size_t i = index; i < t->stage_count; i = qs_atomic_inc(&t->next)) {
       qs_job* j = t->staging + i;
       if (j->op.flags & QS_WEBP) {
         uint8_t* slot = t->frame_bytes ? pixels + i * t->frame_bytes : NULL;
@@ -543,7 +562,7 @@ static void draw_lane(void* arg, size_t index) {
         int status = decode(t->ctx, lane, j, NULL, &j->op.src, t->workers > 1,
                             &direct, slot);
         if (status) {
-          atomic_store_explicit(&t->error, status, memory_order_relaxed);
+          qs_atomic_store(&t->error, status);
           return;
         }
         j->op.flags &= ~QS_WEBP;
@@ -551,6 +570,7 @@ static void draw_lane(void* arg, size_t index) {
     }
     return;
   }
+#endif
   if (t->stripes) {
     /* Each worker owns complete rows and visits layers in source order. */
     const int first = t->clear ? 0 : p->top;
@@ -586,27 +606,27 @@ static void draw_lane(void* arg, size_t index) {
         if (y0 < y1) qs_paint(j, &j->op.src, t->dst, y0, y1, t->zero);
       }
       if (t->stripes == t->workers) break;
-      index = atomic_fetch_add_explicit(&t->next, 1, memory_order_relaxed);
+      index = qs_atomic_inc(&t->next);
       if (index >= (size_t)t->stripes) break;
     }
     return;
   }
   qs_lane* lane = t->ctx->lane + index;
   for (size_t i = index; i < p->count;) {
-    if (atomic_load_explicit(&t->error, memory_order_relaxed)) break;
+    if (qs_atomic_load(&t->error)) break;
     int status = whole(t->ctx, lane, p->jobs + i, t->dst, t->workers > 1);
     if (status) {
-      atomic_store_explicit(&t->error, status, memory_order_relaxed);
+      qs_atomic_store(&t->error, status);
       break;
     }
     if (t->workers == 1)
       i++;
     else
-      i = atomic_fetch_add_explicit(&t->next, 1, memory_order_relaxed);
+      i = qs_atomic_inc(&t->next);
   }
 }
 
-#ifdef _WIN32
+#if !defined(QUICKWEBP_NO_THREADS) && defined(_WIN32)
 typedef struct {
   render_task* task;
   atomic_int lane;
@@ -623,6 +643,9 @@ static void CALLBACK scheduled(PTP_CALLBACK_INSTANCE instance, void* context,
 #endif
 
 static void run(render_task* t) {
+#ifdef QUICKWEBP_NO_THREADS
+  draw_lane(t, 0);
+#else
   if (t->workers == 1) {
     draw_lane(t, 0);
     return;
@@ -643,8 +666,10 @@ static void run(render_task* t) {
                    dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), t,
                    draw_lane);
 #endif
+#endif
 }
 
+#ifndef QUICKWEBP_NO_THREADS
 /* Decode independent inputs in parallel, then give each compositor
  * worker exclusive rows in the original layer order. Limit decoded
  * storage and job metadata even for very long lists. Larger inputs
@@ -685,7 +710,7 @@ static int stage_layers(qs_context* ctx, const qs_plan* p, const qs_view* dst,
                          .next = (size_t)qs_min(workers, n),
                          .error = 0};
     run(&stage);
-    result = atomic_load_explicit(&stage.error, memory_order_relaxed);
+    result = qs_atomic_load(&stage.error);
     if (result) break;
     qs_plan rows = {.width = p->width,
                     .height = p->height,
@@ -711,6 +736,7 @@ static int stage_layers(qs_context* ctx, const qs_plan* p, const qs_view* dst,
   for (int i = 0; i < workers; i++) trim_workspace(ctx->lane + i);
   return result;
 }
+#endif
 
 int qs_render(qs_context* ctx, const qs_plan* p, const qs_view* dst, int clear,
               uint32_t fill) {
@@ -740,6 +766,21 @@ int qs_render(qs_context* ctx, const qs_plan* p, const qs_view* dst, int clear,
   if (clear && !p->overlap && p->area == (uint64_t)p->width * p->height &&
       (!p->over || (zero && !p->needs_base)))
     clear = 0;
+#ifdef QUICKWEBP_NO_THREADS
+  if (!stripes && clear) qs_clear_rows(dst, fill, 0, dst->height);
+  render_task t = {.ctx = ctx,
+                   .plan = p,
+                   .dst = dst,
+                   .workers = 1,
+                   .stripes = stripes,
+                   .clear = clear,
+                   .zero = zero,
+                   .color = fill,
+                   .next = 1,
+                   .error = 0};
+  run(&t);
+  return qs_atomic_load(&t.error);
+#else
   int workers = ctx->limit;
   uint64_t grain = 131072;
   uint64_t need = (p->cost + grain - 1) / grain;
@@ -822,7 +863,8 @@ int qs_render(qs_context* ctx, const qs_plan* p, const qs_view* dst, int clear,
                    .next = (size_t)workers,
                    .error = 0};
   run(&t);
-  return atomic_load_explicit(&t.error, memory_order_relaxed);
+  return qs_atomic_load(&t.error);
+#endif
 }
 
 int qs_blit(qs_context* ctx, const qs_command* cmd, const qs_view* dst) {

@@ -153,7 +153,6 @@ def extended(data, w, h):
 
 
 def verify_batch(items, full=False, seed=1):
-    lib = bench.library("tuned")
     fast = bench.Codec(bench.stock, 0)
     others = {
         "libwebp": bench.Codec(bench.stock, 1),
@@ -167,8 +166,8 @@ def verify_batch(items, full=False, seed=1):
                 "rust": bench.Codec(bench.challengers, 1),
             }
         )
-    codecs = {n: bench.Codec(lib, 0, n) for n in (1, 2, 0)}
-    compact = {n: bench.Codec(lib, 1, n) for n in codecs}
+    encoders = bench.quick_encoders()
+    codecs = encoders["quick_fast"]
     z0 = bench.Codec(bench.stock, 1)
     z6 = bench.Codec(bench.stock, 7)
     rust = bench.Codec(bench.challengers, 1)
@@ -177,26 +176,17 @@ def verify_batch(items, full=False, seed=1):
     for i, (name, img, files) in enumerate(items):
         w, h, raw = img
         out = C.create_string_buffer(len(raw))
-        expected = fast.encode(img, True)
-        encoded = compact[1].encode(img, True)
-        assert encoded[:4] == b"RIFF" and int.from_bytes(
-            encoded[4:8], "little"
-        ) + 8 == len(encoded)
+        control = fast.encode(img, True)
+        if "fast" in files and control != files["fast"]:
+            raise ValueError((name, "frozen WLL Fast fixture changed"))
+        generated = {
+            kind: bench.checked_encode(img, workers, (name, kind))
+            for kind, workers in encoders.items()
+        }
         stats["cases"] += 1
         stats["pixels"] += w * h
-        for n in codecs:
-            assert codecs[n].encode(img, True) == expected, ("WLL bytes", name, w, h, n)
-            assert compact[n].encode(img, True) == encoded, (
-                "compact bytes",
-                name,
-                w,
-                h,
-                n,
-            )
-            stats["verified_encodes"] += 2
-        tests = dict(files)
-        tests["fast"] = expected
-        tests["compact"] = encoded
+        stats["verified_encodes"] += len(encoders) * len(codecs)
+        tests = {"fast": control, **files, **generated}
         if not files:
             if max(w, h) < 16384 and i % 5 == 1:
                 tests["z0"] = z0.encode(img, True)
@@ -210,7 +200,8 @@ def verify_batch(items, full=False, seed=1):
                 decoder.decode(img, data, out)
                 assert out.raw == raw, ("pixels", name, src, w, h, k)
                 stats["native_decodes"] += 1
-        for src, data in [("fast", expected), ("compact", encoded)]:
+        for src in ("fast", *generated):
+            data = tests[src]
             for k, decoder in others.items():
                 C.memset(out, 0xBE, len(raw))
                 try:
@@ -259,4 +250,6 @@ def verify(groups):
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise SystemExit("Run without -O so validation checks remain enabled.")
     verify(sys.argv[1:] or ["gallery", "kodak", "misc"])

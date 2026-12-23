@@ -12,13 +12,15 @@ from native_timer import decode_ms
 
 def emit(dest):
     dest.mkdir(exist_ok=True, parents=True)
+    quick = bench.Codec(bench.tuned, 0, 1)
     compact = bench.Codec(bench.tuned, 1, 1)
     reference = bench.Codec(bench.stock, 1, 1)
     lines = []
     for group, r, src in fixtures():
-        fast = src.with_suffix(".fast")
+        fast = dest / (group + "-" + r["id"] + ".fast")
         pixels = src.with_suffix(".rgba")
         image = r["w"], r["h"], pixels.read_bytes()
+        fast.write_bytes(quick.encode(image, True))
         encoded = compact.encode(image, True)
         path = dest / (group + "-" + r["id"] + ".compact")
         for data in (fast.read_bytes(), encoded):
@@ -32,7 +34,7 @@ def emit(dest):
                     str(r["w"]),
                     str(r["h"]),
                     pixels.relative_to(Path.cwd()).as_posix(),
-                    fast.relative_to(Path.cwd()).as_posix(),
+                    "reference/" + fast.name,
                     "reference/" + path.name,
                 )
             )

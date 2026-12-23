@@ -8,9 +8,12 @@ from collections import Counter
 from pathlib import Path
 from statistics import median
 
+# In archived runs Fast had to reproduce the external WLL .fast file.
+# Current runs include a seventh decoder input from the independent writer.
 EXTERNAL = ("fast", "z0", "z6", "zen", "rust")
-KINDS = (*EXTERNAL, "compact")
-TESTS = ("encode", *KINDS)
+QUICK_KINDS = ("quick_fast", "compact")
+LEGACY_KINDS = (*EXTERNAL, "compact")
+KINDS = (*EXTERNAL, *QUICK_KINDS)
 ENC = ("Fast 1", "Fast 2", "Fast auto", "Compact 1", "Compact 2", "Compact auto")
 DEC = ("Quick 1", "Quick 2", "Quick auto")
 OWN = (*ENC, *DEC, "Previous")
@@ -18,6 +21,12 @@ OWN = (*ENC, *DEC, "Previous")
 
 def load(folder, label):
     freeze = json.loads((folder / "freeze.json").read_text())
+    current = "stream_sources" in freeze
+    kinds = KINDS if current else LEGACY_KINDS
+    if current and set(freeze["stream_sources"]) != set(kinds):
+        raise ValueError("Unexpected decoder input set")
+    fast = "quick_fast" if current else "fast"
+    tests = ("encode", *kinds)
     rows = {}
     issues = []
     for run, seed in enumerate(freeze["seeds"]):
@@ -34,11 +43,19 @@ def load(folder, label):
                 ):
                     raise ValueError(f"{name} duplicate or different build")
                 seen.add(name)
-                for kind in TESTS:
+                if (
+                    set(r["times"]) != set(tests)
+                    or set(r["streams"]) != set(kinds)
+                    or set(r["bytes"]) != set(kinds)
+                ):
+                    raise ValueError((name, "missing or unexpected streams"))
+                for kind in tests:
                     candidates = ENC if kind == "encode" else DEC
                     values = r["times"][kind]
                     if any(k not in values for k in (*candidates, "Previous")):
                         raise ValueError((name, kind, "missing result"))
+                    if current and kind != "encode" and "libwebp" not in values:
+                        raise ValueError((name, kind, "missing libwebp check"))
                     if any(
                         len(v) != freeze["rounds"] or min(v) <= 0
                         for v in values.values()
@@ -46,16 +63,13 @@ def load(folder, label):
                         raise ValueError((name, kind, "invalid samples"))
                 if r["errors"]:
                     issues.append(dict(run=run, name=name, errors=r["errors"]))
-                if not all(
-                    r["sizes"][k] == r["bytes"]["fast"]
-                    for k in ("Fast 1", "Fast 2", "Fast auto", "WLL Fast", "Previous")
+                for kind, names in (
+                    ("fast", ("WLL Fast", "Previous")),
+                    (fast, ("Fast 1", "Fast 2", "Fast auto")),
+                    ("compact", ("Compact 1", "Compact 2", "Compact auto")),
                 ):
-                    raise ValueError(f"{name} WLL output mismatch")
-                if not all(
-                    r["sizes"][k] == r["bytes"]["compact"]
-                    for k in ("Compact 1", "Compact 2", "Compact auto")
-                ):
-                    raise ValueError(f"{name} compact stream mismatch")
+                    if not all(r["sizes"][k] == r["bytes"][kind] for k in names):
+                        raise ValueError((name, kind, "encoder size mismatch"))
                 entry = rows.setdefault(
                     name,
                     {
@@ -98,7 +112,7 @@ def load(folder, label):
                 k: median(v[kind][k] for v in values)
                 for k in set.intersection(*(set(v[kind]) for v in values))
             }
-            for kind in TESTS
+            for kind in tests
         }
     data = sorted(rows.values(), key=lambda r: r["name"])
     return data, issues
@@ -159,9 +173,10 @@ def by_size(r):
 
 
 def overview(rows, detail=False):
-    sizes = {k: sum(r["bytes"][k] for r in rows) for k in KINDS}
-    smaller = sum(r["bytes"]["compact"] < r["bytes"]["fast"] for r in rows)
-    bigger = sum(r["bytes"]["compact"] > r["bytes"]["fast"] for r in rows)
+    kinds = KINDS if "quick_fast" in rows[0]["bytes"] else LEGACY_KINDS
+    sizes = {k: sum(r["bytes"][k] for r in rows) for k in kinds}
+    smaller = sum(r["bytes"]["compact"] < r["sizes"]["Fast auto"] for r in rows)
+    bigger = sum(r["bytes"]["compact"] > r["sizes"]["Fast auto"] for r in rows)
     results = dict(
         images=len(rows),
         pixels=sum(r["w"] * r["h"] for r in rows),
@@ -172,8 +187,10 @@ def overview(rows, detail=False):
         decode_external=compare(rows, EXTERNAL),
     )
     if detail:
-        results["decode"] = {src: compare(rows, (src,)) for src in KINDS}
-        results["decode_with_compact"] = compare(rows, KINDS)
+        results["decode"] = {src: compare(rows, (src,)) for src in kinds}
+        results["decode_with_compact"] = compare(rows, LEGACY_KINDS)
+        if "quick_fast" in sizes:
+            results["decode_all"] = compare(rows, kinds)
         results["best_external_per_source_ms"] = sum(
             results["decode"][k]["ms"][results["decode"][k]["fastest"]]
             for k in EXTERNAL
@@ -182,6 +199,8 @@ def overview(rows, detail=False):
 
 
 def write_csv(rows, path):
+    current = "quick_fast" in rows[0]["bytes"]
+    kinds = KINDS if current else LEGACY_KINDS
     with path.open("w", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
         writer.writerow(
@@ -203,10 +222,11 @@ def write_csv(rows, path):
                 "compact_bytes",
                 "fast_bytes",
                 "z6_bytes",
+                *(["wll_fast_bytes"] if current else []),
             ]
         )
         for r in rows:
-            for kind in TESTS:
+            for kind in ("encode", *kinds):
                 d = r["typical"][kind]
                 rivals = sorted(k for k in d if k not in OWN)
                 fastest = min(rivals, key=d.get)
@@ -226,7 +246,10 @@ def write_csv(rows, path):
                         *(round(d[k], 7) for k in own[:3]),
                         round(d[fastest] / d[own[2]], 6),
                         round(d["Compact auto"], 7) if kind == "encode" else "",
-                        *[r["bytes"][k] for k in ("compact", "fast", "z6")],
+                        r["bytes"]["compact"],
+                        r["sizes"]["Fast auto"],
+                        r["bytes"]["z6"],
+                        *([r["bytes"]["fast"]] if current else []),
                     ]
                 )
 

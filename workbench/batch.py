@@ -10,10 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from statistics import median
 
-from analyze import EXTERNAL
-from corpus import bench, load
-from implementations import codec, encoders
-from measure import SEEDS
+from analyze import EXTERNAL, QUICK_KINDS
 
 worker = threading.local()
 CALLERS = (1, 2, 4, 8, 12)
@@ -48,6 +45,8 @@ DECODE = (
 
 
 def setup(name, encode):
+    from implementations import codec
+
     worker.handle = codec(name, encode)
 
 
@@ -60,19 +59,25 @@ def execute(job):
 
 
 def make_fixtures():
-    encoder = bench.Codec(bench.tuned, 1, 1)
+    from corpus import bench, load
+    from implementations import codec
+
+    modes = bench.quick_encoders()
     threaded = codec("libwebp z0 MT", True)
-    check = codec("libwebp", False)
+    checks = {k: codec(k, False) for k in ("libwebp", "Quick 1")}
     items = []
     for group, key, img, streams in load():
-        streams["compact"] = encoder.encode(img, True)
+        for kind, workers in modes.items():
+            streams[kind] = bench.checked_encode(img, workers, (group, key, kind))
         # libwebp may choose a different representation in threaded mode.
         streams["z0mt"] = threaded.encode(img, True)
-        for k in ("z0mt", "compact"):
-            out = C.create_string_buffer(len(img[2]))
-            check.decode(img, streams[k], out)
-            if out.raw != img[2]:
-                raise ValueError((group, key, k, "reference mismatch"))
+        out = C.create_string_buffer(len(img[2]))
+        for k in ("z0mt", *modes):
+            for name, check in checks.items():
+                C.memset(out, 0xA5, len(img[2]))
+                check.decode(img, streams[k], out)
+                if out.raw != img[2]:
+                    raise ValueError((group, key, k, name, "pixel mismatch"))
         items.append((img, streams))
     if len(items) != 64:
         raise ValueError("Missing development files")
@@ -99,6 +104,8 @@ def execute_series(pool, jobs, expected):
 
 
 def run_trial(items, order, callers, name, source):
+    from implementations import encoders
+
     encode = source == "encode"
     expected = None
     jobs = []
@@ -118,6 +125,8 @@ def run_trial(items, order, callers, name, source):
 
 
 def collect(path):
+    from measure import SEEDS
+
     inputs = make_fixtures()
     runs = []
     for run, seed in enumerate(SEEDS):
@@ -129,11 +138,14 @@ def collect(path):
             rng.shuffle(order)
             external = [(i, k) for k in EXTERNAL for i in order]
             rng.shuffle(external)
-            compact = [(i, "compact") for i in order]
             jobs = (
                 [(k, "encode", order) for k in ENCODE]
                 + [(k, "external", external) for k in DECODE]
-                + [(k, "compact", compact) for k in DECODE]
+                + [
+                    (k, kind, [(i, kind) for i in order])
+                    for kind in QUICK_KINDS
+                    for k in DECODE
+                ]
             )
             rng.shuffle(jobs)
             for name, src, sequence in jobs:
@@ -156,7 +168,9 @@ def collect(path):
 
 def summarize(rows, folder):
     out = []
-    for source in ("encode", "external", "compact"):
+    for source in ("encode", "external", *QUICK_KINDS):
+        if source == "quick_fast" and not any(r["source"] == source for r in rows):
+            continue  # Archived runs only recorded Compact separately.
         for n in CALLERS:
             subset = [r for r in rows if r["callers"] == n and r["source"] == source]
             med = {

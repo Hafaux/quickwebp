@@ -14,11 +14,10 @@ export PYTHONPATH="workbench:."
 ./workbench/build.sh
 ./workbench/prepare-misc.sh
 ./workbench/vp8/controls.sh
-"$PYTHON" workbench/vp8/vendor.py
 "$PYTHON" workbench/vp8/check.py
 ```
 
-[The control build](controls.sh) verifies [the pinned archives](../pins/vp8.txt) and puts its additional libraries under `.work/vp8/build`. The base build uses [these checksums](../pins/) and the Rust comparison crates have a Cargo lockfile. [vendor.py](vendor.py) checks every file in the pinned libwebp source subset. [check.py](check.py) compares independent implementations of the quality metrics and decodes 11 externally produced WebP images with multiple worker counts.
+[The control build](controls.sh) verifies [the pinned archives](../pins/vp8.txt) and puts its additional libraries under `.work/vp8/build`. The base build uses [these checksums](../pins/) and the Rust comparison crates have a Cargo lockfile. The reference codecs are separate from the product. [spec.py](spec.py) regenerates the [VP8 numerical tables](../../vp8/tables.h) from the plain-text RFC. [check.py](check.py) compares independent implementations of the quality metrics and decodes 11 externally produced WebP images with multiple worker counts.
 
 ## Run comparisons
 
@@ -99,23 +98,22 @@ The first pass through a batch warms the contexts. Five more passes interleave t
 
 ## Compare the lossy presets
 
-[presets.py](presets.py) compares both QuickWebP modes with three configurations of the pinned libwebp revision. It measures full native saves from RGBA, then opens each kind of QuickWebP file with QuickWebP, WPD and libwebp. The optional baseline is a previous QuickWebP build made with `./build-native.sh`. With it the runner also times that version and requires the new fast preset to match its files byte for byte.
+[presets.py](presets.py) compares both QuickWebP modes with methods 0, 2 and 4 of the pinned libwebp revision, including a raw-alpha method 0 control. It measures full native saves from RGBA, then opens each kind of QuickWebP file with QuickWebP, WPD and libwebp. The optional baseline is a previous QuickWebP build made with `./build-native.sh`. With it the runner also times that version and requires the new fast preset to match its decoded RGBA. The `--baseline-compact` flag includes a second baseline if that version provides compact encoding.
 
-After building the controls, use these commands from a Git checkout with the v0.2.0 tag. The reserved run requires the collection prepared by `inputs.py` above.
+For the 0.5 implementation compare against a checkout with the v0.4.0 tag. The reserved run requires the collection prepared by `inputs.py` above. Use an empty results directory.
 
 ```sh
-out=.work/vp8/presets
-mkdir -p "$out/v020"
-git archive v0.2.0 | tar -x -C "$out/v020"
-"$out/v020/build-native.sh"
-base="$out/v020/.cache/tuned.dylib"
-"$PYTHON" workbench/vp8/presets.py "$out/dev.json.gz" --baseline "$base" --rounds 5
-"$PYTHON" workbench/vp8/presets.py "$out/dev_single.json.gz" --baseline "$base" --rounds 5 --threads 1
-"$PYTHON" workbench/vp8/presets.py "$out/reserved.json.gz" --baseline "$base" --group reserved --rounds 3
-"$PYTHON" workbench/vp8/preset_report.py "$out" "$out/results.html"
+out=.work/vp8/v05
+mkdir -p "$out/v040"
+git archive v0.4.0 | tar -x -C "$out/v040"
+"$out/v040/build-native.sh"
+base="$out/v040/.cache/tuned.dylib"
+"$PYTHON" workbench/vp8/presets.py "$out/dev.json.gz" --baseline "$base" --baseline-compact --rounds 5
+"$PYTHON" workbench/vp8/presets.py "$out/dev_single.json.gz" --baseline "$base" --baseline-compact --rounds 5 --threads 1
+"$PYTHON" workbench/vp8/presets.py "$out/reserved.json.gz" --baseline "$base" --baseline-compact --group reserved --rounds 3
 ```
 
-The [offline report](preset_report.py) uses the Python standard library. Point it at `records/presets` in the extracted benchmark archive to check the totals from the raw measurements and regenerate the interactive comparison without rebuilding any codec.
+[The historical offline report](preset_report.py) uses the Python standard library. Point it at `records/presets` in the [0.3.0 benchmark archive](https://github.com/Hafaux/quickwebp/releases/tag/v0.3.0) to regenerate that release's interactive comparison. That template labels its baseline 0.2.0. Use the per-run JSON summary for other baselines.
 
 The defaults are quality 75 and automatic worker selection. Each round measures one call per implementation in shuffled order. The summary adds per-image median elapsed and process CPU times. The independent stock decoder checks transparency, verifies the fast preset against libwebp method 0 and supplies the reference pixels for every timed decode. Both QuickWebP encoders must produce identical files in serial and automatic operation. The [quality metrics](quality.c) use RGB composited onto black. The JSON includes every input hash, encoded and decoded hashes, sizes, quality measurements, individual times and aggregate results.
 

@@ -4,7 +4,7 @@
 
 /* QuickWebP still-image codec. The original VP8L entry points preserve
  * every RGBA byte, including the colors of fully transparent pixels.
- * The explicit lossy entry points use VP8 for color and preserve alpha. */
+ * Lossy entry points use VP8 for color and preserve alpha by default. */
 #ifndef WLL_H
 #define WLL_H
 #define QUICKWEBP_NATIVE 1
@@ -16,7 +16,7 @@
 extern "C" {
 #endif
 
-#define QUICKWEBP_VERSION "0.4.0"
+#define QUICKWEBP_VERSION "0.5.0"
 #define WLL_MAX_WORKERS 16
 #define WLL_MAX_DIMENSION 16384
 #define WLL_LOSSY_MAX_DIMENSION 16383
@@ -28,7 +28,13 @@ typedef enum {
   WLL_ERR_INVALID_DATA, /* decoding: corrupt or truncated file */
   WLL_ERR_UNSUPPORTED,  /* decoding: WebP features this decoder lacks */
   WLL_ERR_LIMIT,        /* bitstream or configured resource limit */
+  WLL_ERR_DIMENSIONS,   /* dimensions exceed the format's limits */
+  WLL_ERR_PARTITION,    /* the VP8 mode or coefficient partition is too large */
+  WLL_ERR_OUTPUT,       /* caller could not reserve the output buffer */
 } wll_status;
+
+/* Static, non-null text. The caller must not free it. */
+const char* wll_status_str(wll_status status);
 
 /* Single-call encoders and decoders and new contexts use automatic
  * scheduling. Lossless encoding starts in FAST mode as of QuickWebP 0.4.
@@ -51,10 +57,8 @@ void wll_encoder_free(wll_encoder* enc);
  * 16 tasks according to image size. The native default is automatic. */
 wll_status wll_encoder_set_threads(wll_encoder* enc, int threads);
 
-/* FAST preserves WLL Fast bytes. COMPACT searches predictors, a palette,
- * color transforms and cache entries. HIGH retains the upstream high-effort
- * algorithm. DEFAULT is its legacy name and keeps its original ABI value.
- * All three are pixel-exact. New encoders select FAST. */
+/* Lossless compression effort. All three are pixel-exact. DEFAULT is the
+ * historical name of HIGH. New encoders select FAST. */
 enum {
   WLL_LEVEL_FAST = 0,
   WLL_LEVEL_HIGH = 1,
@@ -69,7 +73,7 @@ wll_status wll_encoder_encode(wll_encoder* enc, const uint8_t* rgba, int width,
                               size_t* out_size);
 
 /* Lossy VP8, straight RGBA input, integer quality 0..100. Even quality
- * 100 uses 4:2:0 and may change RGB. Alpha is always exact. Dimensions
+ * 100 uses 4:2:0 and may change RGB. Alpha is exact by default. Dimensions
  * must be 1..WLL_LOSSY_MAX_DIMENSION. Free output with wll_free().
  * These calls leave the lossless level unchanged. */
 wll_status wll_encoder_encode_lossy(wll_encoder* enc, const uint8_t* rgba,
@@ -79,7 +83,7 @@ wll_status wll_encode_lossy_rgba(const uint8_t* rgba, int width, int height,
                                  size_t stride, int quality, uint8_t** out,
                                  size_t* out_size);
 /* Denser lossy VP8 on the same quality scale. Prediction, quantization
- * and filtering can change RGB relative to the fast preset. Alpha is exact. */
+ * and filtering can change RGB relative to the fast preset. Alpha is exact by default. */
 wll_status wll_encoder_encode_lossy_compact(wll_encoder* enc,
                                             const uint8_t* rgba, int width,
                                             int height, size_t stride,
@@ -88,6 +92,40 @@ wll_status wll_encoder_encode_lossy_compact(wll_encoder* enc,
 wll_status wll_encode_lossy_compact_rgba(const uint8_t* rgba, int width,
                                          int height, size_t stride, int quality,
                                          uint8_t** out, size_t* out_size);
+
+/* Lossy-only alpha controls. Set the number of evenly spaced levels (2..256)
+ * or supply a 256-byte mapping. The table is copied synchronously. A NULL
+ * table or 256 levels restores exact alpha. This affects subsequent lossy
+ * calls on this encoder, including quality 100. Input RGBA is never changed. */
+wll_status wll_encoder_set_alpha_levels(wll_encoder* enc, int levels);
+wll_status wll_encoder_set_alpha_lut(wll_encoder* enc, const uint8_t* table);
+
+typedef enum {
+  WLL_MODE_LOSSLESS = 0, /* uses the encoder's current lossless level */
+  WLL_MODE_LOSSY = 1,
+  WLL_MODE_LOSSY_COMPACT = 2,
+} wll_mode;
+
+/* Called once on the calling thread when the final file size is known.
+ * Return writable storage for at least that many bytes, or NULL to refuse.
+ * Storage belongs to the caller, must remain valid until encode_to returns
+ * and must not overlap any input. Do not reenter this encoder in reserve.
+ * QuickWebP never frees or retains this storage. */
+typedef uint8_t* (*wll_reserve_fn)(void* context, size_t bytes);
+
+/* Write a complete WebP directly into caller-owned storage. On success
+ * *written equals the size requested from reserve. On error it is zero.
+ * Pass 0 for quality in lossless mode. */
+wll_status wll_encoder_encode_to(wll_encoder* enc, const uint8_t* rgba,
+                                 int width, int height, size_t stride,
+                                 wll_mode mode, int quality,
+                                 wll_reserve_fn reserve, void* context,
+                                 size_t* written);
+
+/* Encoders and decoders keep freed work buffers for reuse up to this limit.
+ * Larger buffers are released after each call. 0 keeps none. */
+#define WLL_DEFAULT_CACHE_LIMIT ((size_t)256 << 20)
+wll_status wll_encoder_set_cache_limit(wll_encoder* enc, size_t bytes);
 
 /* Decoding.
  *
@@ -106,6 +144,7 @@ wll_status wll_get_info(const uint8_t* data, size_t size, int* width,
 #define WLL_DEFAULT_MAX_INPUT_BYTES ((size_t)256 << 20)
 #define WLL_DEFAULT_MAX_WORKSPACE_BYTES ((size_t)512 << 20)
 
+#ifndef QUICKWEBP_NO_DECODE
 wll_status wll_decode_rgba(const uint8_t* data, size_t size, uint8_t** rgba,
                            int* width, int* height);
 
@@ -145,12 +184,8 @@ wll_status wll_decoder_decode(wll_decoder* dec, const uint8_t* data,
                               size_t size, uint8_t* rgba, int width, int height,
                               size_t stride);
 
-/* Encoders and decoders keep freed work buffers for reuse up to this many
- * bytes in total; larger buffers are released after each call. 0 keeps
- * none. */
-#define WLL_DEFAULT_CACHE_LIMIT ((size_t)256 << 20)
-wll_status wll_encoder_set_cache_limit(wll_encoder* enc, size_t bytes);
 wll_status wll_decoder_set_cache_limit(wll_decoder* dec, size_t bytes);
+#endif
 
 #ifdef __cplusplus
 }

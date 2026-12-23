@@ -14,6 +14,7 @@
 #define WLL_MEM_H
 
 #include <stddef.h>
+#include "wll.h"
 
 #define WLL_MEM_CACHED_BLOCKS 16
 
@@ -33,7 +34,13 @@ typedef struct {
   size_t allocated;  /* live and cached payload capacity */
   int exceeded;
   int skip_optional; /* A bounded decoder retry without acceleration tables. */
+  wll_reserve_fn reserve;
+  void* reserve_context;
+  int refused;
 } wll_mem;
+
+/* Final file bytes only. Workspace and alpha substreams use separate storage. */
+uint8_t* wll_mem_output(wll_mem* m, size_t bytes);
 
 /* An empty cache keeping at most `limit` bytes. */
 void wll_mem_init(wll_mem* m, size_t limit);

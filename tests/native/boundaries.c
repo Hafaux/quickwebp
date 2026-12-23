@@ -212,7 +212,7 @@ static void reference_streams(wll_decoder* dec, const char* manifest) {
   fclose(list);
   /* Match the external and locally generated fixtures in reference_paths.py.
    * Include independently encoded transforms, predictors and prefix groups. */
-  assert(count == 64 * 6 + 2 + 3 + 268 + 21);
+  assert(count == 64 * 7 + 2 + 3 + 268 + 21);
   printf("Verified %zu reference streams and %zu output layouts.\n", count,
          count * 3);
 }

@@ -189,7 +189,14 @@ def compact(label, r):
         size=dict(
             rows=[
                 ("QuickWebP Compact", sizes["compact"]),
-                ("Fast & WLL Fast", sizes["fast"]),
+                *(
+                    [
+                        ("QuickWebP Fast", sizes["quick_fast"]),
+                        ("WLL Fast", sizes["fast"]),
+                    ]
+                    if "quick_fast" in sizes
+                    else [("Fast & WLL Fast", sizes["fast"])]
+                ),
                 ("libwebp level 0", sizes["z0"]),
                 ("libwebp level 6", sizes["z6"]),
             ]

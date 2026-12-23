@@ -13,18 +13,10 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 PROJECT = HERE.parent.parent
-sys.path.insert(0, str(PROJECT))
-from lossy.sources import UPSTREAM, sources  # noqa: E402
+PLATFORM = PROJECT / "platform/windows"
 
 SIMDE = "2a00b791016f71a2f49e2a51553e53987ad28a58"
 PYWIN = "0eb85c2dfccccf1b17352de4c397f69194035b7d37149eacc16f1147d93de3b8"
-FILES = {
-    "Block.h": "bb5b39ec8934dd016346507204b435592deac561380e4b39cfd891c6b14d385f",
-    "Block_private.h": "c0aa9d9ef457141787430a408ec1e6c67ff08168e09c7d5f9c9ffef7030cb837",
-    "runtime.c": "b64e619d365d09a444a275a2dec0e8d2129ed811b74231ec6a230a2ac363f3cc",
-    "data.c": "f332e0e05c179dadd982344352c2ab7bb80e142ba31d24f9f8b7cdd488a07f69",
-    "LICENSE": "0ca84095d1de77cad1a866ebbad28f8db98a0826c6055d92b0608c5baa1643e2",
-}
 
 
 def run(*args, **kwargs):
@@ -93,12 +85,7 @@ def headers(directory):
         "git", "status", "--porcelain", "--", "simde", "COPYING", cwd=simde
     ):
         raise ValueError(f"Expected clean SIMDe v0.8.4 at {simde}")
-    blocks = PROJECT / "platform/linux/blocks"
-    for name, expected in FILES.items():
-        p = blocks / name
-        if hashlib.sha256(p.read_bytes()).hexdigest() != expected:
-            raise ValueError(f"Expected original {p}")
-    return simde, blocks
+    return simde
 
 
 def main():
@@ -130,18 +117,17 @@ def main():
             f"Set MINGW_ROOT to an unpacked LLVM-MinGW release, or put {compiler} on PATH"
         )
     print(output(cc, "--version").splitlines()[0])
-    simde, blocks = headers(PROJECT / ".work/windows")
+    simde = headers(PROJECT / ".work/windows")
     dll = dest / "quickwebp.dll"
     implib = dest / "libquickwebp.dll.a"
     exe = dest / "boundaries.exe"
-    masks = dest / "masks.exe"
+    embedding = dest / "embedding.exe"
     # The test runner must call the exported functions of this exact DLL.
     flags = [
         "-std=c11",
         "-O3",
         f"-ffile-prefix-map={PROJECT}=.",
         f"-ffile-prefix-map={src}=native",
-        f"-ffile-prefix-map={blocks}=blocks",
         f"-ffile-prefix-map={simde}=simde",
         "-static",
         "-Wl,--no-insert-timestamp",
@@ -153,40 +139,26 @@ def main():
         src,
     ]
     probe = dest / "_qw_cpu.dll"
-    run(cc, *flags, "-march=x86-64", "-shared", HERE / "cpu.c", "-o", probe)
+    run(cc, *flags, "-march=x86-64", "-shared", PLATFORM / "cpu.c", "-o", probe)
     flags.append("-m" + args.isa)
     run(
         cc,
         *flags,
-        "-fblocks",
-        "-Xclang",
-        "-static-libclosure",
-        "-DBlocksRuntime_STATIC",
-        "-DPATCH_ONLY",
-        "-DQUICKWEBP_VP8",
-        "-DWEBP_USE_THREAD",
+        "-ffp-contract=off",
         "-DNDEBUG",
         "-flto",
         "-I",
         PROJECT,
-        "-I",
-        UPSTREAM,
-        "-I",
-        UPSTREAM / "src",
         "-D_WIN32_WINNT=0x0601",
         "-I",
-        HERE,
-        "-I",
-        blocks,
+        PLATFORM,
         "-isystem",
         simde,
         "-shared",
-        HERE / "quickwebp.def",
-        HERE / "threads.c",
-        *sorted(src.glob("*.c")),
-        *sources(args.isa),
-        blocks / "runtime.c",
-        blocks / "data.c",
+        PLATFORM / "quickwebp.def",
+        PLATFORM / "threads.c",
+        *(src / Path(name).name if name.startswith("native/") else PROJECT / name
+          for name in (src / "sources.txt").read_text().splitlines()),
         PROJECT / "bridge.c",
         "-Xlinker",
         "--out-implib",
@@ -257,27 +229,11 @@ def main():
         "-o",
         link_check,
     )
-    run(
-        cc,
-        *flags,
-        "-fblocks",
-        "-Wno-unused-function",
-        "-I",
-        HERE,
-        "-isystem",
-        simde,
-        PROJECT / "tests/native/masks.c",
-        "-o",
-        masks,
-    )
+    run(cc, *flags, PROJECT / "tests/native/embedding.c", implib, "-o", embedding)
     for srcpath, name in [
         (PROJECT / "LICENSE", "LICENSE"),
         (PROJECT / "NOTICE", "NOTICE"),
-        (UPSTREAM / "COPYING", "libwebp-LICENSE.txt"),
-        (UPSTREAM / "PATENTS", "libwebp-PATENTS.txt"),
-        (UPSTREAM / "AUTHORS", "libwebp-AUTHORS.txt"),
         (simde / "COPYING", "SIMDe-LICENSE.txt"),
-        (blocks / "LICENSE", "BlocksRuntime-LICENSE.txt"),
         (src / "wll.h", "wll.h"),
         (PROJECT / "quickwebp.py", "quickwebp.py"),
         (PROJECT / "quicksprites.py", "quicksprites.py"),
@@ -323,7 +279,7 @@ def main():
         import baselines
 
         baselines.build(dest, args.isa, cc)
-    for p in (dll, sprite, exe, masks, probe, command):
+    for p in (dll, sprite, exe, embedding, probe, command):
         print(p.name, hashlib.sha256(p.read_bytes()).hexdigest())
     if os.name == "nt":
         import ctypes
@@ -332,7 +288,7 @@ def main():
         if level < {"sse2": 0, "ssse3": 1, "avx2": 2}[args.isa]:
             print(f"Skipping {args.isa} execution. CPU or OS support is missing.")
             return
-        run(masks, cwd=dest)
+        run(embedding, cwd=dest)
         run(exe, cwd=dest)
         run(link_check, cwd=dest)
         run(dest / "codec-api.exe", cwd=dest)

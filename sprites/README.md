@@ -21,6 +21,8 @@ Open the [interactive example](example.html) locally to compare twelve packed it
 
 The demo generates these twelve original pickups. It writes `pickups.webp`, `pickups.json` and `upright.webp`. The last file shows the recovered frames after a save and reload. The demo checks the pixels in each frame including RGB under zero alpha.
 
+In the 0.5 source build, `Surface.to_webp` and `Atlas.export` accept the same [optional alpha mapping](../docs/codec.md#alpha-mapping) as the codec. For example, `atlas.export(mode="lossy-compact", quality=90, alpha_levels=64)` maps alpha on this export only. Omit the option for exact alpha.
+
 ## Make a sheet
 
 ```python

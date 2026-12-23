@@ -27,13 +27,10 @@ def package(prefix: Path, png: Path, platform: str, dest: Path) -> Path:
         "include/quickwebp/quicksprites.h",
         "lib/cmake/QuickWebP/QuickWebPConfig.cmake",
         "share/doc/QuickWebP/NOTICE",
-        "share/doc/QuickWebP/libwebp-COPYING.txt",
     ]
-    if platform.startswith("Linux"):
-        expected.append("share/doc/QuickWebP/BlocksRuntime-LICENSE.txt")
     if platform == "Linux-x64":
-        expected.extend(("lib/_qw_cpu.so", "share/doc/QuickWebP/SIMDe-LICENSE.txt"))
-        for level in ("v2", "v3"):
+        expected.append("share/doc/QuickWebP/SIMDe-LICENSE.txt")
+        for level in (("v2", "v3") if (prefix / "lib/_qw_cpu.so").is_file() else ()):
             for lib in ("quickwebp", "quicksprites"):
                 expected.append(f"lib/glibc-hwcaps/x86-64-{level}/lib{lib}.so")
 

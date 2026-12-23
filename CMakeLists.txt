@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21...4.0)
-project(QuickWebP VERSION 0.4.0 LANGUAGES C
+project(QuickWebP VERSION 0.5.0 LANGUAGES C
   DESCRIPTION "Still WebP codec and RGBA sprite compositor")
 
 include(GNUInstallDirs)
@@ -9,6 +9,15 @@ list(APPEND CMAKE_MODULE_PATH "${QuickWebP_SOURCE_DIR}/cmake")
 include(QuickWebPSources)
 include(QuickWebPSimde)
 
+option(BUILD_SHARED_LIBS "Build shared libraries instead of static archives" ON)
+option(QUICKWEBP_NO_THREADS "Omit the internal thread runtime" OFF)
+option(QUICKWEBP_NO_LOSSY "Omit VP8 support" OFF)
+option(QUICKWEBP_NO_LOSSLESS "Omit standalone VP8L images (ALPH is retained)" OFF)
+option(QUICKWEBP_NO_DECODE "Build only encoders and header inspection" OFF)
+option(QUICKWEBP_BUILD_SPRITES "Build QuickSprites alongside the codec" ON)
+if(QUICKWEBP_NO_LOSSY AND QUICKWEBP_NO_LOSSLESS)
+  message(FATAL_ERROR "Enable at least one of the lossy or lossless codecs")
+endif()
 option(QUICKWEBP_LTO "Use link-time optimization if the toolchain supports it" ON)
 option(QUICKWEBP_INSTALL "Generate the install and package targets" ON)
 option(QUICKWEBP_FETCH_SIMDE "Clone the pinned SIMDe if an x86-64 build finds none" OFF)
@@ -40,10 +49,19 @@ if(PROJECT_IS_TOP_LEVEL)
 endif()
 
 # Toolchain and target.
-if(MSVC OR NOT CMAKE_C_COMPILER_ID MATCHES "Clang")
-  message(FATAL_ERROR
-    "QuickWebP uses Clang's C blocks. Configure with -DCMAKE_C_COMPILER=clang, "
-    "or LLVM-MinGW on Windows. Found ${CMAKE_C_COMPILER_ID} at ${CMAKE_C_COMPILER}.")
+if(NOT CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
+  message(FATAL_ERROR "Use GCC, Clang or clang-cl for the SIMD vector extensions.")
+endif()
+set(_clang_option "")
+if(MSVC)
+  set(_clang_option "/clang:")
+endif()
+if(QUICKWEBP_NO_DECODE)
+  set(QUICKWEBP_BUILD_SPRITES OFF)
+  set(QUICKWEBP_BUILD_CLI OFF)
+endif()
+if(NOT QUICKWEBP_BUILD_SPRITES OR NOT BUILD_SHARED_LIBS)
+  set(QUICKWEBP_PYTHON_ACCELERATOR OFF)
 endif()
 if(NOT APPLE AND NOT WIN32 AND NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
   message(FATAL_ERROR "QuickWebP supports Linux, macOS and Windows")
@@ -56,7 +74,7 @@ check_c_source_compiles("
 #endif
 int main(void) { return 0; }" QUICKWEBP_TARGET_ARM64)
 check_c_source_compiles("
-#ifndef __x86_64__
+#if !defined(__x86_64__) && !defined(_M_X64)
 #error
 #endif
 int main(void) { return sizeof(void*) == 8 ? 0 : 1; }" QUICKWEBP_TARGET_X64)
@@ -71,8 +89,19 @@ else()
     "AArch64 on Linux and macOS, or x86-64")
 endif()
 
+set(_dispatch_default OFF)
+if(_family STREQUAL "x86" AND NOT QUICKWEBP_CPU AND NOT QUICKWEBP_X86_HWCAPS)
+  set(_dispatch_default ON)
+endif()
+option(QUICKWEBP_X86_DISPATCH
+  "Include SSE2, SSE4.1 and AVX2 pixel kernels in a single x86-64 library" ${_dispatch_default})
+if(QUICKWEBP_X86_DISPATCH AND
+    (NOT _family STREQUAL "x86" OR QUICKWEBP_CPU OR QUICKWEBP_X86_HWCAPS))
+  message(FATAL_ERROR "Use runtime dispatch with a baseline x86-64 build. Disable QUICKWEBP_X86_DISPATCH for a fixed CPU or glibc-hwcaps.")
+endif()
+
 set(_lto "")
-if(QUICKWEBP_LTO)
+if(QUICKWEBP_LTO AND BUILD_SHARED_LIBS AND NOT MSVC)
   # GNU ld needs a plugin for LLVM bitcode. Prefer the configured linker and
   # then try LLD, which most Clang installations include.
   set(_saved_flags "${CMAKE_REQUIRED_FLAGS}")
@@ -93,60 +122,59 @@ if(QUICKWEBP_LTO)
   endif()
 endif()
 
-find_package(Threads REQUIRED)
-
-# Flags for every target that compiles project sources, tests included.
+# Build helpers are private to the source directory.
+set(_thread_dependency OFF)
+set(_codec_platform "")
+set(_sprite_platform "")
 add_library(quickwebp_flags INTERFACE)
 target_compile_features(quickwebp_flags INTERFACE c_std_11)
 if(PROJECT_IS_TOP_LEVEL)
-  target_compile_options(quickwebp_flags INTERFACE -Wall -Wextra)
+  if(MSVC)
+    target_compile_options(quickwebp_flags INTERFACE /W3)
+  else()
+    target_compile_options(quickwebp_flags INTERFACE -Wall -Wextra)
+  endif()
 endif()
 if(QUICKWEBP_CPU)
-  target_compile_options(quickwebp_flags INTERFACE "${_cpu_flag}=${QUICKWEBP_CPU}")
+  target_compile_options(quickwebp_flags INTERFACE "${_clang_option}${_cpu_flag}=${QUICKWEBP_CPU}")
+elseif(QUICKWEBP_X86_DISPATCH)
+  # Apple Clang and some distribution builds start above SSE2. Make the
+  # probe and all code outside the specialized kernels safe on that floor.
+  target_compile_options(quickwebp_flags INTERFACE ${_clang_option}-march=x86-64)
 endif()
-
-# The codec also needs a dispatch implementation, blocks and vector types.
+if(QUICKWEBP_NO_THREADS)
+  target_compile_definitions(quickwebp_flags INTERFACE QUICKWEBP_NO_THREADS=1)
+endif()
 add_library(quickwebp_codec_flags INTERFACE)
 target_link_libraries(quickwebp_codec_flags INTERFACE quickwebp_flags)
-target_compile_options(quickwebp_codec_flags INTERFACE -fblocks)
-target_compile_definitions(quickwebp_codec_flags INTERFACE WEBP_USE_THREAD)
 target_include_directories(quickwebp_codec_flags INTERFACE
-  "${QuickWebP_SOURCE_DIR}"
-  "${QuickWebP_SOURCE_DIR}/native"
-  "${QuickWebP_SOURCE_DIR}/third_party/libwebp"
-  "${QuickWebP_SOURCE_DIR}/third_party/libwebp/src")
+  "${QuickWebP_SOURCE_DIR}" "${QuickWebP_SOURCE_DIR}/native")
 
-set(_blocks "${QuickWebP_SOURCE_DIR}/platform/linux/blocks")
-set(_codec_platform "")
-set(_sprite_platform "")
 if(APPLE)
   target_compile_definitions(quickwebp_flags INTERFACE _DARWIN_C_SOURCE)
 elseif(WIN32)
   target_compile_definitions(quickwebp_flags INTERFACE _WIN32_WINNT=0x0601)
-  target_compile_definitions(quickwebp_codec_flags INTERFACE BlocksRuntime_STATIC)
-  target_compile_options(quickwebp_codec_flags INTERFACE
-    "SHELL:-Xclang -static-libclosure")
   target_include_directories(quickwebp_codec_flags INTERFACE
-    "${QuickWebP_SOURCE_DIR}/workbench/windows" "${_blocks}")
-  set(_codec_platform "${QuickWebP_SOURCE_DIR}/workbench/windows/threads.c"
-    "${_blocks}/runtime.c" "${_blocks}/data.c")
+    "${QuickWebP_SOURCE_DIR}/platform/windows")
+  if(NOT QUICKWEBP_NO_THREADS)
+    set(_codec_platform "${QuickWebP_SOURCE_DIR}/platform/windows/threads.c")
+  endif()
 else()
-  target_compile_definitions(quickwebp_flags INTERFACE _GNU_SOURCE)
+  target_compile_definitions(quickwebp_flags INTERFACE _GNU_SOURCE QS_NO_SME)
   target_include_directories(quickwebp_flags INTERFACE
     "${QuickWebP_SOURCE_DIR}/platform/linux")
-  target_include_directories(quickwebp_codec_flags INTERFACE "${_blocks}")
-  target_link_libraries(quickwebp_flags INTERFACE Threads::Threads m)
-  # The matrix extension paths need runtime support that is only tested on
-  # macOS. The other Arm paths are used instead.
-  target_compile_definitions(quickwebp_flags INTERFACE QS_NO_SME)
+  target_link_libraries(quickwebp_flags INTERFACE m)
+  if(NOT QUICKWEBP_NO_THREADS)
+    find_package(Threads REQUIRED)
+    set(_thread_dependency ON)
+    target_link_libraries(quickwebp_flags INTERFACE Threads::Threads)
+    set(_codec_platform "${QuickWebP_SOURCE_DIR}/platform/linux/threads.c")
+    set(_sprite_platform "${_codec_platform}")
+  endif()
   if(_family STREQUAL "arm")
-    # Dot products for processors without the instructions.
     target_include_directories(quickwebp_codec_flags INTERFACE
       "${QuickWebP_SOURCE_DIR}/platform/linux/arm")
   endif()
-  set(_sprite_platform "${QuickWebP_SOURCE_DIR}/platform/linux/threads.c")
-  set(_codec_platform "${_sprite_platform}"
-    "${_blocks}/runtime.c" "${_blocks}/data.c")
 endif()
 if(_family STREQUAL "x86")
   quickwebp_find_simde(QUICKWEBP_SIMDE_DIR)
@@ -156,74 +184,145 @@ if(_family STREQUAL "x86")
   endif()
   target_include_directories(quickwebp_codec_flags SYSTEM INTERFACE
     "${QUICKWEBP_SIMDE_DIR}")
-  # Fused operations could change the choices of the compact encoder
-  # between CPU targets. Keep all x86-64 builds byte for byte identical.
-  target_compile_options(quickwebp_codec_flags INTERFACE -ffp-contract=off)
+endif()
+if(MSVC)
+  target_compile_options(quickwebp_flags INTERFACE /fp:precise)
+else()
+  target_compile_options(quickwebp_flags INTERFACE -ffp-contract=off)
 endif()
 
-file(GLOB _native_sources CONFIGURE_DEPENDS "${QuickWebP_SOURCE_DIR}/native/*.c")
-file(GLOB _sprite_sources CONFIGURE_DEPENDS "${QuickWebP_SOURCE_DIR}/sprites/*.c")
-quickwebp_lossy_sources(_lossy_sources ${_family})
-if(NOT WIN32)
+quickwebp_sources(_codec_sources)
+if(BUILD_SHARED_LIBS)
   quickwebp_write_exports(_exports)
+  if(NOT QUICKWEBP_NO_DECODE)
+    list(APPEND _codec_sources "${QuickWebP_SOURCE_DIR}/bridge.c")
+  endif()
+endif()
+set(_sprite_sources "")
+if(QUICKWEBP_BUILD_SPRITES)
+  foreach(name pack raster render)
+    list(APPEND _sprite_sources "${QuickWebP_SOURCE_DIR}/sprites/${name}.c")
+  endforeach()
 endif()
 
 function(_quickwebp_library target name)
-  target_compile_options(${target} PRIVATE ${_lto}
-    "-ffile-prefix-map=${QuickWebP_SOURCE_DIR}=.")
-  target_link_options(${target} PRIVATE ${_lto})
   set_target_properties(${target} PROPERTIES
     OUTPUT_NAME ${name}
     VERSION ${PROJECT_VERSION}
     SOVERSION ${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}
     C_EXTENSIONS OFF
     C_VISIBILITY_PRESET hidden)
+  if(NOT MSVC)
+    target_compile_options(${target} PRIVATE
+      "-ffile-prefix-map=${QuickWebP_SOURCE_DIR}=.")
+  endif()
+  if(NOT APPLE AND NOT MSVC)
+    target_compile_options(${target} PRIVATE -ffunction-sections -fdata-sections)
+  endif()
+  if(NOT BUILD_SHARED_LIBS)
+    # Export transitive static dependencies, including to find_package users.
+    if(_thread_dependency)
+      target_link_libraries(${target} PUBLIC Threads::Threads)
+    endif()
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+      target_link_libraries(${target} PUBLIC m)
+    endif()
+    return()
+  endif()
+  target_compile_options(${target} PRIVATE ${_lto})
+  target_link_options(${target} PRIVATE ${_lto})
   if(APPLE)
     target_link_options(${target} PRIVATE LINKER:-dead_strip)
   elseif(WIN32)
-    # Match the names used by workbench/windows/build.py.
     set_target_properties(${target} PROPERTIES PREFIX "")
-    target_link_options(${target} PRIVATE -static)
+    if(NOT MSVC)
+      target_link_options(${target} PRIVATE -static)
+    endif()
   else()
-    # Pool threads run code in the library, so it has to stay mapped after
-    # dlclose. Calls inside the library must not bind to other modules.
-    target_compile_options(${target} PRIVATE -ffunction-sections -fdata-sections)
-    target_link_options(${target} PRIVATE LINKER:-z,nodelete LINKER:-z,relro
+    if(NOT QUICKWEBP_NO_THREADS)
+      target_link_options(${target} PRIVATE LINKER:-z,nodelete)
+    endif()
+    target_link_options(${target} PRIVATE LINKER:-z,relro
       LINKER:-Bsymbolic-functions LINKER:--gc-sections)
-    # The sanitizer runtime is only linked into programs.
     if(NOT CMAKE_C_FLAGS MATCHES "-fsanitize")
       target_link_options(${target} PRIVATE LINKER:-z,defs)
     endif()
   endif()
 endfunction()
 
+# Only the selected pixel kernels are compiled for multiple instruction sets.
+# Keep these objects out of LTO so ISA-specific instructions stay inside them.
+function(_quickwebp_kernels target)
+  set(units "")
+  if(NOT QUICKWEBP_NO_LOSSY)
+    list(APPEND units vp8/convert.c vp8/analyze.c)
+    if(NOT QUICKWEBP_NO_DECODE)
+      list(APPEND units vp8/read_rgba.c)
+    endif()
+  endif()
+  if(NOT QUICKWEBP_NO_DECODE)
+    list(APPEND units vp8l/read_simd.c)
+  endif()
+  if(NOT QUICKWEBP_NO_LOSSLESS)
+    list(APPEND units vp8l/write_simd.c)
+  endif()
+  target_compile_definitions(${target} PRIVATE QUICKWEBP_X86_DISPATCH=1)
+  foreach(level base sse41 avx2)
+    set(kernel "${target}_pixels_${level}")
+    add_library(${kernel} OBJECT ${units})
+    if(NOT QUICKWEBP_NO_LOSSY AND NOT level STREQUAL "base")
+      target_sources(${kernel} PRIVATE vp8/write_block.c)
+      target_compile_definitions(${kernel} PRIVATE QW_BLOCK_KERNEL=qw_block_${level})
+    endif()
+    set_target_properties(${kernel} PROPERTIES C_EXTENSIONS OFF
+      POSITION_INDEPENDENT_CODE ON INTERPROCEDURAL_OPTIMIZATION OFF)
+    target_link_libraries(${kernel} PRIVATE quickwebp_codec_flags)
+    target_compile_definitions(${kernel} PRIVATE QUICKWEBP_X86_DISPATCH=1
+      qw_import=qw_import_${level} qw_import_mapped=qw_import_mapped_${level}
+      qw_analyze=qw_analyze_${level} QW_COLOR_ROWS=qw_color_rows_${level}
+      QW_READ_PIXELS=qw_read_pixels_${level} QW_WRITE_PIXELS=qw_write_pixels_${level})
+    if(level STREQUAL "sse41")
+      target_compile_options(${kernel} PRIVATE ${_clang_option}-msse4.1)
+    elseif(level STREQUAL "avx2")
+      target_compile_options(${kernel} PRIVATE ${_clang_option}-mavx2)
+    endif()
+    target_sources(${target} PRIVATE $<TARGET_OBJECTS:${kernel}>)
+  endforeach()
+endfunction()
+
 function(_quickwebp_add_codec target)
-  add_library(${target} SHARED "${QuickWebP_SOURCE_DIR}/bridge.c"
-    ${_native_sources} ${_lossy_sources} ${_codec_platform})
-  target_compile_definitions(${target} PRIVATE PATCH_ONLY QUICKWEBP_VP8)
-  # The build interface keeps these helper targets out of the exported set.
+  add_library(${target} ${_codec_sources} ${_codec_platform})
   target_link_libraries(${target} PRIVATE $<BUILD_INTERFACE:quickwebp_codec_flags>)
+  foreach(feature LOSSLESS LOSSY DECODE THREADS)
+    if(QUICKWEBP_NO_${feature})
+      target_compile_definitions(${target} PUBLIC QUICKWEBP_NO_${feature}=1)
+    endif()
+  endforeach()
+  if(QUICKWEBP_X86_DISPATCH)
+    _quickwebp_kernels(${target})
+  endif()
   _quickwebp_library(${target} quickwebp)
-  if(WIN32)
-    target_sources(${target} PRIVATE
-      "${QuickWebP_SOURCE_DIR}/workbench/windows/quickwebp.def")
-  else()
-    # The public header has no visibility attributes. Export by list instead.
-    set_target_properties(${target} PROPERTIES
-      C_VISIBILITY_PRESET default LINK_DEPENDS "${_exports}")
-    if(APPLE)
-      target_link_options(${target} PRIVATE
-        "LINKER:-exported_symbols_list,${_exports}")
+  if(BUILD_SHARED_LIBS)
+    if(WIN32)
+      target_sources(${target} PRIVATE "${_exports}")
     else()
-      target_link_options(${target} PRIVATE "LINKER:--version-script,${_exports}")
+      set_target_properties(${target} PROPERTIES
+        C_VISIBILITY_PRESET default LINK_DEPENDS "${_exports}")
+      if(APPLE)
+        target_link_options(${target} PRIVATE "LINKER:-exported_symbols_list,${_exports}")
+      else()
+        target_link_options(${target} PRIVATE "LINKER:--version-script,${_exports}")
+      endif()
     endif()
   endif()
 endfunction()
 
 function(_quickwebp_add_sprites target)
-  add_library(${target} SHARED ${_sprite_sources} ${_sprite_platform})
+  add_library(${target} ${_sprite_sources} ${_sprite_platform})
   target_compile_definitions(${target} PRIVATE QS_BUILD)
-  target_compile_options(${target} PRIVATE -ffp-contract=off)
+  if(NOT BUILD_SHARED_LIBS)
+    target_compile_definitions(${target} PUBLIC QS_STATIC=1)
+  endif()
   target_include_directories(${target} PRIVATE "${QuickWebP_SOURCE_DIR}/native")
   target_link_libraries(${target} PRIVATE $<BUILD_INTERFACE:quickwebp_flags>)
   _quickwebp_library(${target} quicksprites)
@@ -235,18 +334,23 @@ target_include_directories(quickwebp INTERFACE
   "$<BUILD_INTERFACE:${QuickWebP_SOURCE_DIR}/native>"
   "$<INSTALL_INTERFACE:${_include_dir}>")
 add_library(QuickWebP::quickwebp ALIAS quickwebp)
-
-_quickwebp_add_sprites(quicksprites)
-target_include_directories(quicksprites INTERFACE
-  "$<BUILD_INTERFACE:${QuickWebP_SOURCE_DIR}/native>"
-  "$<BUILD_INTERFACE:${QuickWebP_SOURCE_DIR}/sprites>"
-  "$<INSTALL_INTERFACE:${_include_dir}>")
-add_library(QuickWebP::quicksprites ALIAS quicksprites)
+set(_libraries quickwebp)
+set(_headers native/wll.h)
+if(QUICKWEBP_BUILD_SPRITES)
+  _quickwebp_add_sprites(quicksprites)
+  target_include_directories(quicksprites INTERFACE
+    "$<BUILD_INTERFACE:${QuickWebP_SOURCE_DIR}/native>"
+    "$<BUILD_INTERFACE:${QuickWebP_SOURCE_DIR}/sprites>"
+    "$<INSTALL_INTERFACE:${_include_dir}>")
+  add_library(QuickWebP::quicksprites ALIAS quicksprites)
+  list(APPEND _libraries quicksprites)
+  list(APPEND _headers sprites/quicksprites.h)
+endif()
 
 # glibc 2.33 and later load the best variant for linked applications.
 set(_variants "")
 if(QUICKWEBP_X86_HWCAPS)
-  if(NOT _family STREQUAL "x86" OR APPLE OR WIN32)
+  if(NOT _family STREQUAL "x86" OR APPLE OR WIN32 OR NOT BUILD_SHARED_LIBS)
     message(FATAL_ERROR "QUICKWEBP_X86_HWCAPS needs an x86-64 Linux target")
   endif()
   if(QUICKWEBP_CPU)
@@ -261,8 +365,12 @@ if(QUICKWEBP_X86_HWCAPS)
     list(GET _variant 0 _level)
     list(GET _variant 1 _isa)
     _quickwebp_add_codec(quickwebp_${_isa})
-    _quickwebp_add_sprites(quicksprites_${_isa})
-    foreach(_target quickwebp_${_isa} quicksprites_${_isa})
+    set(_targets quickwebp_${_isa})
+    if(QUICKWEBP_BUILD_SPRITES)
+      _quickwebp_add_sprites(quicksprites_${_isa})
+      list(APPEND _targets quicksprites_${_isa})
+    endif()
+    foreach(_target IN LISTS _targets)
       # Only the instructions checked by _qw_cpu, not the whole level.
       target_compile_options(${_target} PRIVATE -m${_isa})
       set_target_properties(${_target} PROPERTIES
@@ -276,9 +384,8 @@ if(QUICKWEBP_X86_HWCAPS)
     endforeach()
   endforeach()
   # The same probe as the Windows package, for loaders that use full paths.
-  add_library(quickwebp_cpu MODULE "${QuickWebP_SOURCE_DIR}/workbench/windows/cpu.c")
-  target_compile_options(quickwebp_cpu PRIVATE -march=x86-64 -fdeclspec
-    -Wno-ignored-attributes)
+  add_library(quickwebp_cpu MODULE "${QuickWebP_SOURCE_DIR}/platform/windows/cpu.c")
+  target_compile_options(quickwebp_cpu PRIVATE -march=x86-64)
   set_target_properties(quickwebp_cpu PROPERTIES PREFIX "" OUTPUT_NAME _qw_cpu)
 endif()
 
@@ -326,12 +433,12 @@ elseif(WIN32 AND _accelerator AND NOT _accelerator STREQUAL "AUTO")
 endif()
 
 if(QUICKWEBP_INSTALL)
-  install(TARGETS quickwebp quicksprites EXPORT QuickWebPTargets
+  install(TARGETS ${_libraries} EXPORT QuickWebPTargets
     RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT runtime
     LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}" COMPONENT runtime
       NAMELINK_COMPONENT development
     ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}" COMPONENT development)
-  install(FILES native/wll.h sprites/quicksprites.h
+  install(FILES ${_headers}
     DESTINATION "${_include_dir}" COMPONENT development)
   # Next to the library because quicksprites.py looks for it there.
   foreach(_target quickwebp_collect quickwebp_cpu)
@@ -357,15 +464,10 @@ if(QUICKWEBP_INSTALL)
     DESTINATION "${_package_dir}" COMPONENT development)
 
   # Binary distributions need to include these.
-  install(FILES LICENSE NOTICE SECURITY.md
+  install(FILES LICENSE NOTICE
     DESTINATION "${CMAKE_INSTALL_DOCDIR}" COMPONENT runtime)
-  foreach(_file COPYING PATENTS AUTHORS)
-    install(FILES "third_party/libwebp/${_file}" RENAME "libwebp-${_file}.txt"
-      DESTINATION "${CMAKE_INSTALL_DOCDIR}" COMPONENT runtime)
-  endforeach()
-  if(NOT APPLE)
-    install(FILES "${_blocks}/LICENSE" RENAME BlocksRuntime-LICENSE.txt
-      DESTINATION "${CMAKE_INSTALL_DOCDIR}" COMPONENT runtime)
+  if(EXISTS "${QuickWebP_SOURCE_DIR}/SECURITY.md")
+    install(FILES SECURITY.md DESTINATION "${CMAKE_INSTALL_DOCDIR}" COMPONENT runtime)
   endif()
   if(_family STREQUAL "x86" AND EXISTS "${QUICKWEBP_SIMDE_DIR}/COPYING")
     install(FILES "${QUICKWEBP_SIMDE_DIR}/COPYING" RENAME SIMDe-LICENSE.txt

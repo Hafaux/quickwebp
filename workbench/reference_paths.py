@@ -13,16 +13,21 @@ def manifest(output):
     folder = output.parent / "sanitizer-inputs"
     folder.mkdir(exist_ok=True, parents=True)
     records = []
-    compact = bench.Codec(bench.tuned, 1, 1)
+    encoders = {
+        kind: bench.Codec(bench.tuned, mode, 1)
+        for kind, mode in bench.QUICK_MODES.items()
+    }
     for group, r, base in fixtures():
         w, h = r["w"], r["h"]
         rgba = base.with_suffix(".rgba")
         for src in sources:
             records.append((w, h, rgba, base.with_suffix("." + src)))
-        path = folder / f"{group}-{r['id']}.webp"
-        path.write_bytes(compact.encode((w, h, rgba.read_bytes()), True))
-        records.append((w, h, rgba, path))
-    if len(records) != 64 * 6:
+        image = w, h, rgba.read_bytes()
+        for kind, encoder in encoders.items():
+            path = folder / f"{group}-{r['id']}-{kind}.webp"
+            path.write_bytes(encoder.encode(image, True))
+            records.append((w, h, rgba, path))
+    if len(records) != 64 * 7:
         raise ValueError("Incomplete development corpus")
     memory.prepare()
     for kind in ["fast", "z6"]:
@@ -35,7 +40,7 @@ def manifest(output):
         path = folder / f"noise{ch}.webp"
         pixels = path.with_suffix(".rgba")
         pixels.write_bytes(raw)
-        path.write_bytes(compact.encode((w, h, raw), True))
+        path.write_bytes(encoders["compact"].encode((w, h, raw), True))
         records.append((w, h, pixels, path))
     _, combinations = transform_cases.check(bench.tuned, folder / "transforms")
     if len(combinations) != 268:

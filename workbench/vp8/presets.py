@@ -25,11 +25,14 @@ def writers(args):
         "Compact": Codec(tuned, 512 + q, t),
         "HeadRawAlpha": ctl.google(q, 0, t, ctl.HEAD, flags=1 << 12),
         "Head": ctl.google(q, 0, t, ctl.HEAD),
+        "Head2": ctl.google(q, 2, t, ctl.HEAD),
         "Head4": ctl.google(q, 4, t, ctl.HEAD),
     }
     if args.baseline:
         old = library(str(args.baseline.resolve().with_suffix("")))
         codecs["Baseline"] = Codec(old, 256 + q, t)
+        if args.baseline_compact:
+            codecs["BaselineCompact"] = Codec(old, 512 + q, t)
     return codecs
 
 
@@ -38,22 +41,17 @@ def verify(img, codecs, cross):
     for k, c in cross.items():
         if files[k] != ctl.encode(c, img):
             raise ValueError(f"{k} changed bytes across worker counts")
-    if "Baseline" in files and files["Baseline"] != files["Quick"]:
-        raise ValueError("Fast preset changed bytes from the baseline")
     # Use one independent decoder and the same metric implementation throughout.
     alpha = img[2][3::4]
     metrics = {}
     for k, data in files.items():
-        if k == "Baseline":
-            metrics[k] = metrics["Quick"]
-            continue
         if data[:4] != b"RIFF" or data[8:12] != b"WEBP":
             raise ValueError(f"{k} did not return WebP")
         rgba = ctl.decode(ctl.REF, img, data)
         if rgba[3::4] != alpha:
             raise ValueError(f"{k} changed alpha")
         key = race.digest(rgba)
-        if k in ("HeadRawAlpha", "Head"):
+        if k in ("HeadRawAlpha", "Head", "Baseline"):
             if key != metrics["Quick"]["rgba"]:
                 raise ValueError(f"{k} and Quick produced different pixels")
             scores = {m: metrics["Quick"][m] for m in ("ssim", "sse")}
@@ -140,6 +138,11 @@ def main():
         type=Path,
         help="Older QuickWebP benchmark dylib with the same bridge ABI",
     )
+    parser.add_argument(
+        "--baseline-compact",
+        action="store_true",
+        help="Also measure the compact preset in a baseline that supports it",
+    )
     parser.add_argument("--quality", type=int, default=75)
     parser.add_argument(
         "--threads",
@@ -154,6 +157,8 @@ def main():
     args = parser.parse_args()
     if args.out.exists() or not args.out.name.endswith(".json.gz"):
         parser.error("Choose a new .json.gz file")
+    if args.baseline_compact and not args.baseline:
+        parser.error("--baseline-compact requires --baseline")
     if args.baseline and args.baseline.suffix != ".dylib":
         parser.error("Expected a .dylib baseline")
     if (

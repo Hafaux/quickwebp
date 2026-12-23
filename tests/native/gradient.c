@@ -6,7 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "lossy/gradient.h"
+#include "vp8/gradient.h"
 
 static uint32_t next(uint32_t* state) {
   *state = 1664525u * *state + 1013904223u;

@@ -69,9 +69,9 @@ def read(folder):
                 raise ValueError(f"Duplicate image in {stem}")
             seen.add(identity)
             streams = row["streams"]
-            if streams["Quick"] != streams["Baseline"] or any(
+            if any(
                 streams[k]["rgba"] != streams["Quick"]["rgba"]
-                for k in ("Head", "HeadRawAlpha")
+                for k in ("Head", "HeadRawAlpha", "Baseline")
             ):
                 raise ValueError(f"Mismatch on {row['name']}")
             for readers in row["measurements"].values():

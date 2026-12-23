@@ -15,8 +15,10 @@ if (clt / "usr" / "bin" / "clang").exists():
 import bench  # noqa: E402 - apply the toolchain before loading the native adapters
 
 cache = root / ".work" / "corpus"
+# Order is part of the packed QOI fixture format. These are external
+# controls only. The .fast extension always means stock WLL Fast.
 sources = {
-    "fast": "WLL fast",
+    "fast": "WLL Fast",
     "z0": "libwebp z0",
     "z6": "libwebp z6",
     "zen": "zenwebp",
@@ -52,15 +54,22 @@ def prepare(group, paths):
         base = out / path.stem
         im = bench.read(path)
         w, h, raw = im
-        base.with_suffix(".rgba").write_bytes(raw)
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
         records.append(dict(id=path.stem, w=w, h=h, sha256=digest))
         pixels = C.create_string_buffer(len(raw))
         for kind, name in sources.items():
             f = enc[name].encode(im, True)
+            C.memset(pixels, 0xA5, len(raw))
             dec["libwebp"].decode(im, f, pixels)
-            assert pixels.raw == raw, (path, kind)
-            base.with_suffix("." + kind).write_bytes(f)
+            if pixels.raw != raw:
+                raise ValueError((path, kind, "libwebp pixel mismatch"))
+            target = base.with_suffix("." + kind)
+            if kind == "fast" and target.exists():
+                if target.read_bytes() != f:
+                    raise ValueError(f"{target} differs from stock WLL Fast")
+            else:
+                target.write_bytes(f)
+        base.with_suffix(".rgba").write_bytes(raw)
     (out / "index.json").write_text(json.dumps(records, indent=2) + "\n")
     print(
         group, len(records), sum(r["w"] * r["h"] for r in records), "pixels", flush=True

@@ -167,15 +167,14 @@ def read_files(paths):
 
 
 def lossless_streams(name, files):
-    for key in ["Fast 1", "Fast auto"]:
-        if files[key] != files["WLL Fast"]:
-            raise ValueError(f"{name} produced different files with {key} and WLL Fast")
-    if files["Compact 1"] != files["Compact auto"]:
-        raise ValueError(f"{name} differed between Compact worker settings")
+    for mode in ("Fast", "Compact"):
+        if files[f"{mode} 1"] != files[f"{mode} auto"]:
+            raise ValueError(f"{name} differed between {mode} worker settings")
     return {
         key: files[key]
         for key in (
             "WLL Fast",
+            "Fast auto",
             "libwebp z0",
             "libwebp z0 MT",
             "Compact auto",
@@ -365,7 +364,7 @@ def main():
     match = (
         "Lossy matches libwebp method 0 after decoding. Both VP8 presets preserve alpha."
         if args.lossy
-        else "Fast matches WLL Fast byte for byte."
+        else "Fast and Compact are each identical across worker counts."
     )
     print(f"Validated {len(rows)} images. {match} All pixels match.")
     if not args.check_only:

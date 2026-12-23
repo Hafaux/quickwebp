@@ -8,12 +8,20 @@
 
 #include <stddef.h>
 
+/* Private linker names. A static executable can also contain libdispatch or
+ * another library's version of these functions. */
+#define dispatch_apply_f qw_platform_apply_f
+#define dispatch_async_f qw_platform_async_f
+#define dispatch_sync_f qw_platform_sync_f
+#define dispatch_queue_create qw_platform_queue_create
+#define dispatch_release qw_platform_release
+
 typedef struct quick_queue* dispatch_queue_t;
 typedef void (*dispatch_function_t)(void*);
 
 enum { QOS_CLASS_USER_INITIATED, DISPATCH_QUEUE_SERIAL };
 
-/* A null queue stands for the shared pool in dispatch_apply. */
+/* A null queue stands for the shared pool in dispatch_apply_f. */
 static inline dispatch_queue_t dispatch_get_global_queue(int qos, int flags) {
   (void)qos;
   (void)flags;
@@ -38,38 +46,5 @@ void dispatch_async_f(dispatch_queue_t queue, void* context,
 void dispatch_sync_f(dispatch_queue_t queue, void* context,
                      dispatch_function_t fn);
 void dispatch_release(dispatch_queue_t queue);
-
-#ifdef __BLOCKS__
-#include <Block.h>
-
-typedef void (^dispatch_block_t)(void);
-typedef void (^quick_index_job)(size_t);
-
-static inline void quick_call_index(void* block, size_t i) {
-  ((quick_index_job)block)(i);
-}
-static inline void quick_call(void* block) { ((dispatch_block_t)block)(); }
-static inline void quick_call_once(void* block) {
-  ((dispatch_block_t)block)();
-  Block_release((dispatch_block_t)block);
-}
-
-static inline void dispatch_apply(size_t count, dispatch_queue_t queue,
-                                  quick_index_job job) {
-  /* The block and its captures outlive the loop on the caller's stack. */
-  dispatch_apply_f(count, queue, (void*)job, quick_call_index);
-}
-static inline void dispatch_sync(dispatch_queue_t queue, dispatch_block_t job) {
-  dispatch_sync_f(queue, (void*)job, quick_call);
-}
-static inline void dispatch_async(dispatch_queue_t queue,
-                                  dispatch_block_t job) {
-  dispatch_block_t copy = Block_copy(job);
-  if (copy)
-    dispatch_async_f(queue, (void*)copy, quick_call_once);
-  else
-    dispatch_sync(queue, job);
-}
-#endif
 
 #endif

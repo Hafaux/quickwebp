@@ -17,18 +17,16 @@ clang -std=c11 -Wall -Wextra -Werror -Inative tests/native/codec_api.c \
 check_stage() {
   stage="$1"
   shift
-  clang -mcpu=native -std=c11 -O3 -Wall -Wextra -Werror -fblocks \
-    -I. -Ithird_party/libwebp -Ithird_party/libwebp/src \
-    -DWEBP_USE_THREAD -D_DARWIN_C_SOURCE -Wl,-dead_strip \
+  clang -mcpu=native -std=c11 -O3 -Wall -Wextra -Werror -ffp-contract=off \
+    -I. -Inative -D_DARWIN_C_SOURCE -Wl,-dead_strip \
     "tests/native/$stage.c" "$@" -o ".work/check-$stage"
   ".work/check-$stage"
 }
-check_stage boolean
-check_stage coefficients
-check_stage gradient
-check_stage rgba_vp8
-check_stage import_vp8 third_party/libwebp/src/dsp/cpu.c \
-  third_party/libwebp/src/enc/picture_tools_enc.c
+. ./tests/codec-stages.sh
+check_stage embedding .cache/tuned.dylib -Wl,-rpath,"$PWD/.cache"
+check_stage cutouts .cache/tuned.dylib -Wl,-rpath,"$PWD/.cache"
+check_vp8_stages
+check_vp8l_stages
 "$PYTHON" -B tests/check_codec.py
 "$PYTHON" -B tests/check_buffers.py
 "$PYTHON" -B sprites/check.py "$@"

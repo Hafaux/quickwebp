@@ -58,6 +58,44 @@ def gradient_masks(codec):
         yield data
 
 
+def alpha_mapping(codec):
+    original = bytes((i * 13 + 19) & 255 for i in range(256 * 4))
+    source = bytearray(original)
+    source[3::4] = bytes(range(256))
+    before = bytes(source)
+    table = bytes(255 - i if i != 127 else 0 for i in range(256))
+    for mode in ("lossy", "lossy-compact"):
+        exact = codec.encode(source, 16, 16, mode=mode, quality=100)
+        for settings, expected in (
+            (dict(alpha_lut=memoryview(table)), table),
+            (dict(alpha_levels=4), bytes(((i * 3 + 127) // 255) * 85 for i in range(256))),
+            (dict(alpha_levels=256), bytes(range(256))),
+            (dict(alpha_lut=b"\xff" * 256), b"\xff" * 256),
+        ):
+            mapped = codec.encode(source, 16, 16, mode=mode, quality=100, **settings)
+            manual = bytearray(source)
+            manual[3::4] = expected
+            assert mapped == codec.encode(manual, 16, 16, mode=mode, quality=100)
+            assert codec.decode(mapped)[2][3::4] == expected
+            assert exact == codec.encode(before, 16, 16, mode=mode, quality=100)
+            assert source == before
+    for settings in (
+        dict(alpha_lut=table[:255]),
+        dict(alpha_lut=table + b"x"),
+        dict(alpha_levels=0),
+        dict(alpha_levels=257),
+        dict(alpha_lut=table, alpha_levels=4),
+    ):
+        with unittest.TestCase().assertRaises(ValueError):
+            codec.encode(source, 16, 16, mode="lossy", **settings)
+    for settings in (dict(alpha_levels=True), dict(alpha_lut=1024),
+                     dict(alpha_lut=memoryview(before)[::4])):
+        with unittest.TestCase().assertRaises(TypeError):
+            codec.encode(source, 16, 16, mode="lossy", **settings)
+    with unittest.TestCase().assertRaises(ValueError):
+        codec.encode(source, 16, 16, alpha_lut=table)
+
+
 def lossy(codec):
     # Golden hashes of RGBA after encoding with libwebp 1.6.0 method 0 and
     # decoding with WebPDecodeRGBAInto. This also checks the x64 SIMD ports.
@@ -146,6 +184,7 @@ def lossy(codec):
         assert codec.decode(cdata) == (w, h, out[:-7])
         results.append(cdata)
     results.extend(gradient_masks(codec))
+    alpha_mapping(codec)
     for lmode in ("lossy", "lossy-compact"):
         for quality in (-1, 101, 2**40):
             with unittest.TestCase().assertRaises(ValueError):

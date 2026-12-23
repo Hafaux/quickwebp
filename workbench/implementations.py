@@ -5,9 +5,9 @@ from corpus import bench
 previous = bench.library("previous")
 # Also specify the expected stream for each lossless encoder.
 encoders = {
-    "Fast 1": (bench.tuned, 0, 1, "fast"),
-    "Fast 2": (bench.tuned, 0, 2, "fast"),
-    "Fast auto": (bench.tuned, 0, 0, "fast"),
+    "Fast 1": (bench.tuned, 0, 1, "quick_fast"),
+    "Fast 2": (bench.tuned, 0, 2, "quick_fast"),
+    "Fast auto": (bench.tuned, 0, 0, "quick_fast"),
     "Compact 1": (bench.tuned, 1, 1, "compact"),
     "Compact 2": (bench.tuned, 1, 2, "compact"),
     "Compact auto": (bench.tuned, 1, 0, "compact"),

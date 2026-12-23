@@ -87,7 +87,7 @@ def loaded(lib, code, dual):
             raise ValueError("The loaded bytes differ from the verified leaf")
 
 
-def build(dest, native, code, dual):
+def build(dest, code, dual):
     if (platform.system(), platform.machine()) != ("Darwin", "arm64"):
         raise RuntimeError("The native timing harness requires an Apple Silicon Mac")
     # There is no assembly translation step. Embed the packed bytes as a
@@ -104,9 +104,6 @@ def build(dest, native, code, dual):
             "-mcpu=native",
             "-std=c11",
             "-dynamiclib",
-            "-fblocks",
-            "-I",
-            native.resolve(),
             HERE / "kernel.c",
             "leaf.s",
             "-o",
@@ -349,7 +346,6 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--zero", default="zero")
     parser.add_argument("--dest", type=Path, default=PROJECT / ".work/zero")
-    parser.add_argument("--src", type=Path, default=PROJECT / "native")
     parser.add_argument("--verify-only", action="store_true")
     args = parser.parse_args()
     args.dest.mkdir(exist_ok=True, parents=True)
@@ -357,7 +353,7 @@ def main():
     dual = verify(args.zero, args.dest, both=True)
     if args.verify_only:
         return
-    lib = build(args.dest, args.src, code, dual)
+    lib = build(args.dest, code, dual)
     result = dict(
         sha256=DIGEST,
         neighbors_sha256=BOTH_DIGEST,

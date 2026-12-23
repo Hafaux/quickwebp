@@ -6,41 +6,38 @@ import subprocess
 from collections import defaultdict
 from pathlib import Path
 from statistics import median
+from tempfile import TemporaryDirectory
 from time import perf_counter_ns
 
 from corpus import bench, load, sources
 
-base = Path("native")
-
 
 def build(name, files=None, flags=()):
-    folder = Path(".work") / name
-    folder.mkdir(exist_ok=True, parents=True)
-    for k, v in (files or {}).items():
-        (folder / k).write_text(v)
-    src = [
-        str(folder / p.name if p.name in (files or {}) else p)
-        for p in sorted(base.glob("*.c"))
-    ]
-    subprocess.run(
-        [
-            "clang",
-            "-O3",
-            "-mcpu=native",
-            "-flto",
-            "-std=c11",
-            "-dynamiclib",
-            "-fblocks",
-            "-DPATCH_ONLY",
-            "-Inative",
-            *flags,
-            "bridge.c",
-            *src,
-            "-o",
-            f".cache/{name}.dylib",
-        ],
-        check=True,
-    )
+    """Build a throwaway copy so relative header includes see the edits."""
+    Path(".work").mkdir(exist_ok=True)
+    with TemporaryDirectory(prefix=name + "-", dir=".work") as tmp:
+        folder = Path(tmp)
+        edits = dict(files or {})
+        for unit in ("vp8l", "native"):
+            for path in Path(unit).glob("*.[ch]"):
+                dst = folder / path
+                dst.parent.mkdir(exist_ok=True, parents=True)
+                dst.write_text(edits.pop(str(path), path.read_text()))
+        if edits:
+            raise ValueError(f"Unknown lossless candidate sources {list(edits)}")
+        manifest = Path("native/sources.txt").read_text().splitlines()
+        subprocess.run(
+            [
+                "clang", "-O3", "-mcpu=native", "-flto", "-std=c11",
+                "-dynamiclib", "-D_DARWIN_C_SOURCE", "-DQUICKWEBP_NO_LOSSY",
+                "-ffp-contract=off", f"-I{folder}", f"-I{folder}/native", "-I.",
+                *flags,
+                "bridge.c",
+                *(folder / p for p in manifest if not p.startswith("vp8/")),
+                "-o", f".cache/{name}.dylib",
+            ],
+            check=True,
+        )
 
 
 def timed(funcs, rng, rounds=5, loops=1):
@@ -111,16 +108,18 @@ def encoder(
         codecs.update(more)
     ref = bench.Codec(bench.stock, 1)
     rng = random.Random(seed)
-    fixtures = list(load(groups, ("fast",)))
+    reference = bench.Codec(bench.tuned, mode, 1)
+    fixtures = list(load(groups, ()))
     rows = []
     for run in range(passes):
         rng.shuffle(fixtures)
         for group, name, img, files in fixtures:
             out = C.create_string_buffer(len(img[2]))
             sizes = {}
+            expected = reference.encode(img, True) if check_bytes else None
             for k, enc in codecs.items():
                 data = enc.encode(img, True)
-                if check_bytes and data != files["fast"]:
+                if check_bytes and data != expected:
                     raise ValueError(f"{name} {k} stream mismatch")
                 C.memset(out, 0xA5, len(out))
                 ref.decode(img, data, out)

@@ -1,5 +1,7 @@
 # Zerolang and lossless WebP
 
+This experiment measured the v0.4.0 code. The stand-alone comparison kernel still builds on its own. For the original measurements, including the `inside.py` and `rows.py` experiments that replace parts of that codec, use the [complete v0.4.0 source](https://github.com/Hafaux/quickwebp/tree/v0.4.0/workbench/zero) with the matching benchmark harness. The 0.5 encoder and decoder have different inner loops.
+
 The encoder looks for runs that can copy the previous pixel or the pixel above it. For each block of 64 pixels it builds two 64-bit masks. A set bit means all four channels match at that position. The next step checks for four consecutive matches and prices the possible copies.
 
 This experiment tests that operation and a row reconstruction step during decoding. It uses [Zerolang 0.14.2](https://github.com/vercel-labs/zerolang/releases/tag/v0.14.2). The annotated hex files are the executable source for the routines. The instruction comments help readers follow the bytes.

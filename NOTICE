@@ -1,3 +1,36 @@
+QuickWebP
+
+The C API and memory cache in native/wll.h, native/mem.c and native/mem.h
+are adapted from WLL, Copyright 2026 Anlatan Inc., under Apache-2.0.
+https://github.com/NovelAI/wll/tree/62546cf5a09a7da8af0c5e1b62905c63e504851f
+
+QuickWebP extends the interface, buffer ownership and resource limits.
+The VP8 and VP8L image encoders and decoders in this source tree are
+QuickWebP implementations. The upstream WLL notice is preserved below
+for attribution. Its src/ files refer to the upstream WLL distribution.
+The libwebp-derived files listed in that notice are absent from this tree.
+
+Format references
+
+RFC 6386, VP8 Data Format and Decoding Guide, including the numerical
+tables in sections 11, 13 and 14 used to generate vp8/tables.h.
+Copyright (c) 2011 IETF Trust and the persons identified as the
+document authors. All rights reserved.
+https://www.rfc-editor.org/rfc/rfc6386
+
+RFC 9649, WebP Image Format.
+Copyright (c) 2024 IETF Trust and the persons identified as the
+document authors. All rights reserved.
+https://www.rfc-editor.org/rfc/rfc9649
+
+The x86-64 build uses SIMDe headers. The pinned revision is
+2a00b791016f71a2f49e2a51553e53987ad28a58 (v0.8.4). Binary packages
+built with SIMDe include its license. PNG support in the optional CLI
+uses libpng and zlib. Packages bundling these libraries include their
+respective license notices.
+
+Upstream WLL notice
+
 wll
 Copyright 2026 Anlatan Inc.
 
@@ -40,42 +73,3 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 libwebp also comes with Google's Additional IP Rights Grant (Patents), in the
 file PATENTS of its distribution:
 https://chromium.googlesource.com/webm/libwebp/+/HEAD/PATENTS
-
-QuickWebP local modifications
-
-The native directory is based on NovelAI/wll revision
-62546cf5a09a7da8af0c5e1b62905c63e504851f. References to src/ above
-refer to the corresponding files in native/. Helpers from the original
-fast encoder appear in native/encoder_shared.h, native/encode_jobs.h and
-native/compact.c. The palette path in native/indexed.h uses these helpers.
-The alpha path in native/alpha_mask.h adapts the lossless decoder.
-The original copyright and license terms apply.
-
-The local changes include parallel lossless encoding and decoding, ARM and
-x86 vector routines, additional encoder strategies, table construction,
-workspace handling and the C and Python interfaces. Benchmark-only
-adapters and comparison implementations are separate from the codec.
-
-Lossy WebP support
-
-The VP8 implementation in lossy/ includes and adapts code from libwebp
-1.6.0 under the Google license reproduced above. The original source
-files used for the build are in third_party/libwebp. Its COPYING,
-PATENTS and AUTHORS files accompany these sources. The local changes
-include parallel frame processing, color conversion, entropy coding,
-probability tables and integration with the lossless alpha codec.
-
-Platform code
-
-platform/linux/blocks contains the Blocks runtime from Swift corelibs
-libdispatch revision 20b4c8b2e168a20a661edf8ce9c2bcc6dc79793b.
-Copyright (c) 2014 - 2015 Apple Inc. and the Swift project authors.
-See platform/linux/blocks/LICENSE for Apache License 2.0 with the Runtime
-Library Exception. Linux and Windows builds use this runtime.
-
-The x86-64 builds use SIMDe headers. The release builds use v0.8.4,
-revision 2a00b791016f71a2f49e2a51553e53987ad28a58. The SIMDe license
-accompanies the corresponding binary packages.
-
-The optional PNG command-line tool uses libpng and zlib. Distributions
-that bundle these libraries include their license notices.

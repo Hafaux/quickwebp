@@ -69,15 +69,12 @@ def measure(before, after, entries, seed):
                 sizes.setdefault(stage, {})
                 for k in m.ordered(pair, rng):
                     data = pair[k].encode(image, True)
-                    if stage == "Fast" and data != files["fast"]:
-                        raise ValueError(
-                            (r["name"], stage, workers, k, "different WLL stream")
-                        )
                     if enc.setdefault((stage, k), data) != data:
                         raise ValueError(
                             (r["name"], stage, k, "different worker counts")
                         )
                     decode_ms(ref, image, data, out, 1)
+                    decode_ms(codecs["Decode", workers][k], image, data, out, 1)
                     sizes[stage][k] = len(data)
                 tasks = {
                     k: (lambda k=k, c=c: encode_ms(c, image, sizes[stage][k], n))
@@ -93,6 +90,9 @@ def measure(before, after, entries, seed):
             rgba=m.digest(rgba),
             loops=n,
             sizes=sizes,
+            streams={
+                stage: {k: m.digest(enc[stage, k]) for k in libs} for stage in sizes
+            },
             ms=times,
         )
 
@@ -131,21 +131,22 @@ def summary(rows):
         key: sum(r["sizes"]["Compact"][key] for r in first)
         for key in ("before", "after")
     }
+    out["fast_bytes"] = {
+        key: sum(r["sizes"]["Fast"][key] for r in first) for key in ("before", "after")
+    }
     out["images"] = len(first)
     return out
 
 
 def report(rows, folder):
+    def signatures(group):
+        return {r["name"]: (r["rgba"], r["sizes"], r.get("streams")) for r in group}
+
+    baseline = signatures(r for r in rows if r["seed"] == m.SEEDS[0])
     for seed in m.SEEDS:
         subset = [r for r in rows if r["seed"] == seed]
-        baseline = {
-            r["name"]: (r["rgba"], r["sizes"]) for r in rows if r["seed"] == m.SEEDS[0]
-        }
-        if (
-            len(subset) != len(baseline)
-            or {r["name"]: (r["rgba"], r["sizes"]) for r in subset} != baseline
-        ):
-            raise ValueError("Inconsistent inputs or encoded sizes")
+        if len(subset) != len(baseline) or signatures(subset) != baseline:
+            raise ValueError("Inconsistent inputs or encoded streams")
     results = {
         "all": summary(rows),
         "by_pixels": {
@@ -165,6 +166,7 @@ def report(rows, folder):
             if isinstance(v, dict) and "speedup" in v
         }
     )
+    print("Fast bytes", results["all"]["fast_bytes"])
     print("Compact bytes", results["all"]["bytes"])
 
 

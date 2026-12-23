@@ -9,8 +9,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "src/webp/decode.h"
-#include "src/webp/encode.h"
+#include <webp/decode.h>
+#include <webp/encode.h>
 #include "wll.h"
 
 static uint32_t step(uint32_t* state) {
@@ -376,11 +376,14 @@ static void batch(int k) {
   wll_decoder_free(dec);
 }
 
+static void batch_entry(void *context, size_t k) {
+  (void)context;
+  batch((int)k);
+}
+
 int main(int argc, char** argv) {
-  dispatch_apply(3, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0),
-                 ^(size_t k) {
-                   batch((int)k);
-                 });
+  dispatch_apply_f(3, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0),
+                   NULL, batch_entry);
   puts(
       "Verified 1980 lossy encodes and 3300 padded decodes across three "
       "concurrent callers.");
@@ -394,7 +397,7 @@ int main(int argc, char** argv) {
     check_case(enc, dec, 4097, 1031, 91, 5, 0);
     wll_encoder_free(enc);
     wll_decoder_free(dec);
-    puts("Verified two additional large images including stripe replay.");
+    puts("Verified two additional large images.");
   }
   return 0;
 }

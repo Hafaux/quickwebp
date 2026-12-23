@@ -1,5 +1,7 @@
 # Release downloads
 
+This page describes the published 0.4.0 packages. The [0.5 source build](build.md) uses the new codec implementations, supports static libraries and includes a [Rust crate](../rust/README.md). Existing downloads retain their original code, dependencies and measurements. Reproduce the packages below with the corresponding Git tag.
+
 Get the [v0.4.0 release](https://github.com/Hafaux/quickwebp/releases/tag/v0.4.0) while signed in to GitHub. All packages are experimental. Use [trusted still images](../SECURITY.md). The [download table](../README.md#get-started) links to the binaries for each platform.
 
 ## Choosing a package
@@ -65,7 +67,7 @@ The Linux packages ran in a local Linux virtual machine, with x86-64 emulation f
 
 ## Rebuild native archives
 
-Start from a clean checkout of the tag. See [the build guide](build.md) for Clang and SIMDe requirements. Use Python 3.12+, Ninja and CMake for the release helpers. The [PNG dependency builder](../workbench/png_deps.py) verifies the upstream archives before building static libpng 1.6.59 and zlib 1.4. Only the CLI links those libraries.
+Start from a clean checkout of the tag. See [the build guide](build.md) for compiler and SIMDe requirements. Use Python 3.12+, Ninja and CMake for the release helpers. The [PNG dependency builder](../workbench/png_deps.py) verifies the upstream archives before building static libpng 1.6.59 and zlib 1.4. Only the CLI links those libraries.
 
 For the baseline Mac package use the following settings. For M6 on the test host use `MACOSX_DEPLOYMENT_TARGET=27.2`, `cpu=native` and `platform=Mac-M6`. For native Linux ARM64 omit the deployment target and use `cpu=generic` and `platform=Linux-arm64`. For Linux x86-64 omit the deployment target, set `cpu=` and `platform=Linux-x64`, provide `SIMDE_ROOT`, and add `-DQUICKWEBP_X86_HWCAPS=ON` to configure. Use separate clean directories per target.
 

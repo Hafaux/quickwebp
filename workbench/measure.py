@@ -25,9 +25,14 @@ import quickwebp
 SEEDS = (132491, 315067, 677560)
 ROUNDS = 3
 DEST = Path(".work/replay")
-KINDS = (*sources, "compact")
+KINDS = (*sources, *bench.QUICK_MODES)
 RUNTIME = [
-    *sorted(Path("native").glob("*.[ch]")),
+    *(
+        p
+        for tree in ("native", "vp8", "vp8l")
+        for p in sorted(Path(tree).rglob("*.[ch]"))
+    ),
+    Path("native/sources.txt"),
     Path("bridge.c"),
     Path("quickwebp.py"),
     Path("build-native.sh"),
@@ -50,6 +55,7 @@ FILES = [
             "pins/references.sha256",
             "patches/apple.patch",
             "measure.py",
+            "analyze.py",
             "corpus.py",
             "qoi.py",
             "timer.c",
@@ -100,13 +106,21 @@ def freeze():
         sources=fingerprints(FILES),
         runtime=digest(json.dumps(fingerprints(RUNTIME), sort_keys=True).encode()),
         binaries=fingerprints(LIBS),
+        stream_sources={
+            **sources,
+            "quick_fast": "QuickWebP Fast",
+            "compact": "QuickWebP Compact",
+        },
         seeds=SEEDS,
         rounds=ROUNDS,
     )
     path = DEST / "freeze.json"
     if path.exists():
         old = json.loads(path.read_text())
-        if old["sources"] != meta["sources"] or old["binaries"] != meta["binaries"]:
+        if any(
+            old.get(k) != meta[k]
+            for k in ("sources", "runtime", "binaries", "stream_sources")
+        ):
             raise ValueError(
                 f"{path} already identifies another build. Select another output directory."
             )
@@ -195,6 +209,7 @@ def verification(dec, img, data, out):
 
 def check_encodes(img, files, enc, api, rng):
     ref = codec("libwebp", False)
+    own = codec("Quick 1", False)
     out = C.create_string_buffer(len(img[2]))
     sizes = {}
     variants = {}
@@ -203,11 +218,15 @@ def check_encodes(img, files, enc, api, rng):
         data = api_encode(c, k, img) if api else c.encode(img, True)
         src = encoders[k][-1]
         sizes[k] = len(data)
-        if src in ("fast", "compact"):
+        if src in bench.QUICK_MODES:
             if src not in files:
                 files[src] = data
-            if data != files[src]:
-                raise ValueError(f"Bitstream mismatch for {k}")
+                verification(own, img, data, out)
+            elif data != files[src]:
+                raise ValueError(f"Different worker output for {k}")
+        elif src == "fast":
+            if data != files["fast"]:
+                raise ValueError(f"{k} differs from the frozen WLL Fast fixture")
         elif data != files.get("z0" if src == "z0mt" else src):
             variants[k] = digest(data)
         verification(ref, img, data, out)

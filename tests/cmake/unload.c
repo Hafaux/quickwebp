@@ -27,7 +27,7 @@ int main(int argc, char** argv) {
     assert(create && destroy && encode && release);
     /* Internal functions stay private. libwebp may be loaded as well. */
     assert(!dlsym(lib, "create") && !dlsym(lib, "destroy"));
-    assert(!dlsym(lib, "WebPEncode") && !dlsym(lib, "dispatch_apply_f") &&
+    assert(!dlsym(lib, "WebPEncode") && !dlsym(lib, "qw_platform_apply_f") &&
            !dlsym(lib, "_Block_copy"));
     void* codec = create(8);
     uint8_t* out = NULL;

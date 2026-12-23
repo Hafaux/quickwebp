@@ -20,9 +20,9 @@ for config in native fallback; do
 done
 for check in address,undefined thread; do
   out=.work/sprites/test-$check
-  clang -mcpu=native -g -O2 -Wall -Wextra -Werror -fblocks -std=c11 \
+  clang -mcpu=native -g -O2 -Wall -Wextra -Werror -std=c11 -D_DARWIN_C_SOURCE -I. \
     -I native -I sprites -ffp-contract=off -fno-omit-frame-pointer \
     -fsanitize="$check" -fno-sanitize-recover=all \
-    tests/native/sprite_checks.c sprites/*.c native/*.c -o "$out"
+    tests/native/sprite_checks.c sprites/*.c @native/sources.txt -o "$out"
   TSAN_OPTIONS=halt_on_error=1 "$out"
 done

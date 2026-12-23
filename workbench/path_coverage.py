@@ -50,6 +50,7 @@ def sample(lib, seed, with_diagnostics):
     print(seed, "transforms", transform_cases.check(instrumented)[0], flush=True)
     print(seed, "groups", group_cases.check(instrumented)[0], flush=True)
     fast = bench.Codec(bench.stock, 0)
+    quick = bench.Codec(bench.tuned, 0, 1)
     reference = bench.Codec(bench.stock, 1)
     workers = (1, 2, 0)
     codecs = {
@@ -64,12 +65,14 @@ def sample(lib, seed, with_diagnostics):
         out = ctypes.create_string_buffer(len(img[2]))
         if "fast" not in streams:
             streams["fast"] = fast.encode(img, True)
-        if codecs[0, key].encode(img, True) != streams["fast"]:
+        streams["quick_fast"] = quick.encode(img, True)
+        if codecs[0, key].encode(img, True) != streams["quick_fast"]:
             raise ValueError(f"{name} bitstream")
         streams["compact"] = codecs[1, key].encode(img, True)
-        reference.decode(img, streams["compact"], out)
-        if out.raw != img[2]:
-            raise ValueError(f"{name} compact")
+        for key in ("quick_fast", "compact"):
+            reference.decode(img, streams[key], out)
+            if out.raw != img[2]:
+                raise ValueError(f"{name} {key}")
         for j, (kind, source) in enumerate(streams.items()):
             ctypes.memset(out, 0xA5, len(img[2]))
             codecs[0, workers[(i + j + seed) % 3]].decode(img, source, out)
@@ -125,14 +128,15 @@ def collect(args):
             "-O2",
             "-std=c11",
             "-dynamiclib",
-            "-fblocks",
+            "-D_DARWIN_C_SOURCE",
+            "-I.",
             "-fprofile-instr-generate",
             "-fcoverage-mapping",
             "-fprofile-update=atomic",
-            "-DPATCH_ONLY",
+            "-DQUICKWEBP_NO_LOSSY",
             "-Inative",
             "bridge.c",
-            *sorted(Path("native").glob("*.c")),
+            *(p for p in Path("native/sources.txt").read_text().splitlines() if not p.startswith("vp8/")),
             "-o",
             lib,
         ],

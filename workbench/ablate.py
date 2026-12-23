@@ -19,132 +19,29 @@ from partition import diagnostic
 
 # (filename, old text, replacement). An accidental stale source hook fails.
 DEC = {
-    "no_parallel_entropy": (
-        "dec.c",
-        "if (dec->workers > 1 && n >= 16384",
-        "if (0 && n >= 16384",
-    ),
-    "no_row_pipeline": (
-        "dec.c",
-        "if (dec->workers > 1 && n >= 32768",
-        "if (0 && n >= 32768",
-    ),
-    "no_split_pipeline": ("dec.c", "if (n >= 81920 && parts >= 3)", "if (0)"),
-    "no_local_copies": ("dec.c", "if (pos < dist) return 0;", "return 0;"),
-    "no_combined_repeat": (
-        "dec.c",
-        "if (d == 1 && skip + dl",
-        "if (0 && d == 1 && skip + dl",
-    ),
-    "no_green_table": (
-        "dec.c",
-        "if (g->pair_mask && !single_literal(",
-        "if (!g->green_only && g->pair_mask && !single_literal(",
-    ),
-    "no_blue_alpha_lookup": ("dec.c", "if (!(ba & 192))", "if (0 && !(ba & 192))"),
-    "no_parallel_tables": ("dec.c", "if (next < 4096) jobs = 1;", "jobs = 1;"),
-    "no_top_rows": ("dec.c", "st.top = top_only(&st);", "st.top = 0;"),
-    "no_rgb_fusion": (
-        "dec.c",
-        "const int fuse = g->alpha_trivial",
-        "const int fuse = 0 && g->alpha_trivial",
-    ),
-    "no_multigroup_loop": (
-        "dec.c",
-        "dec->multi = num_groups > 1",
-        "dec->multi = 0 && num_groups > 1",
-    ),
-    "no_grayscale_rows": (
-        "dec.c",
-        "st.gray = gray_eligible(",
-        "st.gray = 0 && gray_eligible(",
-    ),
-    "no_select_diagonals": (
-        "dec.c",
-        "static int four_eligible(const state* st, int y) {",
-        "static int four_eligible(const state* st, int y) { return 0;",
-    ),
-    "no_twelve_rows": (
-        "dec.c",
-        "if (y + 12 <= end_row &&",
-        "if (0 && y + 12 <= end_row &&",
-    ),
-    "no_mixed_diagonals": (
-        "dec.c",
-        "if (y + 4 <= end_row && mixed_four(",
-        "if (0 && y + 4 <= end_row && mixed_four(",
-    ),
-    "no_direct_literals": (
-        "dec.c",
-        "const int skip_pairs =",
-        "st.raw=GENERAL; const int skip_pairs =",
-    ),
+    "no_speculative_slices": ("vp8l/read_pipeline.h", "int i = split_stream(b, s, p, m, workers);", "int i = 0;"),
+    "no_pipeline": ("vp8l/read_pipeline.h", "if (workers > 1 && !i && b->end", "if (0 && workers > 1 && !i && b->end"),
+    "no_combined_lookup": ("vp8l/read_jump.h", "if ((m && m->skip_optional) || s->count > 64", "if (1 || s->count > 64"),
+    "serial_tables": ("vp8l/read_jump.h", "int jobs = qw_min(s->count, workers);", "int jobs = 1;"),
+    "no_palette_table": ("vp8l/read_pixels.h", "pack > 1 && w * h >= 4096", "0 && pack > 1 && w * h >= 4096"),
 }
 FAST = {
-    "serial_transform": ("fast.c", "if (width < 64) stripes = 1;", "stripes = 1;"),
-    "no_joint_codes": (
-        "fast.c",
-        "if (!solid && !f->mono && n >= 131072u * parts)",
-        "if(0)",
-    ),
-    "no_mono_counts": (
-        "fast.c",
-        "alpha_groups(f, tiles);",
-        "f->mono=0; alpha_groups(f, tiles);",
-    ),
-    "no_parallel_emit": (
-        "encoder_shared.h",
-        "run_jobs(parts, f->workers, ^(size_t i) {\n    write_strip",
-        "run_jobs(parts, 1, ^(size_t i) {\n    write_strip",
-    ),
+    "one_prefix_group": ("vp8l/write.c", "int split = pixels >= 32768;", "int split = 0;"),
+    "fixed_predictor": ("vp8l/write.c", "int mode = fast_mode(rgba, width, height, stride);", "int mode = 11;"),
+    "one_strip": ("vp8l/write.c", "int count = qw_min(rows, qw_min(MAX_STRIPS, qw_max(1, pixels / 40000)));", "int count = 1;"),
 }
 COMPACT = {
-    "no_palette": ("enc.c", "compact ? try_palette(", "0 ? try_palette("),
-    "no_wide_palette": ("enc.c", "try_wide(&bw,", "0 && try_wide(&bw,"),
-    "no_cross": ("compact.c", "need_cross = count &&", "need_cross = 0 && count &&"),
-    "always_subtract_green": (
-        "compact.c",
-        "original = need_cross &&",
-        "original = 0 && need_cross &&",
-    ),
-    "literal_maps": (
-        "encoder_shared.h",
-        "if (n >= 128 && !bw->error)",
-        "if (0 && n >= 128 && !bw->error)",
-    ),
-    "no_row_repetition": (
-        "enc.c",
-        "const int period = repeated_rows(",
-        "const int period = 0 && repeated_rows(",
-    ),
-    "no_raw_bytes": ("enc.c", "raw = wll_try_bytes(", "raw = 0 && wll_try_bytes("),
-    "no_distant_copies": (
-        "compact.c",
-        "const int distant =",
-        "const int distant = 0 &&",
-    ),
-    "no_cache": ("encoder_shared.h", "int hit = cache[slot] == v;", "int hit = 0;"),
-    "single_cluster": (
-        "compact.c",
-        "cluster_labels(f, tiles_y, jobs, stripes);",
-        "alpha_groups(f, tiles);",
-    ),
-    "constant_predictor": (
-        "compact.c",
-        "choose_mode(f, i * GROUP_TILE, y);",
-        "WLL_PRED_SELECT;",
-    ),
+    "no_palette": ("vp8l/write_compact.h", "int palette = enumerate(&pal, rgba, width, rows, stride);", "int palette = 0;"),
+    "one_cluster": ("vp8l/write_compact.h", "int target = qw_min(high ? 11 : 8, 1 + pixels / 24000);", "int target = 1;"),
+    "no_color_cache": ("vp8l/write_compact.h", "if (options.cache && (seen & 0xffff00ffu))", "if (0)"),
 }
 
 
 def replace_file(name, old, new):
-    p = Path("native") / name
-    s = p.read_text()
+    s = Path(name).read_text()
     if s.count(old) != 1 or old == new:
         raise ValueError((name, old, s.count(old)))
-    replacements = {p.name: p.read_text() for p in Path("native").glob("*.[ch]")}
-    replacements[name] = s.replace(old, new)
-    return replacements
+    return {name: s.replace(old, new)}
 
 
 def prepare(changes):
@@ -177,8 +74,8 @@ def measure(changes, kind, fixtures, folder):
                         decode_ms(c, img, data, out, 1)
                     else:
                         stream = c.encode(img, True)
-                        if kind == "fast" and stream != files["fast"]:
-                            raise ValueError((name, k, "fast"))
+                        if k in ("full", "single") and stream != files["quick_" + kind]:
+                            raise ValueError((name, k, "non-deterministic", kind))
                         decode_ms(ref, img, stream, out, 1)
                         sizes[k] = len(stream)
                 order = list(codecs)
@@ -254,9 +151,11 @@ def main():
         for record in diagnostic():
             img, streams = read(record)
             data.append((record["pool"], record["name"], img, streams))
+    fast = bench.Codec(bench.tuned, 0, 1)
     comp = bench.Codec(bench.tuned, 1, 1)
     for _, _, img, files in data:
-        files["compact"] = comp.encode(img, True)
+        files["quick_fast"] = fast.encode(img, True)
+        files["quick_compact"] = comp.encode(img, True)
     for kind, changes in tests.items():
         if args.kind and args.kind != kind:
             continue

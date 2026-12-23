@@ -1193,6 +1193,16 @@ def export_checks(lossy_only=False):
             a = Batch(61, 58).blit(blob, 3, 7, **cmd).render()
             b = Batch(61, 58).blit(decoded, 3, 7, **cmd).render()
             assert a.rgba() == b.rgba()
+    table = bytes(255 - i for i in range(256))
+    mapped = view.to_webp(mode="lossy", alpha_lut=table)
+    assert mapped == packed.to_webp(mode="lossy", alpha_lut=table)
+    assert Surface.from_webp(mapped).rgba()[3::4] == view.rgba()[3::4].translate(table)
+    exact = view.to_webp(mode="lossy")
+    assert Surface.from_webp(exact).rgba()[3::4] == view.rgba()[3::4]
+    atlas = qs.pack({"test": view})
+    mapped, metadata = atlas.export(mode="lossy-compact", alpha_levels=2)
+    assert metadata == atlas.metadata_json()
+    assert set(Surface.from_webp(mapped).rgba()[3::4]) == {0, 255}
     names = (
         "",
         "hero",

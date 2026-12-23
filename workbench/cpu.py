@@ -81,16 +81,14 @@ def trial(fn, image, files, enc, dec, reference, rng):
     loops = min(128, max(1, (131072 + w * h - 1) // (w * h)))
     sample = {}
     sizes = {}
-    compact = None
     for name in m.ordered(enc, rng):
         data = enc[name].codec.encode(image, True)
         kind = encoders[name][3]
-        if kind == "compact" and compact is None:
-            compact = data
-            reference.decode(image, data, out)
-            if out.raw != raw:
-                raise ValueError(f"{name} reference")
-        elif data != (compact if kind == "compact" else files[kind]):
+        if kind in m.bench.QUICK_MODES and kind not in files:
+            files[kind] = data
+            for check in (reference, dec["Quick 1"].codec):
+                m.verification(check, image, data, out)
+        elif data != files[kind]:
             raise ValueError(f"{name} different bytes")
         sizes[name] = len(data)
     for op in m.ordered(("encode", *EXTERNAL), rng):

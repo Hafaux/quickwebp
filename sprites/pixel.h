@@ -5,6 +5,9 @@
 #ifndef QS_PIXEL_H
 #define QS_PIXEL_H
 #include "raster.h"
+#if !defined(__clang__) && defined(__aarch64__) && defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif
 
 /* Each pixel over transparent black is either unchanged from the source
  * or transparent black when the source has zero coverage. */
@@ -49,11 +52,16 @@ static inline void qs_store(uint8_t* p, uint32_t src, int over,
   }
 }
 
-/* Clang maps these lane operations to NEON or SSE on the build target.
+/* Map these lane operations to NEON or SSE on the build target.
  * memcpy permits unaligned buffers without casting user pixels to word
  * pointers. */
+#if defined(__clang__)
 typedef uint32_t qs_u4 __attribute__((ext_vector_type(4)));
 typedef float qs_f4 __attribute__((ext_vector_type(4)));
+#else
+typedef uint32_t qs_u4 __attribute__((vector_size(16)));
+typedef float qs_f4 __attribute__((vector_size(16)));
+#endif
 
 static inline qs_u4 qs_load4(const uint8_t* p) {
   qs_u4 v;
@@ -61,6 +69,63 @@ static inline qs_u4 qs_load4(const uint8_t* p) {
   return v;
 }
 static inline void qs_put4(uint8_t* p, qs_u4 v) { memcpy(p, &v, sizeof(v)); }
+
+static inline qs_u4 qs_splat_u4(uint32_t x) {
+#if defined(__clang__)
+  return (qs_u4)x;
+#else
+  return (qs_u4){x, x, x, x};
+#endif
+}
+
+static inline qs_u4 qs_max4(qs_u4 a, qs_u4 b) {
+#if defined(__clang__)
+  return __builtin_elementwise_max(a, b);
+#elif defined(__aarch64__) && defined(__ARM_NEON)
+  uint32x4_t va, vb;
+  memcpy(&va, &a, sizeof(va));
+  memcpy(&vb, &b, sizeof(vb));
+  uint32x4_t r = vmaxq_u32(va, vb);
+  qs_u4 out;
+  memcpy(&out, &r, sizeof(out));
+  return out;
+#else
+  const qs_u4 m = (qs_u4)(a > b);
+  return (m & a) | (~m & b);
+#endif
+}
+
+static inline uint32_t qs_reduce_max4(qs_u4 v) {
+#if defined(__clang__)
+  return __builtin_reduce_max(v);
+#elif defined(__aarch64__) && defined(__ARM_NEON)
+  uint32x4_t vv;
+  memcpy(&vv, &v, sizeof(vv));
+  return vmaxvq_u32(vv);
+#else
+  qs_u4 a = qs_max4(v, __builtin_shufflevector(v, v, 2, 3, 0, 1));
+  qs_u4 b = qs_max4(a, __builtin_shufflevector(a, a, 1, 0, 3, 2));
+  return b[0];
+#endif
+}
+
+static inline uint32_t qs_reduce_min4(qs_u4 v) {
+#if defined(__clang__)
+  return __builtin_reduce_min(v);
+#elif defined(__aarch64__) && defined(__ARM_NEON)
+  uint32x4_t vv;
+  memcpy(&vv, &v, sizeof(vv));
+  return vminvq_u32(vv);
+#else
+  qs_u4 t = __builtin_shufflevector(v, v, 2, 3, 0, 1);
+  qs_u4 m = (qs_u4)(v < t);
+  qs_u4 a = (m & v) | (~m & t);
+  qs_u4 u = __builtin_shufflevector(a, a, 1, 0, 3, 2);
+  qs_u4 n = (qs_u4)(a < u);
+  qs_u4 b = (n & a) | (~n & u);
+  return b[0];
+#endif
+}
 
 static inline qs_u4 qs_div4(qs_u4 x) {
   x += 128u;
@@ -99,22 +164,22 @@ static inline void qs_store4(uint8_t* dst, qs_u4 s, int over,
   qs_u4 sa = s >> 24;
   if (opacity != 255) sa = qs_div4(sa * opacity);
   s = (s & 0xffffffu) | (sa << 24);
-  if (!over || __builtin_reduce_min(sa) == 255) {
+  if (!over || qs_reduce_min4(sa) == 255) {
     qs_put4(dst, s);
     return;
   }
-  if (!__builtin_reduce_max(sa)) return;
+  if (!qs_reduce_max4(sa)) return;
   const qs_u4 d = qs_load4(dst);
   const qs_u4 da = d >> 24;
   const qs_u4 mask = (qs_u4)(sa == 0u);
   const qs_u4 b = da * (255u - sa);
   /* A lane needs arithmetic only when both layers contribute. This also
    * handles runs containing a mix of cutout and fully opaque pixels. */
-  if (!__builtin_reduce_max(b & ~mask)) {
+  if (!qs_reduce_max4(b & ~mask)) {
     qs_put4(dst, (mask & d) | (~mask & s));
     return;
   }
-  if (__builtin_reduce_min(da) == 255) {
+  if (qs_reduce_min4(da) == 255) {
     qs_put4(dst, qs_opaque_pair(s, d, sa) |
                      (qs_opaque_pair(s >> 8, d >> 8, sa) << 8) | 0xff000000u);
     return;

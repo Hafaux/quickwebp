@@ -65,10 +65,9 @@ int qs_fill(const qs_view* dst, uint32_t color) {
 }
 
 static inline unsigned max_alpha16(const uint8_t* p) {
-  const qs_u4 lo = __builtin_elementwise_max(qs_load4(p), qs_load4(p + 16));
-  const qs_u4 hi =
-      __builtin_elementwise_max(qs_load4(p + 32), qs_load4(p + 48));
-  return __builtin_reduce_max(__builtin_elementwise_max(lo, hi)) >> 24;
+  const qs_u4 lo = qs_max4(qs_load4(p), qs_load4(p + 16));
+  const qs_u4 hi = qs_max4(qs_load4(p + 32), qs_load4(p + 48));
+  return qs_reduce_max4(qs_max4(lo, hi)) >> 24;
 }
 
 /* Return the unchanged edge if the entire strip is transparent. */
@@ -76,7 +75,7 @@ static inline int first_above(const uint8_t* p, int right, unsigned cutoff) {
   int x = 0;
   while (x + 16 <= right && max_alpha16(p + 4 * x) <= cutoff) x += 16;
   while (x + 4 <= right &&
-         (__builtin_reduce_max(qs_load4(p + 4 * x)) >> 24) <= cutoff)
+         (qs_reduce_max4(qs_load4(p + 4 * x)) >> 24) <= cutoff)
     x += 4;
   while (x < right && p[4 * x + 3] <= cutoff) x++;
   return x;
@@ -87,7 +86,7 @@ static inline int last_above(const uint8_t* p, int width, int left,
   int x = width;
   while (x >= left + 16 && max_alpha16(p + 4 * (x - 16)) <= cutoff) x -= 16;
   while (x >= left + 4 &&
-         (__builtin_reduce_max(qs_load4(p + 4 * (x - 4))) >> 24) <= cutoff)
+         (qs_reduce_max4(qs_load4(p + 4 * (x - 4))) >> 24) <= cutoff)
     x -= 4;
   while (x > left && p[4 * x - 1] <= cutoff) x--;
   return x - 1;
@@ -483,7 +482,7 @@ static inline __attribute__((always_inline)) void qs_filter_strip(
         const uint8_t* bottom = top + pitch;
         qs_u4 a = qs_table4(top, map), b = qs_table4(top + 4, map);
         qs_u4 c = qs_table4(bottom, map), d = qs_table4(bottom + 4, map);
-        qs_u4 result = qs_filter4(a, b, c, d, u, (qs_u4)(row & 511u));
+        qs_u4 result = qs_filter4(a, b, c, d, u, qs_splat_u4(row & 511u));
         qs_store4(dst + y * stride + x * 4, result, over, opacity);
       }
       continue;
@@ -670,7 +669,7 @@ static inline void cached_paint(const qs_job* j, const uint8_t* from,
         if (x + 4 <= n) {
           const uint32_t* points = map + 2 * x;
           const qs_u4 fr = {points[1], points[3], points[5], points[7]};
-          if (!(__builtin_reduce_max(fr) >> 31)) {
+          if (!(qs_reduce_max4(fr) >> 31)) {
             const qs_u4 value =
                 qs_sample4(from + points[0], from + points[2], from + points[4],
                            from + points[6], pitch, fr);
@@ -793,7 +792,11 @@ static inline void qs_intersect(qs_span* s, const qs_coordinate* q,
   s->lo = qs_max(s->lo, begin);
   s->hi = qs_min(s->hi, end);
 }
+#if defined(__clang__)
 typedef double qs_d4 __attribute__((ext_vector_type(4)));
+#else
+typedef double qs_d4 __attribute__((vector_size(32)));
+#endif
 /* Interior samples have no out-of-range taps. Use the same evaluation
  * order and double precision as the scalar edge code. */
 static inline __attribute__((always_inline)) void qs_interior(
@@ -802,7 +805,9 @@ static inline __attribute__((always_inline)) void qs_interior(
     int x, int stop, int sx, int sy, int width, int turn, int linear, int over,
     unsigned opacity) {
   const qs_d4 start = {u, u + 1, u + 2, u + 3};
+#ifdef __clang__
 #pragma clang loop unroll_count(2)
+#endif
   for (; x + 4 <= stop; x += 4) {
     qs_d4 pos = start + (double)x;
     qs_d4 col = (pos * a->step + a->offset) * a->scale + a->center;
@@ -813,7 +818,7 @@ static inline __attribute__((always_inline)) void qs_interior(
     }
     qs_u4 i = __builtin_convertvector(col, qs_u4);
     qs_u4 j = __builtin_convertvector(row, qs_u4);
-    qs_u4 fx = 0, fy = 0;
+    qs_u4 fx = {0}, fy = {0};
     if (linear) {
       fx = __builtin_convertvector(
           (col - __builtin_convertvector(i, qs_d4)) * 256. + .5, qs_u4);

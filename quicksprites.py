@@ -560,7 +560,9 @@ class Surface(_Source):
     def from_webp(cls, data, *, max_pixels=32_000_000, threads=0):
         return WebP(data, max_pixels=max_pixels).decode(threads=threads)
 
-    def to_webp(self, *, mode="fast", quality=None, threads=0):
+    def to_webp(
+        self, *, mode="fast", quality=None, threads=0, alpha_lut=None, alpha_levels=None
+    ):
         """Encode the strided surface directly. Lossy color uses quality 0..100."""
         _require_codec()
         _integer(threads, "threads", 0, 16)
@@ -580,6 +582,13 @@ class Surface(_Source):
             _check(_set_limit(ptr, 32 << 20))
         enc = _local.encoder.ptr
         _check(_set_threads(enc, threads))
+        if _webp._encode_status is not None:
+            return _webp._encode_surface(
+                enc, level, self._view.data, self.width, self.height, self.stride,
+                alpha_lut, alpha_levels,
+            )
+        if alpha_lut is not None or alpha_levels is not None:
+            raise RuntimeError("Rebuild the native library to configure alpha")
         result, n = _ptr(), _size()
         args = (enc, self._view.data, self.width, self.height, self.stride)
         if level >= 256:
@@ -1063,9 +1072,14 @@ class Atlas:
         out = Surface(*self.frames[name].original_size)
         return self.draw(out, name, blend="copy")
 
-    def export(self, *, mode="fast", quality=None, threads=0):
+    def export(
+        self, *, mode="fast", quality=None, threads=0, alpha_lut=None, alpha_levels=None
+    ):
         """Return (WebP bytes, JSON bytes). Lossless by default."""
-        webp = self.image.to_webp(mode=mode, quality=quality, threads=threads)
+        webp = self.image.to_webp(
+            mode=mode, quality=quality, threads=threads,
+            alpha_lut=alpha_lut, alpha_levels=alpha_levels,
+        )
         return webp, self.metadata_json()
 
     def metadata_json(self):

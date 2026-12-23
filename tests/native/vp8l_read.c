@@ -1,0 +1,543 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Handwritten bitstreams for the QuickWebP lossless reader. These tests
+ * deliberately exercise syntax independent of the choices of an encoder. */
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "native/frame.h"
+
+enum { W = 257, H = 257, STRIDE = 4 * W + 7 };
+static uint8_t input[1 << 20], expected[STRIDE * H];
+#ifndef QUICKWEBP_NO_LOSSLESS
+static uint8_t actual[STRIDE * H];
+#endif
+#ifndef QUICKWEBP_NO_LOSSY
+static uint8_t mask[W * H];
+#endif
+static size_t position;
+static qw_frame frame;
+static wll_mem mem;
+
+static void put(unsigned value, int bits) {
+  for (int i = 0; i < bits; ++i, ++position) {
+    assert(position < 8 * sizeof(input));
+    input[position >> 3] |= ((value >> i) & 1) << (position & 7);
+  }
+  frame.size = (position + 7) >> 3;
+}
+
+static void begin(int w, int h) {
+  memset(input, 0, sizeof(input));
+  memset(expected, 0xd7, sizeof(expected));
+  frame = (qw_frame){.image = input, .width = w, .height = h, .lossless = 1};
+  position = 0;
+  put(47, 8);
+  put(w - 1, 14);
+  put(h - 1, 14);
+  put(0, 4); /* Alpha is a hint. Test nonopaque pixels with it clear. */
+}
+
+static void simple(unsigned first, int second) {
+  put(1, 1);
+  put(second >= 0, 1);
+  put(first > 1, 1);
+  put(first, first > 1 ? 8 : 1);
+  if (second >= 0) put((unsigned)second, 8);
+}
+
+static void fixed(int r, int g, int b, int a) {
+  simple(g, -1);
+  simple(r, -1);
+  simple(b, -1);
+  simple(a, -1);
+  simple(0, -1);
+}
+
+static uint8_t *pixel(int x, int y) { return expected + y * STRIDE + 4 * x; }
+
+static void check(void) {
+  for (int path = 0; path < 3; ++path) {
+    const int workers = path ? 16 : 1;
+    mem.skip_optional = path == 2;
+#ifndef QUICKWEBP_NO_LOSSLESS
+    memset(actual, 0xd7, sizeof(actual));
+    assert(qw_vp8l_read(&mem, workers, &frame, actual, STRIDE) == WLL_OK);
+    assert(!memcmp(expected, actual, sizeof(actual)));
+#endif
+#ifndef QUICKWEBP_NO_LOSSY
+    memset(mask, 0xc3, sizeof(mask));
+    assert(qw_vp8l_mask(&mem, workers, input + 5, frame.size - 5, mask, frame.width,
+                        frame.height) == WLL_OK);
+    for (int y = 0; y < frame.height; ++y)
+      for (int x = 0; x < frame.width; ++x)
+        assert(mask[y * frame.width + x] == pixel(x, y)[1]);
+#endif
+    assert(mem.cached == mem.allocated);
+  }
+  mem.skip_optional = 0;
+}
+
+static void expect_error(wll_status status) {
+#ifndef QUICKWEBP_NO_LOSSLESS
+  assert(qw_vp8l_read(&mem, 16, &frame, actual, STRIDE) == status);
+#endif
+#ifndef QUICKWEBP_NO_LOSSY
+  assert(qw_vp8l_mask(&mem, 16, input + 5, frame.size - 5, mask, frame.width, frame.height) ==
+         status);
+#endif
+  assert(mem.cached == mem.allocated);
+}
+
+static void reject(void) { expect_error(WLL_ERR_INVALID_DATA); }
+
+/* Simple four-bit prefix tree for the lengths 0 to 15. */
+static void normal(const uint8_t *lengths, int n) {
+  put(0, 1);
+  put(15, 4);
+  for (int i = 0; i < 19; ++i) put(i < 2 || i == 8 ? 0 : 4, 3);
+  put(1, 1);
+  put(4, 3);
+  put(n - 2, 10);
+  for (int i = 0; i < n; ++i)
+    for (int j = 3; j >= 0; --j) put(lengths[i] >> j, 1);
+}
+
+static void byte_codes(void) {
+  uint8_t lengths[256];
+  memset(lengths, 8, sizeof(lengths));
+  for (int channels = 1; channels <= 4; ++channels) {
+    unsigned offsets = 0;
+    for (int extra = 0; extra < 8; ++extra) {
+      begin(W, H);
+      put(0, 3);
+      for (int c = 0; c < 4; ++c) {
+        if (c < channels)
+          normal(lengths, 256);
+        else
+          simple(21 + c, -1);
+      }
+      /* An unused distance tree encoded in eight different ways.
+       * Each three-bit extension changes the phase of the first pixel. */
+      put(0, 1);
+      put(extra, 4);
+      for (int j = 0; j < 4 + extra; ++j) put(j == 3, 3);
+      put(1, 1);
+      put(0, 5);
+      offsets |= 1u << (position & 7);
+      for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x)
+          for (int c = 0; c < 4; ++c) {
+            uint8_t v = c < channels ? 13 * x + y * 23 + 73 * c : 21 + c;
+            pixel(x, y)[c < 2 ? 1 - c : c] = v;
+            if (c < channels)
+              for (int j = 7; j >= 0; --j) put(v >> j, 1);
+          }
+      check();
+      --frame.size;
+      reject();
+    }
+    assert(offsets == 255);
+  }
+}
+
+static void almost_bytes(void) {
+  /* Codes 0..254 each take one byte. 255, 256 and 257 escape to
+   * a nine-bit literal or a ten-bit length code. */
+  begin(W, H);
+  put(0, 3);
+  uint8_t lengths[258];
+  memset(lengths, 8, 255);
+  lengths[255] = 9;
+  lengths[256] = lengths[257] = 10;
+  normal(lengths, 258);
+  simple(17, -1);
+  simple(77, -1);
+  simple(121, -1);
+  simple(1, -1); /* Previous pixel. */
+  unsigned last = 0;
+  for (int i = 0; i < W * H;) {
+    unsigned code = (i * 193) % 258;
+    int count = 1;
+    if (i + 1 == W * H && code == 257) code = 256;
+    if (code < 255) {
+      for (int bit = 7; bit >= 0; --bit) put(code >> bit, 1);
+      last = code;
+    } else if (code == 255) {
+      put(255, 9);
+      last = code;
+    } else {
+      put(511, 9);
+      put(code - 256, 1);
+      count = (int)code - 255;
+    }
+    const uint8_t v[] = {17, last, 77, 121};
+    for (int k = 0; k < count; ++k, ++i) memcpy(pixel(i % W, i / W), v, 4);
+  }
+  check();
+  --frame.size;
+  reject();
+}
+
+static void repeated_bytes(void) {
+  uint8_t lengths[256];
+  memset(lengths, 8, sizeof(lengths));
+  begin(W, H);
+  put(0, 3);
+  fixed(22, 111, 87, 67);
+  const uint8_t solid[] = {22, 111, 87, 67};
+  for (int y = 0; y < H; ++y)
+    for (int x = 0; x < W; ++x) memcpy(pixel(x, y), solid, 4);
+  check();
+  begin(W, H);
+  put(5, 3); /* Subtract green with zero red and blue residuals. */
+  put(0, 3);
+  normal(lengths, 256);
+  simple(0, -1);
+  simple(0, -1);
+  simple(149, -1);
+  simple(0, -1);
+  for (int y = 0; y < H; ++y)
+    for (int x = 0; x < W; ++x) {
+      uint8_t g = (uint8_t)(x + 31 * y);
+      for (int bit = 7; bit >= 0; --bit) put(g >> bit, 1);
+      memset(pixel(x, y), g, 3);
+      pixel(x, y)[3] = 149;
+    }
+  check();
+}
+
+static void repeated_rows(void) {
+  /* Empty residuals repeat the previous row in Select mode. The
+   * first pixel in the image starts with the opaque black predictor. */
+  begin(W, H);
+  put(1, 6);
+  put(0, 1);
+  fixed(0, 11, 0, 255);
+  put(0, 3);
+  fixed(0, 0, 0, 0);
+  const uint8_t black[] = {0, 0, 0, 255};
+  for (int y = 0; y < H; ++y)
+    for (int x = 0; x < W; ++x) memcpy(pixel(x, y), black, 4);
+  check();
+}
+
+static void ordered_colors(void) {
+  begin(W, H);
+  put(1, 6);
+  put(0, 1);
+  fixed(0, 2, 0, 255); /* Top prediction. */
+  put(5, 3);           /* Subtract green. */
+  put(3, 3);           /* Cross color. */
+  put(1, 3);
+  put(0, 1);
+  fixed(17, 235, 119, 255);
+  put(0, 1);
+  put(1, 1); /* An active color cache keeps residual history live. */
+  put(2, 4);
+  put(0, 1);
+  for (int c = 0; c < 4; ++c) simple(39, 197);
+  simple(0, -1);
+  for (int y = 0; y < H; ++y) {
+    for (int x = 0; x < W; ++x) {
+      int v = (9 * x + (x ^ y) + 3 * y) & 15;
+      put(v, 4);
+      int g = v & 1 ? 197 : 39;
+      int r = v & 2 ? 197 : 39;
+      int b = v & 4 ? 197 : 39;
+      int a = v & 8 ? 197 : 39;
+      r = (r + ((119 * (int8_t)g) >> 5)) & 255;
+      b += ((-21 * (int8_t)g) >> 5) + ((17 * (int8_t)r) >> 5);
+      int residual[] = {r + g, g, b + g, a};
+      const uint8_t black[] = {0, 0, 0, 255};
+      const uint8_t *base = y ? pixel(x, y - 1) : x ? pixel(x - 1, y) : black;
+      for (int c = 0; c < 4; ++c) pixel(x, y)[c] = base[c] + residual[c];
+    }
+  }
+  check();
+  frame.size /= 2;
+  reject();
+}
+
+static void deep_trees(void) {
+  begin(W, H);
+  put(0, 3); /* No transforms, no color cache, one prefix group. */
+  uint8_t lengths[16];
+  for (int i = 0; i < 16; ++i) lengths[i] = i < 15 ? i + 1 : 15;
+  for (int c = 0; c < 4; ++c) normal(lengths, 16);
+  simple(0, -1);
+  for (int y = 0; y < H; ++y) {
+    for (int x = 0; x < W; ++x) {
+      unsigned value = (x + 5 * y) & 15;
+      memset(pixel(x, y), value, 4);
+      for (int c = 0; c < 4; ++c) {
+        put(0x7fff, (int)value);
+        if (value < 15) put(0, 1);
+      }
+    }
+  }
+  check();
+  frame.size--;
+  reject();
+  frame.size++;
+  wll_mem_release(&mem);
+  mem.budget = 1;
+  expect_error(WLL_ERR_LIMIT);
+  assert(mem.exceeded && !mem.allocated);
+  mem.exceeded = 0;
+  mem.budget = sizeof(expected) + 16384; /* Enough for mandatory buffers only. */
+  check();
+  wll_mem_release(&mem);
+  mem.budget = WLL_DEFAULT_MAX_WORKSPACE_BYTES;
+}
+
+static void palette(void) {
+  begin(255, 31);
+  put(7, 3); /* Color indexing, four 2-bit indices per residual. */
+  put(2, 8);
+  put(0, 1);
+  fixed(11, 33, 99, 121);
+  put(0, 3);
+  fixed(0, 0xe4, 0, 255);
+  for (int y = 0; y < frame.height; ++y)
+    for (int x = 0; x < frame.width; ++x) {
+      int n = (x + 1) & 3; /* The fourth index denotes transparent black. */
+      uint8_t value[] = {11 * n, 33 * n, 99 * n, 121 * n};
+      memcpy(pixel(x, y), value, 4);
+    }
+  check();
+  while (frame.size > 5) {
+    --frame.size;
+    reject();
+  }
+}
+
+static void bundled_prediction(void) {
+  /* A predictor before indexing sees the full row. Expand a packed
+   * palette at an odd width, then apply prediction to its four lanes. */
+  begin(W, H);
+  put(1, 6);
+  put(0, 1);
+  fixed(0, 2, 0, 255);
+  put(7, 3);
+  put(1, 8);
+  put(0, 1);
+  fixed(29, 31, 37, 41);
+  put(0, 3);
+  fixed(0, 0x55, 0, 255);
+  for (int y = 0; y < H; ++y)
+    for (int x = 0; x < W; ++x) {
+      const uint8_t black[] = {0, 0, 0, 255};
+      const uint8_t *base = y ? pixel(x, y - 1) : x ? pixel(x - 1, y) : black;
+      const uint8_t delta[] = {29, 31, 37, 41};
+      for (int j = 0; j < 4; ++j) pixel(x, y)[j] = base[j] + delta[j] * (2 - (x & 1));
+    }
+  check();
+}
+
+static void groups(void) {
+  begin(9, 5);
+  put(4, 3); /* Prefix groups on a 4x4 grid. */
+  put(0, 3);
+  put(0, 1);
+  simple(3, 1); /* Out of order. Canonical code 0 denotes the smaller symbol. */
+  for (int c = 0; c < 4; ++c) simple(0, -1);
+  put(42, 6);
+  for (int i = 0; i < 4; ++i) fixed(1, i, 7, 5); /* Two groups are unused. */
+  for (int y = 0; y < 5; ++y)
+    for (int x = 0; x < 9; ++x) {
+      uint8_t v[] = {1, ((x / 4 + y / 4) & 1) ? 3 : 1, 7, 5};
+      memcpy(pixel(x, y), v, 4);
+    }
+  check();
+}
+
+static void untouched_cache(void) {
+  /* Green literal 1 hashes to slot 0. An untouched cache slot
+   * produces transparent black, whose hash is also zero. */
+  begin(W, H);
+  put(2, 2);
+  put(1, 4);
+  put(0, 1);
+  uint8_t lens[282] = {0};
+  lens[1] = lens[259] = lens[280] = lens[281] = 2;
+  normal(lens, 282);
+  for (int i = 0; i < 4; ++i) simple(0, -1);
+  for (int i = 0; i < W * H; ++i) {
+    int op = i % 3;
+    put(op == 0 ? 0 : op == 1 ? 3 : 1, 2);
+    uint8_t v[] = {0, op == 0, 0, 0};
+    memcpy(pixel(i % W, i / W), v, 4);
+  }
+  check();
+}
+
+static void reuse(void) {
+  begin(8, 1);
+  put(2, 2);
+  put(1, 4);
+  put(0, 1);
+  uint8_t lens[282] = {0};
+  int a = 1, b = 2;
+  while (((a * 0x1e35a7bdu << 8) >> 31) != 0) ++a;
+  while (b <= a || ((b * 0x1e35a7bdu << 8) >> 31) != 1) ++b;
+  lens[a] = lens[b] = lens[259] = lens[280] = 2;
+  normal(lens, 281);
+  for (int i = 0; i < 3; ++i) simple(0, -1);
+  simple(1, 1); /* Duplicated symbol, distance 1 without consuming bits. */
+  size_t events = position;
+  put(0, 2); /* literal a */
+  put(3, 2); /* cache 0 */
+  put(2, 2); /* literal b */
+  put(1, 2); /* length 4 */
+  put(3, 2); /* cache 0 */
+  for (int x = 0; x < 8; ++x) {
+    uint8_t v[] = {0, (x < 2 || x == 7) ? a : b, 0, 0};
+    memcpy(pixel(x, 0), v, 4);
+  }
+  check();
+  input[events >> 3] |= 1u << (events & 7); /* Copy before the first pixel. */
+  reject();
+}
+
+static int mean(int a, int b) { return (a + b) / 2; }
+static int clamp(int x) { return x < 0 ? 0 : x > 255 ? 255 : x; }
+
+static int estimate(int mode, int l, int t, int c, int r, int prefer_left) {
+  switch (mode) {
+    case 1:
+      return l;
+    case 2:
+      return t;
+    case 3:
+      return r;
+    case 4:
+      return c;
+    case 5:
+      return mean(mean(l, r), t);
+    case 6:
+      return mean(l, c);
+    case 7:
+      return mean(l, t);
+    case 8:
+      return mean(c, t);
+    case 9:
+      return mean(t, r);
+    case 10:
+      return mean(mean(l, c), mean(t, r));
+    case 11:
+      return prefer_left ? l : t;
+    case 12:
+      return clamp(l + t - c);
+    default: {
+      int avg = mean(l, t);
+      return clamp(avg + (avg - c) / 2);
+    }
+  }
+}
+
+/* Six tiles of Select, then two of Top. Shift the run by one tile
+ * at each band of eight rows. */
+static int mixed(int x, int y) { return ((x / 8 + y / 8) & 7) < 6 ? 11 : 2; }
+
+static void predict(int mode, int w, int h, int gray) {
+  begin(w, h);
+  put(1, 3);
+  put(1, 3);
+  put(0, 1);
+  if (mode >= 0) {
+    fixed(0, mode, 0, 255);
+  } else {
+    simple(2, 11);
+    for (int j = 0; j < 4; ++j) simple(0, -1);
+    for (int y = 0; y < h; y += 8)
+      for (int x = 0; x < w; x += 8) put(mixed(x, y) == 11, 1);
+  }
+  put(0, 3);
+  simple(9, 242);
+  for (int j = 1; j < 4; ++j) {
+    if (gray)
+      simple(0, -1);
+    else
+      simple(9, 242);
+  }
+  simple(0, -1);
+  unsigned seed = 907;
+  for (int y = 0; y < h; ++y)
+    for (int x = 0; x < w; ++x) {
+      uint8_t *dst = pixel(x, y);
+      const uint8_t *l = x ? pixel(x - 1, y) : NULL;
+      const uint8_t *t = y ? pixel(x, y - 1) : NULL;
+      const uint8_t *c = x && y ? pixel(x - 1, y - 1) : NULL;
+      const uint8_t *r = x + 1 == w ? pixel(0, y) : y ? pixel(x + 1, y - 1) : NULL;
+      int score = 0;
+      if (c)
+        for (int j = 0; j < 4; ++j) score += abs(l[j] - c[j]) - abs(t[j] - c[j]);
+      seed = 1103515245u * seed + 12345;
+      put(seed >> 28, gray ? 1 : 4);
+      int m = mode < 0 ? mixed(x, y) : mode;
+      for (int j = 0; j < 4; ++j) {
+        int base = j == 3 ? 255 : 0;
+        if (!x || !y)
+          base = l ? l[j] : t ? t[j] : base;
+        else if (m)
+          base = estimate(m, l[j], t[j], c[j], r[j], score > 0);
+        int bit = j < 2 ? 1 - j : j;
+        int residual = (seed >> (28 + bit)) & 1 ? 242 : 9;
+        dst[j] = base + (gray && j != 1 ? 0 : residual);
+      }
+    }
+  check();
+}
+
+static void malformed(void) {
+  begin(1, 1);
+  put(5, 3);
+  put(5, 3); /* Duplicate transform. */
+  reject();
+  begin(1, 1);
+  put(2, 2);
+  put(12, 4); /* Invalid color cache size. */
+  reject();
+  begin(1, 1);
+  put(0, 3);
+  uint8_t oversubscribed[] = {1, 1, 1}, incomplete[] = {2, 2};
+  normal(oversubscribed, 3);
+  reject();
+  begin(1, 1);
+  put(0, 3);
+  normal(incomplete, 2);
+  reject();
+}
+
+int main(void) {
+  wll_mem_init(&mem, 4 << 20);
+  mem.budget = WLL_DEFAULT_MAX_WORKSPACE_BYTES;
+  deep_trees();
+  byte_codes();
+  almost_bytes();
+  repeated_bytes();
+  repeated_rows();
+  ordered_colors();
+  palette();
+  bundled_prediction();
+  groups();
+  reuse();
+  untouched_cache();
+  for (int i = 0; i < 14; ++i) {
+    predict(i, 1, 3, 0);
+    predict(i, 37, 29, 0);
+  }
+  predict(11, W, H, 0);
+  predict(-1, W, H, 0);
+  predict(-1, W, H, 1);
+  malformed();
+  wll_mem_release(&mem);
+  assert(!mem.allocated);
+  puts("Verified VP8L syntax, reconstruction and memory limits.");
+  return 0;
+}

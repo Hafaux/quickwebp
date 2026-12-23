@@ -1,6 +1,6 @@
 # QuickWebP for Windows x64
 
-QuickWebP saves and opens lossy and lossless still WebP images on 64-bit Windows for Intel and AMD. Fast and compact preserve all four channels of straight RGBA8, including hidden colors. For lossy WebP use `codec.encode(rgba, width, height, mode="lossy", quality=75)`. Use `mode="lossy-compact"` to spend additional time on smaller files. Both lossy modes preserve alpha exactly. Quality accepts integers from 0 to 100 and defaults to 75. Even quality 100 can change RGB. The decoder recognizes VP8 and VP8L automatically. Use trusted files for evaluation. This unsigned experimental build does not handle animation, color management or metadata round trips.
+QuickWebP saves and opens lossy and lossless still WebP images on 64-bit Windows for Intel and AMD. Fast and compact preserve all four channels of straight RGBA8, including hidden colors. For lossy WebP use `codec.encode(rgba, width, height, mode="lossy", quality=75)`. Use `mode="lossy-compact"` to spend additional time on smaller files. Both lossy modes preserve alpha by default. Quality accepts integers from 0 to 100 and defaults to 75. Even quality 100 can change RGB. The decoder recognizes VP8 and VP8L automatically. Use trusted files for evaluation. This unsigned experimental build does not handle animation, color management or metadata round trips.
 
 ## Start here
 
@@ -88,7 +88,7 @@ python .\speed.py --rounds 7 --lossy --quality 75 --json vp8.json image1.webp im
 
 The first two commands validate synthetic inputs. The other commands report in-memory time, the number of bytes each encoder produces and separate results for each source of compressed files. Choose a new JSON filename for each run. The report records the loaded binaries, environment, file and pixel hashes and individual timings.
 
-For lossless testing, Fast must match WLL Fast byte for byte. Compact must be identical across worker settings. Every decoder must return the original RGBA bytes on each stream.
+For lossless testing, Fast and Compact must each be identical across worker settings. WLL Fast is a separate control. Every decoder must return the original RGBA bytes on each stream.
 
 For lossy testing, both presets must produce the same file with automatic and single-worker settings. The fast preset must match the decoded RGBA of libwebp method 0 exactly. Compact and libwebp method 4 each have their own reference pixels. Every file must preserve the original alpha values. Every decoder is checked against an independent libwebp decode of each file, including the original if supplied. A very large image that forces an encoder to change predictions to fit a VP8 partition can fail this strict comparison.
 
@@ -96,7 +96,7 @@ Timings use warmed, reusable contexts. They include encoding and releasing the o
 
 ## Rebuild from source
 
-Use [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw/releases/tag/20261215) with Clang's C blocks extension. Extract the UCRT package for the build host and point `MINGW_ROOT` at its root. With Git and Python installed, run the following from the QuickWebP source tree.
+Use [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw/releases/tag/20261215) for this cross-build. For a single static library with runtime CPU selection and the Windows MSVC ABI, see [the CMake guide](../../docs/build.md#windows-and-cross-builds). Extract the UCRT package for the build host and point `MINGW_ROOT` at its root. With Git and Python installed, run the following from the QuickWebP source tree.
 
 ```powershell
 python workbench/windows/build.py
