@@ -67,11 +67,15 @@ static int choose_luma(const uint8_t *src, int pitch, const uint8_t *up,
       accum[3] = add_squares(accum[3], vabdq_u8(row, vdupq_n_u8(side[i])));
     }
   }
-  /* Penalize longer mode codes by a fixed number of squared pixel units. */
+  /* The mode prices are rounded to whole squared pixel units. On a tie
+   * horizontal must precede vertical: a gain of exactly 20 units is enough
+   * for horizontal. DC and true motion still take priority over both. */
   unsigned best = vaddvq_u32(accum[0]);
   int mode = 0;
   static const unsigned bias[] = {0, 106, 86, 106};
-  for (int i = 1; i < 4; ++i) {
+  static const int order[] = {1, 3, 2};
+  for (int j = 0; j < 3; ++j) {
+    int i = order[j];
     unsigned value = vaddvq_u32(accum[i]) + bias[i];
     if (value < best) {
       mode = i;

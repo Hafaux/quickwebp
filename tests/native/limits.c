@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-/* Make the real partition retries reachable without giant images. */
+/* Check a prediction threshold and force partition retries without giant images. */
 #include <assert.h>
 #include <stdio.h>
 #include <stdint.h>
@@ -112,7 +112,30 @@ static void worst_header(void) {
   assert(!out && !size);
 }
 
+/* Alternating edges start the two directional modes at equal error.
+ * Each edited sample then moves four squared units toward horizontal.
+ * Choosing the wrong direction also changes future reconstructed edges. */
+static void check_direction_boundary(void) {
+  uint8_t src[256], prediction[256], top[16], left[16];
+  for (int i = 0; i < 16; ++i) {
+    top[i] = i & 1 ? 127 : 129;
+    left[i] = i & 1 ? 129 : 127;
+  }
+  for (int edits = 4; edits <= 6; ++edits) {
+    for (int y = 0; y < 16; ++y)
+      for (int x = 0; x < 16; ++x)
+        src[y * 16 + x] = (uint8_t)(top[x] + left[y] - 128);
+    for (int i = 0; i < edits; ++i) --src[2 * i];
+    int mode = choose_luma(src, 16, top, left, 108, 1, 1, prediction, 0,
+                           NULL, NULL);
+    assert(mode == (edits < 5 ? 2 : 3));
+    for (int i = 0; i < 256; ++i)
+      assert(prediction[i] == (edits < 5 ? top[i % 16] : left[i / 16]));
+  }
+}
+
 int main(void) {
+  check_direction_boundary();
   init_writer();
   uint32_t r = 1;
   for (int i = 0; i < N; ++i) {
