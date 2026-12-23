@@ -1,0 +1,10 @@
+prefix=@_pc_prefix@
+libdir=@_pc_LIBDIR@
+includedir=@_pc_INCLUDEDIR@
+
+Name: libwebp
+Description: Library for the WebP graphics format (QuickWebP)
+Version: @PROJECT_VERSION@
+Cflags: -I${includedir}
+Libs: -L${libdir} -lwebp
+Libs.private: @_private_libs@

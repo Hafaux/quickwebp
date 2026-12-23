@@ -16,6 +16,8 @@ quickwebp decode logo.webp restored.png
 
 [CLI](cli/README.md) · [C](include/quickwebp/quickwebp.h) · [Node.js & Bun](bindings/js/README.md) · [Rust](bindings/rust/README.md) · [Python](bindings/python/README.md) · [Codec guide](docs/codec.md)
 
+Already using libwebp? Build the optional [libwebp 1.6 C interface](compat/libwebp/README.md) from source.
+
 Use [trusted images](SECURITY.md). Animation, color management and metadata round trips are outside the current scope.
 
 [License](LICENSE) · [Notices](NOTICE)

@@ -268,7 +268,11 @@ static void coefficient_updates(Range *r, int type, uint8_t prob[264]) {
   }
 }
 
-static int partition_header(Format *fmt, const qw_frame *frame) {
+/* The first partition must already be present. A streaming reader only
+ * knows offsets for the later partitions. Return -1 if their directory is
+ * incomplete, 0 for an invalid layout or 1 for a complete header. */
+static int partition_layout(Format *fmt, const qw_frame *frame, size_t total,
+                            size_t *starts, size_t *ends) {
   const uint8_t *p = frame->image;
   if (frame->size < 10 || (p[0] & 25) != 16 || memcmp(p + 3, "\x9d\x01\x2a", 3))
     return 0;
@@ -300,17 +304,21 @@ static int partition_header(Format *fmt, const qw_frame *frame) {
   fmt->parts = 1 << literal(&r, 2);
   const uint8_t *sizes = r.end;
   const size_t directory = 3 * (fmt->parts - 1);
-  size_t remaining = frame->size - 10 - head;
-  if (remaining < directory) return 0;
-  remaining -= directory;
-  p = sizes + directory;
+  size_t pos = 10 + head + directory;
+  if (total < pos) return 0;
+  if (frame->size < pos) return -1;
   for (int i = 0; i < fmt->parts; ++i) {
-    size_t n = i + 1 == fmt->parts ? remaining : get24(sizes + 3 * i);
+    const size_t n = i + 1 == fmt->parts ? total - pos : get24(sizes + 3 * i);
     /* A short image can have fewer macroblock rows than partitions. */
-    if (n > remaining || (!n && i < (frame->height + 15) / 16)) return 0;
-    fmt->tokens[i] = start_range(p, n);
-    p += n;
-    remaining -= n;
+    if (n > total - pos || (!n && i < (frame->height + 15) / 16)) return 0;
+    if (starts) {
+      starts[i] = pos;
+      ends[i] = pos + n;
+      fmt->tokens[i] = start_range(p, 0);
+    } else {
+      fmt->tokens[i] = start_range(p + pos, n);
+    }
+    pos += n;
   }
 
   const int base = literal(&r, 7);
@@ -344,6 +352,10 @@ static int partition_header(Format *fmt, const qw_frame *frame) {
   if (fmt->empty_uv) empty_table(fmt->empty[1], puv, 8);
   fmt->modes = r;
   return !r.error;
+}
+
+static inline int partition_header(Format *fmt, const qw_frame *frame) {
+  return partition_layout(fmt, frame, frame->size, NULL, NULL) == 1;
 }
 
 enum { DC, UP, LEFT, MOTION, SPLIT };
