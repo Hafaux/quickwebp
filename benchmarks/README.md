@@ -2,15 +2,33 @@
 
 ## Against libwebp
 
-[compare_libwebp.c](compare_libwebp.c) loads two libraries with the libwebp interface and runs both on the same pixels with one thread. It needs shared builds of [QuickWebP](../docs/build.md) and [libwebp 1.6.0](https://github.com/webmproject/libwebp/tree/v1.6.0), both as Release, and works on macOS and Linux.
+Build [QuickWebP](../docs/build.md) and [libwebp 1.6.0](https://github.com/webmproject/libwebp/tree/v1.6.0)
+as shared libraries in Release mode. From the repository root, try the five
+[test images](../tests/libwebp/images/README.md) first. On Linux, replace
+`.dylib` with `.so` and add `-ldl` to the compiler command.
 
 ```sh
-for f in images/*.png; do build/bin/quickwebp encode --lossless "$f" "${f%.png}.webp"; done
-cc -O2 -Iinclude benchmarks/compare_libwebp.c -o compare_libwebp -lm
-./compare_libwebp build/lib/libwebp.dylib /path/to/original/libwebp.dylib images/*.webp
+cc -O2 -Iinclude benchmarks/compare_libwebp.c -o build/compare_libwebp -lm
+build/compare_libwebp build/lib/libwebp.dylib /path/to/original/libwebp.dylib tests/libwebp/images/*.webp
 ```
 
-Use `.so` on Linux. Kodak photos on an Apple M6, QuickWebP / libwebp.
+For your own images, pass lossless WebP files in place of the test images.
+With a PNG-enabled CLI you can convert a file with
+`build/bin/quickwebp encode --lossless photo.png photo.webp`.
+
+## How to read the results
+
+[The benchmark](compare_libwebp.c) gives both encoders the same RGBA pixels
+and both decoders the same files encoded by libwebp. Each runs on one thread.
+The benchmark alternates which library goes first and sums the best of seven
+times for each image. Encoding time includes importing the pixels.
+
+The tables show **QuickWebP / libwebp** on an Apple M6. Size is the change
+in total bytes relative to libwebp. The same method number can imply different
+amounts of work. QuickWebP maps [methods 0–6](../docs/libwebp.md) to two
+lossy and three lossless effort levels.
+
+## 24 Kodak photos
 
 | Setting | Encode ms | Decode ms | Size | PSNR dB | SSIM dB |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -22,7 +40,11 @@ Use `.so` on Linux. Kodak photos on an Apple M6, QuickWebP / libwebp.
 | Lossless m6 | 3845.5 / 4744.2 | 44.7 / 91.6 | −1.8% | exact | |
 | Lossless m6 q100 | 3768.9 / 84060.0 | 45.8 / 90.5 | −1.4% | exact | |
 
-Five images with alpha, same machine. By default both libraries may change the RGB of fully transparent pixels, which PSNR then skips.
+## Five images with alpha
+
+By default both libraries may change the RGB of fully transparent pixels.
+The benchmark skips those RGB samples when calculating PSNR. Pass `--exact`
+before the library paths to include them.
 
 | Setting | Encode ms | Decode ms | Size | PSNR dB | Size with `--exact` |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -33,7 +55,7 @@ Five images with alpha, same machine. By default both libraries may change the R
 | Lossless m4 | 13.7 / 377.8 | 2.7 / 4.8 | +4.0% | exact | +3.8% |
 | Lossless m6 | 238.3 / 789.5 | 2.9 / 4.9 | −0.9% | exact | −3.0% |
 
-Size by kind of image, relative to libwebp, with the defaults of both.
+## File size by image set
 
 | Images | Lossy q75 m0 | Lossy q75 m4 | Lossy q90 m4 | Lossless m0 | Lossless m4 |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -45,7 +67,11 @@ Size by kind of image, relative to libwebp, with the defaults of both.
 
 The last three are from the [QOI benchmark suite](https://qoiformat.org/benchmark/): every fifth cutout, every sixth icon and all pages that fit in 16383 pixels, by name.
 
-Lossless graphics get a slower search than photos, so the speedup depends on the image. Method 4 leaves out its slowest part where that would save little, and may make graphics up to about 10% larger than libwebp for speed. Encode ms, QuickWebP / libwebp:
+## Lossless encoding time (ms)
+
+QuickWebP spends more time searching for repeated patterns in graphics than
+in photos. Method 4 skips the final search pass when the estimated savings
+are small. Method 6 runs the full search.
 
 | Images | m0 | Speedup | m4 | Speedup | m6 | Speedup | Size at m6 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -56,9 +82,21 @@ Lossless graphics get a slower search than photos, so the speedup depends on the
 
 At method 6 with quality 100, where libwebp searches longest, icons are 2.7% smaller and take 2.3 s instead of 28.8 s.
 
-These totals hide single images. At method 4, eight of the 35 icons were more than 10% larger, the worst 24%, and so was one cutout with 13%. In generated drawings, method 0 was from 80% smaller (a plain gradient) to 91% larger (a page of text). At method 4 a sheet of small sprites was 24% larger, a page of text 32% and a radial gradient 84%. At method 6 with quality 100 a dithered image with 200 colors was 30% larger and a soft shadow 19%. Lossy files with soft alpha masks were up to 27% larger at method 4. [efficiency.c](../tests/libwebp/efficiency.c) has some of these drawings.
+Individual files can differ substantially from the totals. At method 4,
+eight of the 35 icons grew by more than 10%, with the largest increase at
+24%. One cutout grew by 13%.
 
-Methods are not equal work: QuickWebP has two lossy and three lossless efforts behind the seven [methods](../docs/libwebp.md). By PSNR and SSIM, method 4 compares like this. Higher is better, and SSIM is the mean that libwebp's own `WebPPictureDistortion` gives.
+The [generated drawings](../tests/libwebp/efficiency.c) show a wider range.
+At method 0, a plain gradient was 80% smaller and a page of text was 91%
+larger. At method 4, a sprite sheet grew by 24%, a page of text by 32% and
+a radial gradient by 84%. Even at method 6 and quality 100, a dithered
+200-color image grew by 30% and a soft shadow by 19%.
+
+## Lossy image quality at method 4
+
+Higher values are better. PSNR uses the combined squared error across the
+image set. SSIM is the mean of the per-image scores in dB from libwebp's
+`WebPPictureDistortion`.
 
 | Images | q75 PSNR dB | q75 SSIM dB | q90 PSNR dB | q90 SSIM dB |
 | --- | ---: | ---: | ---: | ---: |
@@ -68,4 +106,6 @@ Methods are not equal work: QuickWebP has two lossy and three lossless efforts b
 | Web pages | 39.27 / 38.73 | 21.00 / 20.43 | 41.16 / 40.97 | 23.53 / 23.32 |
 | Icons | 40.81 / 39.86 | 21.42 / 20.68 | 43.47 / 42.92 | 24.11 / 23.84 |
 
-Photos have the lower SSIM from about quality 70 up, because libwebp spends more bits on smooth areas. Neither measure replaces looking at your own images.
+On the Kodak photos, QuickWebP scored slightly higher on PSNR and lower on
+SSIM at both quality settings. For images with soft alpha masks, also check
+file size. Some were up to 27% larger at method 4.

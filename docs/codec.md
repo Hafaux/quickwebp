@@ -76,7 +76,7 @@ if (size) {
 
 Include [`<webp/quickwebp.h>`](../include/webp/quickwebp.h) for reusable workspaces, effort 0, explicit worker counts and memory limits. Check `qw_status_str(status)` on failure and free allocated results with `qw_free`.
 
-- `qw_decoder_check` reads the dimensions within the limits. If the image is large for the size of its file, it also reads the headers, so that a few damaged bytes cannot make you allocate much.
+- Call `qw_decoder_check` before allocating the output buffer. It checks the input size and pixel count against the decoder limits. If the dimensions are unusually large for the compressed size, it also checks the codec headers. Decoding can still fail.
 - For repeated calls, use `qw_encoder_new` and `qw_decoder_new` and release both contexts when finished.
 - `qw_encoder_encode_to` calls your reserve callback once the final size is known. Return writable storage or `NULL` to decline. Keep it valid through the call and avoid reentering the encoder. See [embedding.c](../tests/native/embedding.c).
 - `qw_encoder_set_alpha_lut` copies the table. The setting persists on the encoder. Pass `NULL` or set 256 levels to restore exact alpha.

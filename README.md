@@ -1,25 +1,37 @@
 # QuickWebP
 
-**Fast WebP for still images.** A C11 codec that works in place of libwebp 1.6, with a CLI and bindings for Node.js, Bun, Python and Rust.
+QuickWebP is a C11 encoder and decoder for still WebP images. It implements
+the [libwebp 1.6 codec API](docs/libwebp.md) and comes with a command-line
+tool and bindings for Node.js, Bun, Python and Rust.
+
+The decoder is experimental. Use it with [trusted images](SECURITY.md).
+For animation, keep using libwebp.
 
 [**Download 0.6.1**](https://github.com/Hafaux/quickwebp/releases/tag/v0.6.1) · [Build from source](docs/build.md) · [Benchmarks](benchmarks/README.md)
 
-## Compared with libwebp
+## Encoding speed and file size
 
-Encoding with default settings on one thread. Decoding is 1.4–2× faster.
+These results compare `main` with libwebp 1.6.0 on an Apple M6, using one
+thread, method 4 and quality 75 through the C API. Positive percentages
+mean QuickWebP produced larger files.
 
 | Images | Lossy speed | Lossy size | Lossless speed | Lossless size |
 | --- | ---: | ---: | ---: | ---: |
-| Photos | **10×** | −1.5% | **56×** | −1.1% |
-| Cutouts | **9×** | +1.5% | **40×** | −2.2% |
-| Web pages | **14×** | +6.5% | **18×** | +3.3% |
-| Icons | **11×** | +1.7% | **9×** | +5.6% |
+| 24 Kodak photos | 10× | −1.5% | 56× | −1.1% |
+| 37 cutouts | 9× | +1.5% | 40× | −2.2% |
+| 13 web pages | 14× | +6.5% | 18× | +3.3% |
+| 35 icons | 11× | +1.7% | 9× | +5.6% |
 
-Measured with the `main` branch on an Apple M6. See [quality, other settings and how to run it on your images](benchmarks/README.md#against-libwebp).
-
-Keep libwebp for animation and [untrusted files](SECURITY.md).
+On the Kodak photos, QuickWebP decoded libwebp's files 1.4× faster for
+lossy and 2× faster for lossless. Its lossy encodes scored slightly lower
+on SSIM. For smaller lossless icons, try method 6. It was 4.1× faster than
+libwebp at the same setting and produced 7% fewer bytes.
+See the [full results and benchmark instructions](benchmarks/README.md).
 
 ## Command line
+
+These examples need PNG support. Check with `quickwebp --version`. For a
+source build, install libpng and pass `-DQUICKWEBP_CLI_PNG=ON` to CMake.
 
 ```sh
 quickwebp encode -q 85 photo.png photo.webp
@@ -29,7 +41,8 @@ quickwebp decode logo.webp restored.png
 
 ## C
 
-The usual libwebp functions work unchanged. Link `WebP::webp` or `-lwebp`.
+Link `WebP::webp` or `-lwebp`. This example encodes an RGBA buffer with a
+row stride in bytes.
 
 ```c
 #include <webp/encode.h>
@@ -44,6 +57,6 @@ if (bytes) {
 
 ## Documentation
 
-[CLI](cli/README.md) · [C](docs/codec.md#c-api) · [Node.js and Bun](bindings/js/README.md) · [Python](bindings/python/README.md) · [Rust](bindings/rust/README.md) · [Differences from libwebp](docs/libwebp.md)
+[CLI](cli/README.md) · [C](docs/codec.md#c-api) · [Node.js and Bun](bindings/js/README.md) · [Python](bindings/python/README.md) · [Rust](bindings/rust/README.md) · [Tests](tests/README.md)
 
 [License](LICENSE) · [Notices](NOTICE) · [Where the code comes from](docs/origins.md)

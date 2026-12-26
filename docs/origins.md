@@ -3,9 +3,9 @@
 QuickWebP includes no libwebp source files and does not link libwebp. It is not a clean-room implementation.
 
 - **Before 0.5** the lossless codec was a modified [NovelAI WLL](https://github.com/NovelAI/wll/tree/62546cf5a09a7da8af0c5e1b62905c63e504851f), which contains files derived from libwebp. The lossy codec compiled part of [libwebp 1.6.0](https://github.com/webmproject/libwebp/tree/v1.6.0). Those revisions remain in the Git history under their original notices.
-- **Version 0.5** replaced both engines. The authors knew the earlier code. They worked from [RFC 6386](https://www.rfc-editor.org/rfc/rfc6386), [RFC 9649](https://www.rfc-editor.org/rfc/rfc9649), the behavior of libwebp and the older QuickWebP releases, whose tests and optimization ideas carried over.
+- **Version 0.5** replaced both engines. The new implementations follow [RFC 6386](https://www.rfc-editor.org/rfc/rfc6386) and [RFC 9649](https://www.rfc-editor.org/rfc/rfc9649). The authors were familiar with the earlier code, reused tests and optimization ideas from previous releases, and compared the results with libwebp.
 
-## Where libwebp's behavior is reproduced on purpose
+## Intentional matches with libwebp
 
 | Part | What matches |
 | --- | --- |
@@ -16,4 +16,4 @@ QuickWebP includes no libwebp source files and does not link libwebp. It is not 
 
 ## Tables and dependencies
 
-[vp8_tables.py](../scripts/vp8_tables.py) generates [tables.h](../src/vp8/tables.h) from RFC 6386. Its numbers are the same in every VP8 codec. x86-64 builds use SIMDe, and the optional PNG support of the CLI uses libpng and zlib. See [NOTICE](../NOTICE).
+[vp8_tables.py](../scripts/vp8_tables.py) generates [tables.h](../src/vp8/tables.h) from the VP8 tables in RFC 6386. x86-64 builds use SIMDe. The CLI uses libpng and zlib for optional PNG support. See [NOTICE](../NOTICE).

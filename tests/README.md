@@ -34,7 +34,15 @@ tests/all.sh        # this computer: Release and sanitizers
 tests/all.sh full
 ```
 
-[efficiency.c](libwebp/efficiency.c) encodes generated images, such as drawings, gradients and tiles, and [five others](libwebp/images) and fails if files get larger or worse. `webp_efficiency tests/libwebp/images --print` writes new numbers for a change that is meant to. [allocations.c](libwebp/allocations.c) lets every allocation of an operation fail, one at a time. [invalid.c](native/invalid.c) breaks one format rule at a time. [malformed.c](native/malformed.c) damages files at random and takes a number of rounds and a seed. For coverage-guided fuzzing of the same [entry point](fuzz/decode.c), use a Clang that includes libFuzzer.
+## Regression tests
+
+- [efficiency.c](libwebp/efficiency.c) checks file size, PSNR and SSIM against [baselines](libwebp/efficiency.inc) for generated patterns and [five test images](libwebp/images). To review an intentional change, run `webp_efficiency tests/libwebp/images --print` and compare the output with the baselines.
+- [allocations.c](libwebp/allocations.c) forces each allocation to fail in turn and checks for leaks and incorrect results.
+- [invalid.c](native/invalid.c) breaks one format rule at a time. [malformed.c](native/malformed.c) applies random mutations. Pass a round count and a seed to reproduce a run.
+
+## Fuzzing
+
+For coverage-guided fuzzing of the [decoder](fuzz/decode.c), use a Clang build that includes libFuzzer.
 
 ```sh
 CC=clang CXX=clang++ cmake -S . -B build-fuzz -DCMAKE_BUILD_TYPE=RelWithDebInfo \
@@ -46,6 +54,8 @@ mkdir -p corpus
 ```
 
 [fuzz/corpus](fuzz/corpus) has 28 tiny seed files (6 KB) that `WebPEncode` made from fixed patterns: every VP8L transform and alpha filter, bare streams, long headers, large metadata and invalid headers. The test `fuzz_corpus` runs both entry points on all of them. [options.c](fuzz/options.c) takes decoding options from the first twelve bytes and compares ways to decode the same file. For it, put twelve bytes in front of each seed, as `tests/all.sh fuzz` does. [roundtrip.c](native/roundtrip.c) turns its input into an image and checks that it survives.
+
+## Release checks
 
 The target `headers` compiles every internal header on its own.
 
