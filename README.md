@@ -7,11 +7,11 @@ tool and bindings for Node.js, Bun, Python and Rust.
 The decoder is experimental. Use it with [trusted images](SECURITY.md).
 For animation, keep using libwebp.
 
-[**Download 0.6.1**](https://github.com/Hafaux/quickwebp/releases/tag/v0.6.1) · [Build from source](docs/build.md) · [Benchmarks](benchmarks/README.md)
+[**Download 0.6.2**](https://github.com/Hafaux/quickwebp/releases/tag/v0.6.2) · [Build from source](docs/build.md) · [Benchmarks](benchmarks/README.md)
 
 ## Encoding speed and file size
 
-These results compare `main` with libwebp 1.6.0 on an Apple M6, using one
+These results compare QuickWebP 0.6.2 with libwebp 1.6.0 on an Apple M6, using one
 thread, method 4 and quality 75 through the C API. Positive percentages
 mean QuickWebP produced larger files.
 

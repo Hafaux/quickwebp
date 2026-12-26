@@ -9,7 +9,7 @@
 extern "C" {
 #endif
 
-#define QUICKWEBP_VERSION "0.6.1"
+#define QUICKWEBP_VERSION "0.6.2"
 #define QW_MAX_WORKERS 16
 #define QW_MAX_DIMENSION 16384
 #define QW_LOSSY_MAX_DIMENSION 16383
@@ -40,7 +40,7 @@ typedef struct qw_encode_options {
   int effort;   /* 0 fast, 1 extra compression, 2 deeper lossless search only. */
 } qw_encode_options;
 
-#define QW_ENCODE_OPTIONS_INIT {0, 75, 0}
+#define QW_ENCODE_OPTIONS_INIT { 0, 75, 0 }
 
 /* Operations and setters are synchronous. Use one handle per concurrent
  * caller. Free handles with their respective free functions and allocated

@@ -1,6 +1,6 @@
 # QuickWebP for Node.js and Bun
 
-Download [quickwebp-0.6.1.tgz](https://github.com/Hafaux/quickwebp/releases/download/v0.6.1/quickwebp-0.6.1.tgz). Install locally with `npm install ./quickwebp-0.6.1.tgz` or `bun add ./quickwebp-0.6.1.tgz`. The package includes TypeScript types and the native codec for Apple Silicon, Linux arm64 and x64 with glibc 2.34+, and Windows x64.
+Download [quickwebp-0.6.2.tgz](https://github.com/Hafaux/quickwebp/releases/download/v0.6.2/quickwebp-0.6.2.tgz). Install locally with `npm install ./quickwebp-0.6.2.tgz` or `bun add ./quickwebp-0.6.2.tgz`. The package includes TypeScript types and the native codec for Apple Silicon, Linux arm64 and x64 with glibc 2.34+, and Windows x64.
 
 ```js
 import { encode, decode } from "quickwebp";
@@ -34,7 +34,7 @@ try {
 
 `stride` is in bytes. Keep input and output separate. A short buffer raises a `RangeError` with `code === "ERR_QUICKWEBP_OUTPUT"` and `required` bytes. Discard output after a decoding failure.
 
-Calls are synchronous. For a server, run them in a worker and reuse one `Codec` per worker. Use `threads: 1` when parallelizing across images. Use [trusted still images](https://github.com/Hafaux/quickwebp/blob/v0.6.1/SECURITY.md). Default decoder limits are 32 million pixels, 256 MiB input and 512 MiB workspace. These limits exclude output and encoder memory.
+Calls are synchronous. For a server, run them in a worker and reuse one `Codec` per worker. Use `threads: 1` when parallelizing across images. Use [trusted still images](https://github.com/Hafaux/quickwebp/blob/v0.6.2/SECURITY.md). Default decoder limits are 32 million pixels, 256 MiB input and 512 MiB workspace. These limits exclude output and encoder memory.
 
 ## Build locally
 
