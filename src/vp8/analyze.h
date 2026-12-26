@@ -8,7 +8,7 @@
 #include <stdint.h>
 
 #include "core/workspace.h"
-#include "quickwebp.h"
+#include "webp/quickwebp.h"
 
 typedef struct {
   uint8_t seg;   /* below qw_settings.groups */

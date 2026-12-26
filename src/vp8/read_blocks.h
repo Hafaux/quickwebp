@@ -2,7 +2,7 @@
  * Rows of four pixels stay in register order until the final store. */
 #ifndef QUICKWEBP_READ_BLOCKS_H
 #define QUICKWEBP_READ_BLOCKS_H
-
+#include "vp8/read_bits.h"
 #include "vp8/pixels.h"
 #include "vp8/read_rgba.h"
 

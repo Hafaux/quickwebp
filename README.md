@@ -1,12 +1,35 @@
 # QuickWebP
 
-**Fast WebP for still images.** An independent C11 codec with the libwebp 1.6 C interface, a CLI and bindings for Node.js, Bun, Python and Rust.
+**Fast WebP for still images.** A C11 codec that works in place of libwebp 1.6, with a CLI and bindings for Node.js, Bun, Python and Rust.
 
-[**Download 0.6.1**](https://github.com/Hafaux/quickwebp/releases/tag/v0.6.1) · [Build from source](docs/build.md) · [Run benchmarks](benchmarks/README.md)
+[**Download 0.6.1**](https://github.com/Hafaux/quickwebp/releases/tag/v0.6.1) · [Build from source](docs/build.md) · [Benchmarks](benchmarks/README.md)
 
-## C and C++
+## Compared with libwebp
 
-[Build from source](docs/build.md) and link `WebP::webp` or `-lwebp`. The library implements the 73 public functions in [encode.h](include/webp/encode.h), [decode.h](include/webp/decode.h) and [types.h](include/webp/types.h). Install it in a separate prefix.
+Encoding with default settings on one thread. Decoding is 1.4–2× faster.
+
+| Images | Lossy speed | Lossy size | Lossless speed | Lossless size |
+| --- | ---: | ---: | ---: | ---: |
+| Photos | **10×** | −1.5% | **56×** | −1.1% |
+| Cutouts | **9×** | +1.5% | **40×** | −2.2% |
+| Web pages | **14×** | +6.5% | **18×** | +3.3% |
+| Icons | **11×** | +1.7% | **9×** | +5.6% |
+
+Measured with the `main` branch on an Apple M6. See [quality, other settings and how to run it on your images](benchmarks/README.md#against-libwebp).
+
+Keep libwebp for animation and [untrusted files](SECURITY.md).
+
+## Command line
+
+```sh
+quickwebp encode -q 85 photo.png photo.webp
+quickwebp encode --lossless logo.png logo.webp
+quickwebp decode logo.webp restored.png
+```
+
+## C
+
+The usual libwebp functions work unchanged. Link `WebP::webp` or `-lwebp`.
 
 ```c
 #include <webp/encode.h>
@@ -19,22 +42,8 @@ if (bytes) {
 }
 ```
 
-[Reusable contexts](include/webp/quickwebp.h) add thread controls, memory limits and direct output to caller-owned buffers. See [API differences](compat/libwebp/README.md) for encoder settings and supported libraries.
+## Documentation
 
-## CLI and bindings
+[CLI](cli/README.md) · [C](docs/codec.md#c-api) · [Node.js and Bun](bindings/js/README.md) · [Python](bindings/python/README.md) · [Rust](bindings/rust/README.md) · [Differences from libwebp](docs/libwebp.md)
 
-```sh
-quickwebp encode -q 85 photo.png photo.webp
-quickwebp encode --lossless -e 1 logo.png logo.webp
-quickwebp decode logo.webp restored.png
-```
-
-- **Quality** controls lossy color from 0 to 100. The default is 75. Even 100 can change RGB.
-- **Lossless** preserves every RGBA byte, including colors behind fully transparent pixels. Alpha stays exact by default in both formats.
-- **Effort** trades time for smaller files. Start at 0 for speed, use 1 for more compression or 2 for extra lossless compression.
-
-[CLI](cli/README.md) · [C](docs/codec.md#c-api) · [Node.js & Bun](bindings/js/README.md) · [Rust](bindings/rust/README.md) · [Python](bindings/python/README.md) · [Codec guide](docs/codec.md)
-
-Use [trusted images](SECURITY.md). Animation, color management and metadata round trips are outside the current scope.
-
-[License](LICENSE) · [Notices](NOTICE)
+[License](LICENSE) · [Notices](NOTICE) · [Where the code comes from](docs/origins.md)

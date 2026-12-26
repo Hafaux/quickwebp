@@ -15,28 +15,17 @@ DEFAULT_CACHE_LIMIT = 256 << 20
 
 
 _ROOT = Path(__file__).resolve().parent
-if (
-    _ROOT.parts[-2:] == ("bindings", "python")
-    and (_ROOT.parents[1] / "src/sources.txt").is_file()
-):
-    _ROOT = _ROOT.parents[1]  # Native development builds live in the checkout's .cache.
 
 
 def _library_path():
-    root = _ROOT
     # The package stores native libraries next to the Python module.
-    # A source checkout and the older standalone ZIPs use .cache on Unix.
-    bundled = root / "_quickwebp"
+    bundled = _ROOT / "_quickwebp"
     if platform == "darwin":
-        library = bundled / "libquickwebp.dylib"
-        return library if library.is_file() else root / ".cache/tuned.dylib"
+        return bundled / "libquickwebp.dylib"
     if platform == "linux":
-        name = "libquickwebp.so"
-        if not (bundled / name).is_file():
-            bundled = root / ".cache"
         return _select_x86(
             bundled,
-            name,
+            "libquickwebp.so",
             "_qw_cpu.so",
             "glibc-hwcaps/x86-64-v3",
             "glibc-hwcaps/x86-64-v2",
@@ -45,8 +34,7 @@ def _library_path():
         raise OSError("QuickWebP supports macOS, Linux and Windows x64")
     if C.sizeof(C.c_void_p) != 8:
         raise OSError("QuickWebP needs 64-bit x86 Python on Windows")
-    if (bundled / "quickwebp.dll").is_file():
-        root = bundled
+    root = bundled if (bundled / "quickwebp.dll").is_file() else _ROOT
     return _select_x86(root, "quickwebp.dll", "_qw_cpu.dll", "avx2", "ssse3")
 
 
@@ -84,6 +72,20 @@ for _symbol, _result, _args in [
     _fn = getattr(_lib, _symbol)
     _fn.restype = _result
     _fn.argtypes = _args
+
+# Older libraries do not have it.
+_check = getattr(_lib, "qw_check_status", None)
+if _check:
+    _check.restype, _check.argtypes = _int, [_ptr, _ptr, _size]
+
+
+def _raise_for(status):
+    if status == 2:
+        raise MemoryError("Could not allocate WebP workspace")
+    if status == 5:
+        raise ValueError("Image exceeds decoder resource limits")
+    if status:
+        raise ValueError("Decoding failed")
 
 
 def _limit(name, value, minimum=1):
@@ -408,6 +410,9 @@ class Codec:
         needed = width * height * 4
         allocate = pixels is None
         if allocate:
+            # A few damaged bytes can claim a large image.
+            if _check:
+                _raise_for(_check(self._ctx, data, size))
             pixels = bytearray(needed)
         with memoryview(pixels) as dst:
             _validate_view(dst)
@@ -418,13 +423,7 @@ class Codec:
             out = C.addressof(C.c_uint8.from_buffer(dst))
             if isinstance(data, int) and data < out + needed and out < data + size:
                 raise ValueError("Input and output buffers overlap")
-            status = _lib.qw_decode_status(self._ctx, data, size, width, height, out)
-            if status == 2:
-                raise MemoryError("Could not allocate WebP workspace")
-            if status == 5:
-                raise ValueError("Image exceeds decoder resource limits")
-            if status:
-                raise ValueError("Decoding failed")
+            _raise_for(_lib.qw_decode_status(self._ctx, data, size, width, height, out))
         if allocate:
             return width, height, pixels
         return width, height

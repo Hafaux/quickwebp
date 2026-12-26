@@ -71,8 +71,7 @@ def package(prefix: Path, png: Path, platform: str, dest: Path) -> Path:
             )
         for file in (
             "SECURITY.md",
-            "tests/cmake/consumer/main.c",
-            "tests/check_link.c",
+            "tests/consumer/main.c",
             "tests/native/embedding.c",
             "cli/tests/check_cli.py",
         ):
@@ -99,7 +98,7 @@ See [command options](CLI.md) for formats, quality, effort and limits.
 
 Point `CMAKE_PREFIX_PATH` at this directory and use
 `find_package(WebP CONFIG REQUIRED)`. Link `WebP::webp`.
-See [the example](tests/cmake/consumer/main.c) and [headers](include/webp).
+See [the example](tests/consumer/main.c) and [headers](include/webp).
 Use a separate prefix to avoid overwriting a system libwebp.
 
 Python users can install the separate QuickWebP Python package.

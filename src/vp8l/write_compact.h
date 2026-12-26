@@ -1,663 +1,273 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-/* Search presets. Both paths use the same VP8L syntax and output pass. */
+/* Finds the transforms that suit an image: at once, or by trying several. */
 #ifndef QUICKWEBP_WRITE_COMPACT_H
 #define QUICKWEBP_WRITE_COMPACT_H
-
-/* Use rows as symbols for the KMP prefix function. Subtract the longest
- * matching proper prefix and suffix length from the row count to get
- * the shortest period, allowing a partial last repetition. This period
- * can only grow, so stop as soon as it exceeds the copy window. */
-static int repeated_rows(const uint8_t *rgba, int width, int height, size_t stride,
-                         int pitch) {
-  /* Require two full periods and at least two entropy pixels to copy
-   * even when a byte holds eight palette indices. */
-  int limit = qw_min(height / 2, MAX_COPY_DISTANCE / pitch);
-  if (!limit || width * height < 32) return height;
-  /* Most images have no candidate even at these three pixels. A failure
-   * here avoids scanning long blank rows around the edges of artwork. */
-  const uint8_t *mid = rgba + (height / 2) * stride + 4 * (width / 2);
-  const uint8_t *last = rgba + (height - 1) * stride + 4 * (width - 1);
-  const uint8_t *top = rgba + (height / 4) * stride + 4 * (width / 4);
-  uint32_t a = read_pixel(mid), b = read_pixel(last), c = read_pixel(top);
-  int k = 1;
-  for (; k <= limit; k++) {
-    size_t off = k * stride;
-    if (a == read_pixel(mid - off) && b == read_pixel(last - off) &&
-        c == read_pixel(top + off))
-      break;
-  }
-  if (k > limit) return height;
-
-  uint16_t prefix[QW_MAX_DIMENSION];
-  prefix[0] = 0;
-  int matched = 0;
-  size_t row = (size_t)width * 4, centre = (width / 2) * 4;
-  for (int y = 1; y < height; y++) {
-    const uint8_t *next = rgba + y * stride;
-    uint32_t sample = read_pixel(next + centre);
-    for (;;) {
-      const uint8_t *candidate = rgba + matched * stride;
-      if (sample == read_pixel(candidate + centre) && !memcmp(next, candidate, row)) {
-        matched++;
-        break;
-      }
-      if (!matched) break;
-      matched = prefix[matched - 1];
-    }
-    if (y + 1 - matched > limit) return height;
-    prefix[y] = (uint16_t)matched;
-  }
-  return height - matched;
-}
-
-/* Copy distances are measured in entropy-image pixels. A partial final
- * period and copies that overlap their own source are both legal. */
-static void repeat_tail(Strip *last, int width, int height, int period) {
-  unsigned distance = near_code(period, width);
-  int left = width * height - last->end;
-  while (left) {
-    /* Keep length 1 reserved for colour cache events. */
-    int count = left == 4097 ? 4095 : qw_min(4096, left);
-    copy_pixels(last, last->hist, last->end, count, distance);
-    last->end += count;
-    left -= count;
-  }
-}
-
-/* VP8L infers the table count from the largest group ID in the map.
- * A sampled cluster centre or the top palette band may be unoccupied. */
-static void trim_groups(Layout *fmt) {
-  if (fmt->groups <= 1) return;
-  uint8x16_t maximum = vdupq_n_u8(0);
-  int i = 0;
-  for (; i + 16 <= fmt->blocks; i += 16)
-    maximum = vmaxq_u8(maximum, vld1q_u8(fmt->regions + i));
-  int id = vmaxvq_u8(maximum);
-  for (; i < fmt->blocks; i++) id = qw_max(id, fmt->regions[i]);
-  fmt->groups = id + 1;
-}
+#include "write_fast.h"
+#include "write_fixed.h"
+#include "write_tiles.h"
 
 typedef struct {
-  int count;
-  int jobs;
-  Strip *strips;
-  int seed_rows;
-  uint32_t *hist;
-  Command *events;
-  const Palette *pal;
+  qw_workspace *mem;
+  int workers, width, height;
   const uint8_t *rgba;
   size_t stride;
-  uint32_t *p;
-  uint32_t *dict;
-  int bits;
-  const Layout *fmt;
-  uint8_t *map;
-  int bands;
-#ifdef QUICKWEBP_X86_DISPATCH
-  WritePixels *filter;
-#endif
-} FixedWork;
-
-/* The palette is sorted by brightness. An average of sampled indices
- * groups blocks that draw from similar parts of the palette. */
-static void index_regions(const FixedWork *ctx, int first, int last) {
-  const Layout *fmt = ctx->fmt;
-  int block = 1 << fmt->tile_bits;
-  for (int y = first; y < last; y += block) {
-    for (int x = 0; x < fmt->pitch; x += block) {
-      int sum = 0, count = 0;
-      for (int j = y; j < qw_min(y + block, last); j += 2) {
-        for (int i = x; i < qw_min(x + block, fmt->pitch); i += 2) {
-          sum += ctx->p[j * fmt->pitch + i] >> 8;
-          count++;
-        }
-      }
-      int tile = (y >> fmt->tile_bits) * fmt->columns + (x >> fmt->tile_bits);
-      ctx->map[tile] = (uint8_t)((sum * fmt->groups) / (count * fmt->entries));
-    }
-  }
-}
-
-static void fixed_strips(void *opaque, size_t task) {
-  const FixedWork *ctx = opaque;
-  const Layout *fmt = ctx->fmt;
-#ifdef QUICKWEBP_X86_DISPATCH
-  WritePixels *filter_pixels = ctx->filter;
-#endif
-  for (int i = (int)task; i < ctx->count; i += ctx->jobs) {
-    Strip *st = ctx->strips + i;
-    int block = 1 << fmt->tile_bits;
-    int first = i * ctx->bands / ctx->count * block;
-    int last = qw_min(ctx->seed_rows, (i + 1) * ctx->bands / ctx->count * block);
-    st->start = first * fmt->pitch;
-    st->end = last * fmt->pitch;
-    st->hist = ctx->hist + i * CACHE * fmt->groups;
-    st->begin = st->cursor = ctx->events + st->start / 3;
-    if (ctx->pal)
-      pack(ctx->pal, ctx->rgba, fmt->width, ctx->stride, first, last, ctx->p + st->start);
-    else
-      st->mask = filter_pixels(ctx->rgba, fmt->width, ctx->stride, first, last, ctx->p, 1);
-    if (ctx->pal && ctx->pal->dense) {
-      predict_indices(ctx->pal, ctx->rgba, ctx->stride, ctx->p, fmt->width, first, last);
-      tokenize(st, ctx->p, 0, 0);
-    } else {
-      if (ctx->map) index_regions(ctx, first, last);
-      sparse(st, ctx->p, fmt->pitch, st->start, ctx->dict + (task << ctx->bits), ctx->bits,
-             ctx->pal != NULL, ctx->map ? fmt : NULL, NULL);
-      if (ctx->pal)
-        for (int j = 0; j < fmt->groups; j++) st->hist[CACHE * j + ALPHA + 255] = 1;
-    }
-  }
-}
-
-/* A fixed transform suffices for indexed images and repeating textures.
- * For a period, materialize just its first copy and the seam pixel. */
-static int fixed_image(qw_workspace *mem, int workers, const uint8_t *rgba, int width, int height,
-                       int seed_rows, size_t stride, const Palette *pal, uint8_t **out,
-                       size_t *size) {
-  int pitch = pal ? (width * pal->bits + 7) >> 3 : width;
-  int dense = pal && pal->dense;
-  Layout fmt = {.width = width, .height = height, .pitch = pitch, .groups = 1};
-  if (pal) {
-    fmt.predictor = dense ? 11 : -1;
-    fmt.entries = pal->size;
-    fmt.palette = pal->colours;
-    for (int i = 0; i < pal->size; i++)
-      fmt.transparency |= (pal->colours[i] >> 24) != 255;
-  } else {
-    fmt.predictor = 1;
-    fmt.green = 2;
-  }
-  int pixels = pitch * seed_rows;
-  int bands = seed_rows;
-  uint8_t *map = NULL;
-  if (seed_rows == height && !dense && fmt.entries > 64 && pixels >= 131072) {
-    fmt.tile_bits = 3;
-    bands = (seed_rows + 7) >> 3;
-    fmt.columns = (pitch + 7) >> 3;
-    fmt.blocks = bands * fmt.columns;
-    fmt.groups = 16;
-    map = qw_scratch(mem, fmt.blocks);
-    if (!map) return 0;
-    fmt.regions = map;
-  }
-  int count =
-      qw_min(bands, qw_min(MAX_STRIPS, qw_max(1, pixels / (dense ? 50000 : 32000))));
-  int jobs = qw_workers(workers, count, 1);
-  int bits = pixels < 8192 ? 10 : 14;
-  Strip *strips = qw_scratch_zero(mem, count, sizeof(Strip));
-  uint32_t *hist = qw_scratch_zero(mem, (size_t)count * CACHE * fmt.groups, sizeof(*hist));
-  uint32_t *dict = dense ? NULL : qw_scratch(mem, ((size_t)jobs * sizeof(*dict)) << bits);
-  uint32_t *p = qw_scratch(mem, (size_t)(pixels + !pal) * sizeof(*p));
-  int tail = ((height - seed_rows) * pitch + 4095) / 4096;
-  Command *events = qw_scratch(mem, (size_t)(pixels / 3 + count + tail) * sizeof(*events));
-  int ok = 0;
-  if (!strips || !hist || !p || !events || (!dense && !dict)) goto done;
-  FixedWork work = {.count = count,
-                    .jobs = jobs,
-                    .strips = strips,
-                    .seed_rows = seed_rows,
-                    .hist = hist,
-                    .events = events,
-                    .pal = pal,
-                    .rgba = rgba,
-                    .stride = stride,
-                    .p = p,
-                    .dict = dict,
-                    .bits = bits,
-                    .fmt = &fmt,
-                    .map = map,
-                    .bands = bands};
-#ifdef QUICKWEBP_X86_DISPATCH
-  if (!pal) work.filter = pixel_kernel();
-#endif
-  qw_parallel(jobs, &work, fixed_strips);
-  if (tail) {
-    Strip *last = strips + count - 1;
-    if (!pal) {
-      /* Mode 1 predicts a row's first pixel from above. At the first
-       * repetition that neighbour replaces the top-left black sentinel.
-       * Every later residual can be copied at the original distance. */
-      uint32_t above = read_pixel(rgba + (seed_rows - 1) * stride);
-      p[pixels] = decorrelate(minus_pixel(read_pixel(rgba), above));
-      last->mask |= p[pixels];
-      count_pixel(last->hist, p[pixels], 1, 1);
-      last->end++;
-    }
-    repeat_tail(last, pitch, height, pixels);
-  }
-  trim_groups(&fmt);
-  ok = emit(mem, &fmt, p, strips, count, jobs, out, size);
-done:
-  qw_drop(mem, map);
-  qw_drop(mem, dict);
-  qw_drop(mem, events);
-  qw_drop(mem, p);
-  qw_drop(mem, hist);
-  qw_drop(mem, strips);
-  return ok;
-}
-
-WRITE_INLINE void regional_counts(const Layout *fmt, Strip *st, const uint32_t *p, int rgb,
-                                  int alpha, int fast) {
-  /* Fast has two groups, selected solely by alpha activity. In dense
-   * spans, alternate histograms keep consecutive identical residuals
-   * from waiting on the same counter. */
-  uint32_t alternate[2][CACHE];
-  if (fast) memset(alternate, 0, sizeof(alternate));
-  int w = fmt->pitch, block = 1 << fmt->tile_bits;
-  int pos = st->start;
-  int size_one = CACHE + slots(fmt);
-  for (int y = pos / w; y * w < st->end; y++) {
-    const uint8_t *region = fmt->regions + (y >> fmt->tile_bits) * fmt->columns;
-    for (int x = 0; x < w; x += block) {
-      if (pos >= y * w + x + block) continue;
-      uint32_t *h = st->hist + region[x >> fmt->tile_bits] * size_one;
-      int end = y * w + span_end(fmt, region, &x, block);
-      if (pos >= end) continue;
-      int active = alpha && (fmt->modes || h != st->hist);
-      uint32_t *other = fast ? alternate[active] : h;
-      while (pos + 8 <= end && p[pos] != p[pos + 1]) {
-        WRITE_FOUR
-        for (int j = 0; j < 8; j++) count_pixel(j & 1 ? other : h, p[pos + j], rgb, active);
-        pos += 8;
-      }
-      while (pos < end) {
-        if (pos > st->start && pos + 2 < st->end && same_four(p + pos - 1)) {
-          int n = long_run(p + pos, qw_min(st->end - pos, 4096));
-          copy_pixels(st, h, pos, n, 2);
-          pos += n;
-        } else {
-          count_pixel(h, p[pos++], rgb, active);
-        }
-      }
-    }
-  }
-  if (fast)
-    for (int group = 0; group < 2; group++)
-      for (int i = 0; i < CACHE; i++) st->hist[group * CACHE + i] += alternate[group][i];
-}
-
-WRITE_INLINE void packed_counts(const Layout *fmt, Strip *st, uint32_t *p, int alpha) {
-  uint32_t cache[2048];
-  clear_cache(cache, fmt->cache_bits);
-  int w = fmt->pitch, block = 1 << fmt->tile_bits;
-  int pos = st->start;
-  int size_one = CACHE + slots(fmt);
-  for (int y = pos / w; y * w < st->end; y++) {
-    const uint8_t *region = fmt->regions + (y >> fmt->tile_bits) * fmt->columns;
-    for (int x = 0; x < w; x += block) {
-      int end = y * w + qw_min(x + block, w);
-      if (pos >= end) continue;
-      uint32_t *h = st->hist + region[x >> fmt->tile_bits] * size_one;
-      if (end - pos == 8 && p[pos] != p[pos + 1]) {
-        WRITE_UNROLL
-        for (int j = 0; j < 8; j++)
-          packed_one(p + pos + j, p[pos + j], h, cache, fmt->cache_bits,
-                     alpha ? fmt->alpha_symbols + pos + j : NULL);
-        pos = end;
-        continue;
-      }
-      while (pos < end) {
-        if (pos + 3 < st->end && same_four(p + pos) && pos + 1 < end) {
-          int n = long_run(p + pos + 1, qw_min(st->end - pos - 1, 4096));
-          packed_one(p + pos, p[pos], h, cache, fmt->cache_bits,
-                     alpha ? fmt->alpha_symbols + pos : NULL);
-          pos++;
-          copy_pixels(st, h, pos, n, 2);
-          pos += n;
-        } else {
-          packed_one(p + pos, p[pos], h, cache, fmt->cache_bits,
-                     alpha ? fmt->alpha_symbols + pos : NULL);
-          pos++;
-        }
-      }
-    }
-  }
-}
-
-typedef struct {
-  int count;
-  int jobs;
-  Strip *strips;
-  int rows;
-  int cols;
-  int block;
-  int w;
-  int h;
-  const uint8_t *rgba;
-  size_t stride;
-  int high;
-  int green;
-  int cross;
-  int step;
-  int local;
-  Feature *features;
-  uint8_t *modes;
-  uint32_t *p;
-  uint32_t *coeff;
-} FilterWork;
-
-static void filter_strips(void *opaque, size_t task) {
-  const FilterWork *ctx = opaque;
-  for (int i = (int)task; i < ctx->count; i += ctx->jobs) {
-    int first = i * ctx->rows / ctx->count, last = (i + 1) * ctx->rows / ctx->count;
-    Strip *st = ctx->strips + i;
-    st->start = first * ctx->block * ctx->w;
-    st->end = qw_min(ctx->h, last * ctx->block) * ctx->w;
-    uint32_t seen = 0;
-    for (int by = first; by < last; by++) {
-      int y = by * ctx->block, y1 = qw_min(y + ctx->block, ctx->h);
-      for (int bx = 0; bx < ctx->cols; bx++) {
-        int x = bx * ctx->block, x1 = qw_min(x + ctx->block, ctx->w);
-        int k = by * ctx->cols + bx;
-        if (x && y && x + 8 == x1 && x1 < ctx->w && y + 8 == y1) {
-          const uint8_t *src = ctx->rgba + y * ctx->stride + 4 * x;
-          int row = 0;
-          while (row < 8 &&
-                 !memcmp(src + row * ctx->stride, src + row * ctx->stride - ctx->stride, 32))
-            row++;
-          if (row == 8) {
-            for (int j = 0; j < 8; j++) memset(ctx->p + (y + j) * ctx->w + x, 0, 32);
-            ctx->modes[k] = 2;
-            ctx->features[k] = (Feature){0};
-            continue;
-          }
-          int mode = ctx->high
-                         ? interior_mode(src, ctx->stride, ctx->green, ctx->features + k, 1)
-                         : interior_mode(src, ctx->stride, ctx->green, ctx->features + k, 0);
-          ctx->modes[k] = (uint8_t)mode;
-          seen |= interior(src, ctx->stride, ctx->p + y * ctx->w + x, ctx->w, mode,
-                           ctx->green, ctx->cross);
-        } else {
-          int mode = pick_mode(ctx->rgba, ctx->stride, x, x1, y, y1, ctx->step, ctx->green);
-          ctx->modes[k] = (uint8_t)mode;
-          seen |= filter_tile(ctx->rgba, ctx->stride, ctx->w, x, x1, y, y1, ctx->p, mode,
-                              ctx->green, ctx->cross, ctx->features + k);
-        }
-        if (ctx->features[k].alpha) ctx->features[k].alpha = 64 + ctx->features[k].alpha / 2;
-        if (ctx->local && x + 8 == x1 && y + 8 == y1) {
-          ctx->coeff[k] = colour_tile(ctx->p + y * ctx->w + x, ctx->w);
-          if (ctx->coeff[k]) seen |= 0x00ff00ffu;
-        }
-      }
-    }
-    st->mask = seen;
-  }
-}
-
-typedef struct {
-  int count;
-  int jobs;
-  Strip *strips;
-  uint32_t *hist;
-  int symbols;
-  Command *events;
-  int divisor;
-  int search;
-  uint32_t *p;
-  int w;
-  uint32_t *dict;
-  int hash_bits;
-  uint32_t *symbols_out;
-  const Layout *layout;
-  uint32_t seen;
-  const Feature *features;
-  const Feature *centres;
-  uint8_t *regions;
-  int rows;
-} CounterWork;
-
-static void count_strips(void *opaque, size_t task) {
-  const CounterWork *ctx = opaque;
-  for (int i = (int)task; i < ctx->count; i += ctx->jobs) {
-    Strip *st = ctx->strips + i;
-    if (ctx->regions) {
-      int first = i * ctx->rows / ctx->count * ctx->layout->columns;
-      int end = (i + 1) * ctx->rows / ctx->count * ctx->layout->columns;
-      assign_regions(ctx->features, ctx->centres, ctx->layout->groups, ctx->regions, first,
-                     end);
-    }
-    st->hist = ctx->hist + i * ctx->symbols;
-    st->begin = st->cursor = ctx->events + st->start / ctx->divisor;
-    if (ctx->search)
-      sparse(st, ctx->p, ctx->w, 0, ctx->dict + (task << ctx->hash_bits), ctx->hash_bits, 0,
-             ctx->layout, ctx->symbols_out);
-    else if (ctx->layout->packed) {
-      if (ctx->seen >> 24)
-        packed_counts(ctx->layout, st, ctx->p, 1);
-      else
-        packed_counts(ctx->layout, st, ctx->p, 0);
-    } else if (ctx->seen >> 24)
-      regional_counts(ctx->layout, st, ctx->p, 1, 1, 0);
-    else if (ctx->seen & 0x00ff00ffu)
-      regional_counts(ctx->layout, st, ctx->p, 1, 0, 0);
-    else
-      regional_counts(ctx->layout, st, ctx->p, 0, 0, 0);
-  }
-}
-
-/* The source-space parse keeps exact pixel repeats intact. It needs no
- * mode, colour or region maps. Its first pass also collects the alpha hint. */
-static void source_strips(void *opaque, size_t task) {
-  const FilterWork *s = opaque;
-  for (int i = (int)task; i < s->count; i += s->jobs) {
-    int first = i * s->h / s->count, last = (i + 1) * s->h / s->count;
-    Strip *st = s->strips + i;
-    st->start = first * s->w;
-    st->end = last * s->w;
-    uint32_t alpha = 0;
-    for (int y = first; y < last; y++) {
-      const uint8_t *q = s->rgba + y * s->stride;
-      uint32_t *r = s->p + y * s->w;
-      for (int x = 0; x < s->w; x++) {
-        uint32_t v = read_pixel(q + x * 4);
-        alpha |= ~v;
-        r[x] = s->green ? decorrelate(v) : v;
-      }
-    }
-    st->mask = alpha;
-  }
-}
-
-static int adaptive(qw_workspace *mem, int workers, Survey options, const uint8_t *rgba, int w,
-                    int h, size_t stride, uint8_t **out, size_t *size) {
-  int pixels = w * h;
-  uint16_t *alpha_symbols = NULL;
-  int high = options.full;
-  int raw = options.raw;
-  int local = options.local && !raw;
-  int green = local || raw || options.decorrelate;
-  int cross = local || raw ? 0 : options.cross;
-  int bits = 3;
-  int block = 1 << bits;
-  int cols = (w + block - 1) >> bits, rows = (h + block - 1) >> bits;
-  int n = cols * rows;
-  int count = qw_min(rows, qw_min(MAX_STRIPS, qw_max(1, pixels / 32000)));
-  int jobs = qw_workers(workers, count, 1);
-  int step = 1;
-  int target = qw_min(high ? 11 : 8, 1 + pixels / 24000);
-  Strip *strips = qw_scratch_zero(mem, count, sizeof(Strip));
-  uint32_t *p = qw_scratch(mem, (size_t)pixels * sizeof(*p));
-  Command *events = NULL;
-  uint32_t *dict = NULL;
-  Feature *features = raw ? NULL : qw_scratch(mem, (size_t)n * sizeof(Feature));
-  uint8_t *modes = raw ? NULL : qw_scratch(mem, (size_t)n * 2);
-  uint32_t *coeff = local ? qw_scratch_zero(mem, n, sizeof(*coeff)) : NULL;
-  uint32_t *hist = NULL;
-  int ok = 0;
-  if (!strips || !p || (!raw && (!features || !modes)) || (local && !coeff)) goto done;
-  uint8_t *regions = raw ? NULL : modes + n;
-  Layout fmt = {.width = w,
-                .height = h,
-                .pitch = w,
-                .green = 2 * green,
-                .cross = cross,
-                .tile_bits = bits,
-                .columns = cols,
-                .blocks = n,
-                .modes = modes,
-                .regions = regions,
-                .coefficients = coeff};
-  FilterWork filter = {.count = count,
-                       .jobs = jobs,
-                       .strips = strips,
-                       .rows = rows,
-                       .cols = cols,
-                       .block = block,
-                       .w = w,
-                       .h = h,
-                       .rgba = rgba,
-                       .stride = stride,
-                       .high = high,
-                       .green = green,
-                       .cross = cross,
-                       .step = step,
-                       .local = local,
-                       .features = features,
-                       .modes = modes,
-                       .p = p,
-                       .coeff = coeff};
-  Feature centres[MAX_GROUPS];
-  if (raw) {
-    qw_parallel(jobs, &filter, source_strips);
-    fmt.groups = 1;
-    fmt.green = green;
-    fmt.predictor = -1;
-    for (int i = 0; i < count; i++) {
-      fmt.transparency |= !!(strips[i].mask >> 24);
-      strips[i].mask = 0xffffffffu;
-    }
-  } else {
-    qw_parallel(jobs, &filter, filter_strips);
-    fmt.groups = cluster(features, n, target, regions, centres);
-  }
-  uint32_t seen = 0;
-  for (int i = 0; i < count; i++) seen |= strips[i].mask;
-  int search = raw || (options.sparse && !(seen >> 24) && (seen & 0x00ff00ffu));
-  if (options.cache && (seen & 0xffff00ffu)) {
-    fmt.cache_bits = options.cache;
-    fmt.packed = !raw;
-    if (fmt.packed && (seen >> 24)) {
-      fmt.alpha_symbols = alpha_symbols =
-          qw_scratch(mem, (size_t)pixels * sizeof(*alpha_symbols));
-      if (!alpha_symbols) goto done;
-    }
-  }
-  int divisor = raw && fmt.cache_bits ? 1 : 3;
-  int hash_bits = 14;
-  /* A search can read residuals in another strip, so its packed symbols
-   * get their own space after the copy commands. Each copy covers at
-   * least three pixels. A cache hit now fits in a literal symbol. */
-  size_t records = (size_t)(pixels / divisor + count);
-  size_t additional = fmt.packed && search ? (size_t)pixels * sizeof(*p) : 0;
-  events = qw_scratch(mem, records * sizeof(*events) + additional);
-  if (search) dict = qw_scratch(mem, ((size_t)jobs * sizeof(*dict)) << hash_bits);
-  if (!events || (search && !dict)) goto done;
-  int symbols = (CACHE + slots(&fmt)) * fmt.groups;
-  hist = qw_scratch_zero(mem, (size_t)count * symbols, sizeof(*hist));
-  if (!hist) goto done;
-  uint32_t *symbols_out = additional ? (uint32_t *)(events + records) : NULL;
-  CounterWork counts = {.count = count,
-                        .jobs = jobs,
-                        .strips = strips,
-                        .hist = hist,
-                        .symbols = symbols,
-                        .events = events,
-                        .divisor = divisor,
-                        .search = search,
-                        .p = p,
-                        .w = w,
-                        .dict = dict,
-                        .hash_bits = hash_bits,
-                        .symbols_out = symbols_out,
-                        .layout = &fmt,
-                        .seen = seen,
-                        .features = features,
-                        .centres = centres,
-                        .regions = regions,
-                        .rows = rows};
-  qw_parallel(jobs, &counts, count_strips);
-  trim_groups(&fmt);
-  ok = emit(mem, &fmt, symbols_out ? symbols_out : p, strips, count, jobs, out, size);
-done:
-  qw_drop(mem, dict);
-  qw_drop(mem, hist);
-  qw_drop(mem, alpha_symbols);
-  qw_drop(mem, coeff);
-  qw_drop(mem, modes);
-  qw_drop(mem, features);
-  qw_drop(mem, events);
-  qw_drop(mem, p);
-  qw_drop(mem, strips);
-  return ok;
-}
-
-/* High effort compares actual bit counts, including every map and prefix
- * table. Only the final parse writes pixels. Its output can therefore go
- * straight into a caller-owned buffer of exactly the requested size. */
-static int compact(qw_workspace *mem, int workers, int high, const uint8_t *rgba, int width,
-                   int height, size_t stride, uint8_t **out, size_t *size) {
-  int rows = repeated_rows(rgba, width, height, stride, width);
   Palette pal;
-  int palette = enumerate(&pal, rgba, width, rows, stride);
-  /* Packing can bring a longer period inside the distance window. */
-  if (rows == height && palette && pal.bits < 8 && width * (height / 2) > MAX_COPY_DISTANCE)
-    rows = repeated_rows(rgba, width, height, stride, (width * pal.bits + 7) >> 3);
-  if (rows != height) {
-    pal.dense = 0;
-    return fixed_image(mem, workers, rgba, width, height, rows, stride, palette ? &pal : NULL,
-                       out, size);
-  }
-  if (!high && palette)
-    return fixed_image(mem, workers, rgba, width, height, rows, stride, &pal, out, size);
-  Survey base = survey(rgba, width, height, stride);
-  if (!high) return adaptive(mem, workers, base, rgba, width, height, stride, out, size);
+} Source;
 
-  size_t best = SIZE_MAX;
-  Survey selected = base;
-  int use_palette = 0;
-  if (palette) {
-    int dense = pal.dense;
-    int variants = pal.bits == 8 ? 2 : 1;
-    for (int i = 0; i < variants; i++) {
-      size_t cost;
-      pal.dense = dense ^ i;
-      if (!fixed_image(mem, workers, rgba, width, height, rows, stride, &pal, NULL, &cost))
-        return 0;
-      if (cost < best) {
-        best = cost;
-        use_palette = i + 1;
+enum { SIMPLE = 1, INDEXED, INDEXED_DENSE, INDEXED_TILES };
+
+/* Predicts the indices of a palette like colours, with a predictor for each tile. */
+static int indexed_tiles(Source *src, Survey s, uint8_t **out, size_t *size) {
+  const int w = src->width, h = src->height;
+  uint32_t *indices = qw_scratch(src->mem, (size_t)w * h * sizeof(*indices));
+  if (!indices) return 0;
+  pack(&src->pal, src->rgba, w, src->stride, 0, h, indices);
+  for (int i = 0; i < w * h; i++) indices[i] |= 0xff000000u;
+  const int ok = adaptive(src->mem, src->workers, s, &src->pal, (const uint8_t *)indices, w, h,
+                          (size_t)w * 4, out, size);
+  qw_drop(src->mem, indices);
+  return ok;
+}
+
+/* Encodes with the transforms of `s`, or only finds the size if `out` is NULL. */
+static int attempt(Source *src, Survey s, uint8_t **out, size_t *size) {
+  if (s.kind == SIMPLE)
+    return fast_image(src->mem, src->workers, src->rgba, src->width, src->height, src->stride, out,
+                      size);
+  if (!s.kind)
+    return adaptive(src->mem, src->workers, s, NULL, src->rgba, src->width, src->height,
+                    src->stride, out, size);
+  if (s.kind == INDEXED_TILES) return indexed_tiles(src, s, out, size);
+  src->pal.dense = s.kind == INDEXED_DENSE;
+  if (s.refine)
+    return fixed_refined(src->mem, src->workers, src->rgba, src->width, src->height, src->stride,
+                         &src->pal, s.refine == 2, s.limit, out, size);
+  return fixed_image(src->mem, src->workers, src->rgba, src->width, src->height, src->height,
+                     src->stride, &src->pal, out, size);
+}
+
+/* Whether nearly all of a few samples appear once more in the rows above them, as in a wall
+ * of bricks. With `offset`, any constant may be added, as in a gradient. Photos fail at
+ * the first samples. */
+static int repeats(const Source *src, int offset) {
+  enum { SAMPLES = 12, MISSES = 2 };
+  const int w = src->width, h = src->height, length = offset ? 16 : 8, rows = offset ? 8 : 64;
+  if (w < 4 * length || h < 2 * rows) return 0;
+  int misses = 0;
+  for (int i = 0; i < SAMPLES && misses <= MISSES; i++) {
+    const int x = (w - length) * (2 * i + 1) / (2 * SAMPLES);
+    const int y = rows + (h - rows) * (2 * (i * 5 % SAMPLES) + 1) / (2 * SAMPLES);
+    const uint8_t *sample = src->rgba + (size_t)y * src->stride + 4 * (size_t)x;
+    const uint32_t first = read_pixel(sample);
+    /* Areas of one colour say nothing about copies. */
+    const int flat = !offset && !memcmp(sample, sample + 4, 4 * (size_t)length - 4);
+    int hit = 0;
+    for (int up = 1; up <= rows && !hit && !flat; up++) {
+      const uint8_t *row = src->rgba + (size_t)(y - up) * src->stride;
+      for (int at = 0; at <= w - length && !hit; at++) {
+        const uint32_t step = minus_pixel(read_pixel(row + 4 * at), first);
+        if (step && !offset) continue;
+        int same = 1;
+        while (same < length && minus_pixel(read_pixel(row + 4 * (at + same)),
+                                            read_pixel(sample + 4 * same)) == step)
+          same++;
+        hit = same == length;
       }
     }
-    pal.dense = dense ^ (use_palette - 1);
+    misses += !hit;
   }
-  Survey trials[6];
-  int n = 0;
-  if (!palette) trials[n++] = base;
-  if (!base.raw) {
-    Survey full = base;
-    full.full = 1;
-    trials[n++] = full;
+  return misses <= MISSES;
+}
+
+/* Effort 0 has one predictor and no dictionary, which suits photos. Drawings can be many times
+ * smaller with copies, so they get the transforms of effort 1 without its last pass. Gradients
+ * and textures that repeat need that pass: it finds the same steps, and copies from any
+ * distance. */
+static Survey quick(const Source *src, Survey s, int palette) {
+  s.refine = 0;
+  s.limit = SIZE_MAX;
+  if (palette) {
+    s.kind = src->pal.dense ? INDEXED_DENSE : INDEXED;
+  } else if (s.smooth) {
+    const int regular = repeats(src, 1);
+    s = (Survey){.decorrelate = 1, .cache = 11, .sparse = 1, .refine = regular, .limit = SIZE_MAX};
+  } else if (!s.flat) {
+    if (repeats(src, 0)) s = (Survey){.raw = 1, .cache = 11, .refine = 1, .limit = SIZE_MAX};
+    else if (!s.raw) s.kind = SIMPLE;
   }
-  trials[n++] = (Survey){.full = 1, .local = 1};
-  trials[n++] =
-      (Survey){.full = 1, .decorrelate = base.decorrelate, .cross = base.cross, .cache = 11};
-  trials[n++] = (Survey){.full = 1, .decorrelate = 1, .cache = 11, .sparse = 1};
-  if (!base.raw && !palette) trials[n++] = (Survey){.raw = 1, .cache = 11};
-  for (int i = 0; i < n; i++) {
+  return s;
+}
+
+typedef struct {
+  Survey list[8];
+  size_t costs[8];
+  int count;
+} Trials;
+
+/* The last pass makes its own choice of predictors, cache and copies, so there is no use in
+ * two that differ only in those. */
+static void add_trial(Trials *t, Survey s) {
+  for (int i = 0; i < t->count; i++) {
+    const Survey *u = t->list + i;
+    if (u->kind != s.kind || u->raw != s.raw) continue;
+    if (s.kind || s.raw) return;
+    if (u->local != s.local) continue;
+    if (s.local || (u->decorrelate == s.decorrelate && u->cross == s.cross)) return;
+  }
+  s.refine = 0;
+  s.limit = SIZE_MAX;
+  t->list[t->count++] = s;
+}
+
+/* Finds the quick size of each, but for the first if that is `known`. Without prediction the
+ * last pass finds more to save. */
+static int rank_trials(Source *src, Trials *t, size_t known) {
+  t->costs[0] = known;
+  for (int i = 0; i < t->count; i++) {
+    if (!(known && !i) && !attempt(src, t->list[i], NULL, t->costs + i)) return 0;
+    if (t->list[i].raw && !t->list[i].kind) t->costs[i] = t->costs[i] / 7 * 6;
+  }
+  return 1;
+}
+
+/* Index of the smallest that is left, or -1. */
+static int next_trial(const Trials *t) {
+  int best = -1;
+  for (int i = 0; i < t->count; i++)
+    if (t->costs[i] != SIZE_MAX && (best < 0 || t->costs[i] < t->costs[best])) best = i;
+  return best;
+}
+
+/* What could suit a drawing or gradient, or anything at high effort, after the guess `base`. */
+static void list_trials(Trials *trials, Survey base, const Palette *pal, int high) {
+  add_trial(trials, base);
+  if (pal && high && pal->bits == 8) {
+    add_trial(trials, (Survey){.kind = pal->dense ? INDEXED : INDEXED_DENSE});
+    add_trial(trials, (Survey){.kind = INDEXED_TILES, .full = 1, .cache = 11, .sparse = 1});
+  }
+  if (!pal) add_trial(trials, (Survey){.raw = 1, .cache = 11});
+  add_trial(trials, (Survey){.full = high, .decorrelate = 1, .cache = 11, .sparse = 1});
+  if (high) {
+    add_trial(trials, (Survey){.full = 1, .local = 1});
+    if (base.cross)
+      add_trial(trials, (Survey){.full = 1, .decorrelate = 1, .cross = base.cross, .cache = 11});
+    add_trial(trials, (Survey){.full = 1, .cache = 11});
+  }
+  if (high || base.smooth) add_trial(trials, (Survey){.kind = SIMPLE});
+}
+
+/* Does the last pass for the `turns` smallest, and writes the smallest result. */
+static int best_trial(Source *src, Trials *trials, int turns, int high, uint8_t **out,
+                      size_t *size) {
+  const int first = next_trial(trials);
+  const size_t quickest = trials->costs[first];
+  Survey selected = trials->list[first], last = selected;
+  /* The quick result can stay the best one. */
+  size_t least = selected.raw ? SIZE_MAX : quickest, refined = SIZE_MAX;
+  for (int turn = 0; turn < turns; turn++) {
+    const int next = next_trial(trials);
+    /* One that is much larger does not catch up. */
+    if (next < 0 || trials->costs[next] / 3 * 2 > quickest) break;
+    Survey trial = trials->list[next];
     size_t cost;
-    if (!adaptive(mem, workers, trials[i], rgba, width, height, stride, NULL, &cost))
+    trials->costs[next] = SIZE_MAX;
+    if (trial.kind == SIMPLE) continue;
+    trial.refine = 1;
+    if (!attempt(src, trial, NULL, &cost)) return 0;
+    if (cost < refined) last = trial, refined = cost;
+    if (cost < least) selected = trial, least = cost;
+  }
+  if (high && last.refine) {
+    last.refine = 2;
+    last.limit = least;
+    *out = NULL;
+    if (!attempt(src, last, out, size)) return 0;
+    if (*out) return 1;
+  }
+  return attempt(src, selected, out, size);
+}
+
+/* The last pass takes most of the time, and saves little where pixels cost many bits. Writes
+ * the image without it if that takes about a bit per pixel or more. Else *out stays NULL, and
+ * *size is what it would take. Images below SMALL pixels take a few milliseconds anyway, and
+ * those without prediction depend on good copies. */
+enum { SMALL = 1 << 18 };
+static int skip_last_pass(Source *src, Survey s, uint8_t **out, size_t *size) {
+  const size_t pixels = (size_t)src->width * src->height;
+  s.refine = 0;
+  s.enough = s.smooth ? pixels / 8 : pixels / 32 * 5;
+  *out = NULL;
+  if (s.kind == SIMPLE) {
+    if (!attempt(src, s, NULL, size)) return 0;
+    if (*size < s.enough) return 1;
+  }
+  return attempt(src, s, out, size);
+}
+
+/* An image whose first `rows` rows repeat down to the end. */
+static int periodic(const Source *src, int rows, int palette, uint8_t **out, size_t *size) {
+  const Palette *pal = palette ? &src->pal : NULL;
+  /* A large palette can cost more than the rows themselves. */
+  if (pal && pal->size > 64) {
+    size_t with, without;
+    if (!fixed_image(src->mem, src->workers, src->rgba, src->width, src->height, rows, src->stride,
+                     pal, NULL, &with) ||
+        !fixed_image(src->mem, src->workers, src->rgba, src->width, src->height, rows, src->stride,
+                     NULL, NULL, &without))
       return 0;
-    if (cost < best) {
-      selected = trials[i];
-      use_palette = 0;
-      best = cost;
+    if (with > without) pal = NULL;
+  }
+  return fixed_image(src->mem, src->workers, src->rgba, src->width, src->height, rows, src->stride,
+                     pal, out, size);
+}
+
+/* The survey guesses what suits an image. For drawings and gradients, which can differ by
+ * factors, compare quick sizes as well. High effort does the last pass for the best three.
+ * Only the final parse writes pixels, so its output can go straight into a caller's buffer of
+ * exactly the requested size. */
+static int compact(qw_workspace *mem, int workers, int level, const uint8_t *rgba, int width,
+                   int height, size_t stride, uint8_t **out, size_t *size) {
+  Source src = {.mem = mem, .workers = workers, .width = width, .height = height, .rgba = rgba,
+                .stride = stride};
+  Palette *pal = &src.pal;
+  int rows = repeated_rows(rgba, width, height, stride, width);
+  const int palette = enumerate(pal, rgba, width, rows, stride);
+  /* Packing can bring a longer period inside the distance window. */
+  if (rows == height && palette && pal->bits < 8 && width * (height / 2) > MAX_COPY_DISTANCE)
+    rows = repeated_rows(rgba, width, height, stride, (width * pal->bits + 7) >> 3);
+  if (rows != height) {
+    pal->dense = 0;
+    return periodic(&src, rows, palette, out, size);
+  }
+
+  Survey base = survey(rgba, width, height, stride);
+  if (!level) return attempt(&src, quick(&src, base, palette), out, size);
+  const int high = level == 2, drawing = palette || base.flat || base.raw;
+  base.refine = drawing;
+  base.limit = SIZE_MAX;
+  if (palette) base.kind = pal->dense ? INDEXED_DENSE : INDEXED;
+  else if (base.noisy) base.kind = SIMPLE;
+  /* Photos have little to copy. Other predictors help indices only where they form gradients. */
+  const int guess = palette ? pal->bits < 8 || !base.smooth : !drawing && !base.smooth;
+  size_t known = 0;
+  if (!high && !palette) {
+    const int regular = repeats(&src, base.smooth);
+    if (regular && guess) base = (Survey){.raw = 1, .cache = 11, .refine = 1, .limit = SIZE_MAX};
+    if (!regular && !guess && !base.raw && width * height >= SMALL) {
+      if (!skip_last_pass(&src, base, out, &known)) return 0;
+      *size = known;
+      if (*out) return 1;
     }
   }
-  if (use_palette)
-    return fixed_image(mem, workers, rgba, width, height, rows, stride, &pal, out, size);
-  return adaptive(mem, workers, selected, rgba, width, height, stride, out, size);
+  if (!high && guess) return attempt(&src, base, out, size);
+
+  Trials trials = {.count = 0};
+  list_trials(&trials, base, palette ? pal : NULL, high);
+  if (!rank_trials(&src, &trials, known)) return 0;
+  if (high || base.smooth) return best_trial(&src, &trials, high ? 3 : 2, high, out, size);
+  Survey selected = trials.list[next_trial(&trials)];
+  selected.refine = selected.kind != SIMPLE;
+  return attempt(&src, selected, out, size);
 }
 
 #endif

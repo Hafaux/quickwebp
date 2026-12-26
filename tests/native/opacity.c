@@ -546,14 +546,14 @@ static void test_pack(void) {
   /* Invalid arguments */
   uint8_t tiny[4] = {10, 20, 30, 40};
   uint32_t bytes = 99;
-  assert(qw_opacity_pack(NULL, 2, 2, 1, 0, &bytes) == NULL && bytes == 0);
-  assert(qw_opacity_pack(tiny, 2, 2, 1, 0, NULL) == NULL);
+  assert(qw_opacity_pack(NULL, 2, 2, 1, &bytes) == NULL && bytes == 0);
+  assert(qw_opacity_pack(tiny, 2, 2, 1, NULL) == NULL);
   bytes = 99;
-  assert(qw_opacity_pack(tiny, 0, 2, 1, 0, &bytes) == NULL && bytes == 0);
+  assert(qw_opacity_pack(tiny, 0, 2, 1, &bytes) == NULL && bytes == 0);
   bytes = 99;
-  assert(qw_opacity_pack(tiny, 2, -1, 1, 0, &bytes) == NULL && bytes == 0);
+  assert(qw_opacity_pack(tiny, 2, -1, 1, &bytes) == NULL && bytes == 0);
   bytes = 99;
-  assert(qw_opacity_pack(tiny, QW_MAX_DIMENSION + 1, 1, 1, 0, &bytes) == NULL &&
+  assert(qw_opacity_pack(tiny, QW_MAX_DIMENSION + 1, 1, 1, &bytes) == NULL &&
          bytes == 0);
 
   /* Small n <= 4 emits raw without modifying input */
@@ -563,7 +563,7 @@ static void test_pack(void) {
     size_t n = (size_t)w * (size_t)h;
     uint8_t copy[4];
     memcpy(copy, tiny, n);
-    uint8_t *p = qw_opacity_pack(tiny, w, h, 4, 1, &bytes);
+    uint8_t *p = qw_opacity_pack(tiny, w, h, 4, &bytes);
     assert(p != NULL && bytes == n + 1u && p[0] == 0);
     assert(memcmp(p + 1, copy, n) == 0);
     assert(memcmp(tiny, copy, n) == 0);
@@ -577,8 +577,7 @@ static void test_pack(void) {
   enum { W = 517, H = 257, N = W * H };
   static uint8_t mask[N], backup[N], decoded[N];
   uint32_t seed = 0xff4131u;
-  int fast_modes = 0;
-  int dense_saw_gradient = 0;
+  int modes = 0;
 
   for (int k = 1; k <= 32; ++k) {
     for (int i = 0; i < N; ++i) {
@@ -604,44 +603,39 @@ static void test_pack(void) {
     }
     memcpy(backup, mask, N);
 
-    for (int dense = 0; dense <= 1; ++dense) {
-      uint32_t b1 = 0, b16 = 0;
-      uint8_t *p1 = qw_opacity_pack(mask, W, H, 1, dense, &b1);
-      assert(memcmp(mask, backup, N) == 0);
-      uint8_t *p16 = qw_opacity_pack(mask, W, H, 16, dense, &b16);
-      assert(memcmp(mask, backup, N) == 0);
-      assert(p1 && p16 && b1 > 0 && b1 <= N + 1u);
-      /* Deterministic across worker counts */
-      assert(b1 == b16 && memcmp(p1, p16, b1) == 0);
+    uint32_t b1 = 0, b16 = 0;
+    uint8_t *p1 = qw_opacity_pack(mask, W, H, 1, &b1);
+    assert(memcmp(mask, backup, N) == 0);
+    uint8_t *p16 = qw_opacity_pack(mask, W, H, 16, &b16);
+    assert(memcmp(mask, backup, N) == 0);
+    assert(p1 && p16 && b1 > 0 && b1 <= N + 1u);
+    /* Deterministic across worker counts */
+    assert(b1 == b16 && memcmp(p1, p16, b1) == 0);
 
-      if (!dense && k <= 23) fast_modes |= 1 << (p1[0] & 15);
-      if (dense && (p1[0] & 15) == ((QW_OPACITY_FILTER_GRADIENT << 2) | 1))
-        dense_saw_gradient = 1;
+    modes |= 1 << (p1[0] & 15);
 
-      /* Round-trip decode with 1 and 8 workers */
-      assert(qw_opacity_read(NULL, 1, p1, b1, decoded, W, H) == QW_OK);
-      assert(memcmp(decoded, backup, N) == 0);
-      assert(qw_opacity_read(NULL, 8, p16, b16, decoded, W, H) == QW_OK);
-      assert(memcmp(decoded, backup, N) == 0);
-      free(p1);
-      free(p16);
-    }
+    /* Round-trip decode with 1 and 8 workers */
+    assert(qw_opacity_read(NULL, 1, p1, b1, decoded, W, H) == QW_OK);
+    assert(memcmp(decoded, backup, N) == 0);
+    assert(qw_opacity_read(NULL, 8, p16, b16, decoded, W, H) == QW_OK);
+    assert(memcmp(decoded, backup, N) == 0);
+    free(p1);
+    free(p16);
   }
-  /* Fast mode covers raw (0), C=1 F=0 (1), C=1 F=1 (5), C=1 F=2 (9). */
-  assert(fast_modes == ((1 << 0) | (1 << 1) | (1 << 5) | (1 << 9)));
-  assert(dense_saw_gradient == 1);
+  /* Raw, compressed without filtering, horizontal and gradient. */
+  assert(modes == ((1 << 0) | (1 << 1) | (1 << 5) | (1 << 13)));
 
   /* Fallback when qw_encode_mask returns NULL or oversize (> n + 1) */
   stub_force_null = 1;
   uint32_t rbytes = 0;
-  uint8_t *raw1 = qw_opacity_pack(mask, W, H, 4, 1, &rbytes);
+  uint8_t *raw1 = qw_opacity_pack(mask, W, H, 4, &rbytes);
   assert(raw1 && rbytes == N + 1u && raw1[0] == 0);
   assert(memcmp(raw1 + 1, backup, N) == 0 && memcmp(mask, backup, N) == 0);
   free(raw1);
   stub_force_null = 0;
 
   stub_force_oversize = 1;
-  uint8_t *raw2 = qw_opacity_pack(mask, W, H, 4, 1, &rbytes);
+  uint8_t *raw2 = qw_opacity_pack(mask, W, H, 4, &rbytes);
   assert(raw2 && rbytes == N + 1u && raw2[0] == 0);
   assert(memcmp(raw2 + 1, backup, N) == 0 && memcmp(mask, backup, N) == 0);
   free(raw2);
@@ -671,7 +665,7 @@ static void concurrent_caller_job(void *ctx, size_t tid) {
 
   uint32_t packed_sz = 0;
   uint8_t *packed =
-      qw_opacity_pack(src, W, H, 4, (int)(tid & 1u), &packed_sz);
+      qw_opacity_pack(src, W, H, 4, &packed_sz);
   assert(packed != NULL && packed_sz > 0);
   assert(qw_opacity_read(&mem, 4, packed, packed_sz, dec, W, H) == QW_OK);
   assert(memcmp(dec, src, N) == 0);

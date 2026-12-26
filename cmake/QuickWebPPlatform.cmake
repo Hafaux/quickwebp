@@ -54,7 +54,10 @@ if(QUICKWEBP_X86_DISPATCH AND
 endif()
 
 set(_lto "")
-if(QUICKWEBP_LTO AND BUILD_SHARED_LIBS AND NOT MSVC)
+# With MinGW, GCC's LTO drops functions that only the .def file names. The DLL then
+# exports them at address zero.
+if(QUICKWEBP_LTO AND BUILD_SHARED_LIBS AND NOT MSVC
+   AND NOT (MINGW AND CMAKE_C_COMPILER_ID STREQUAL "GNU"))
   # GNU ld needs a plugin for LLVM bitcode. Prefer the configured linker and
   # then try LLD, which most Clang installations include.
   set(_saved_flags "${CMAKE_REQUIRED_FLAGS}")
@@ -102,7 +105,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     endif()
   endforeach()
   cmake_pop_check_state()
-  if(NOT CMAKE_C_FLAGS MATCHES "_FORTIFY_SOURCE")
+  # Sanitizers check more than these wrappers and cannot see into them.
+  if(NOT CMAKE_C_FLAGS MATCHES "_FORTIFY_SOURCE|-fsanitize")
     target_compile_options(quickwebp_hardening INTERFACE
       "$<$<CONFIG:Release,RelWithDebInfo,MinSizeRel>:-D_FORTIFY_SOURCE=3>")
   endif()
@@ -140,19 +144,19 @@ endif()
 add_library(quickwebp_codec_flags INTERFACE)
 target_link_libraries(quickwebp_codec_flags INTERFACE quickwebp_flags)
 target_include_directories(quickwebp_codec_flags INTERFACE
-  "${QuickWebP_SOURCE_DIR}" "${QuickWebP_SOURCE_DIR}/src"
-  "${QuickWebP_SOURCE_DIR}/include/quickwebp")
+  "${QuickWebP_SOURCE_DIR}/src"
+  "${QuickWebP_SOURCE_DIR}/include")
 
 if(NOT APPLE)
   target_include_directories(quickwebp_flags INTERFACE
-    "${QuickWebP_SOURCE_DIR}/platform")
+    "${QuickWebP_SOURCE_DIR}/src/platform/threads")
 endif()
 if(APPLE)
   target_compile_definitions(quickwebp_flags INTERFACE _DARWIN_C_SOURCE)
 elseif(WIN32)
   target_compile_definitions(quickwebp_flags INTERFACE _WIN32_WINNT=0x0601)
   if(NOT QUICKWEBP_NO_THREADS)
-    set(_codec_platform "${QuickWebP_SOURCE_DIR}/platform/windows/threads.c")
+    set(_codec_platform "${QuickWebP_SOURCE_DIR}/src/platform/threads/windows.c")
   endif()
 else()
   target_compile_definitions(quickwebp_flags INTERFACE _GNU_SOURCE)
@@ -161,19 +165,22 @@ else()
     find_package(Threads REQUIRED)
     set(_thread_dependency ON)
     target_link_libraries(quickwebp_flags INTERFACE Threads::Threads)
-    set(_codec_platform "${QuickWebP_SOURCE_DIR}/platform/linux/threads.c")
+    set(_codec_platform "${QuickWebP_SOURCE_DIR}/src/platform/threads/linux.c")
   endif()
   if(_family STREQUAL "arm")
     target_include_directories(quickwebp_codec_flags INTERFACE
-      "${QuickWebP_SOURCE_DIR}/platform/linux/arm")
+      "${QuickWebP_SOURCE_DIR}/src/platform/arm")
   endif()
 endif()
-if(_family STREQUAL "x86")
+if(QUICKWEBP_SIMDE_PORTABLE OR _family STREQUAL "x86")
   quickwebp_find_simde(QUICKWEBP_SIMDE_DIR)
   target_include_directories(quickwebp_codec_flags INTERFACE
-    "${QuickWebP_SOURCE_DIR}/platform/x86")
+    "${QuickWebP_SOURCE_DIR}/src/platform/x86")
   target_include_directories(quickwebp_codec_flags SYSTEM INTERFACE
     "${QUICKWEBP_SIMDE_DIR}")
+  if(QUICKWEBP_SIMDE_PORTABLE)
+    target_compile_definitions(quickwebp_codec_flags INTERFACE SIMDE_NO_NATIVE=1)
+  endif()
 endif()
 if(MSVC)
   target_compile_options(quickwebp_flags INTERFACE /fp:precise)

@@ -7,8 +7,6 @@ install(TARGETS quickwebp EXPORT QuickWebPTargets
   ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}" COMPONENT development)
 install(FILES include/webp/quickwebp.h
   DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/webp" COMPONENT development)
-install(FILES include/quickwebp/quickwebp.h
-  DESTINATION "${_include_dir}" COMPONENT development)
 if(TARGET quickwebp_cpu)
   install(TARGETS quickwebp_cpu
     LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}" COMPONENT python)

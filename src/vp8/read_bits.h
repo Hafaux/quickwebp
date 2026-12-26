@@ -3,7 +3,10 @@
  * macroblock rows, striped round-robin, with shared coefficient contexts. */
 #ifndef QUICKWEBP_READ_BITS_H
 #define QUICKWEBP_READ_BITS_H
-
+#include <arm_neon.h>
+#include <string.h>
+#include "core/frame.h"
+#include "core/parallel.h"
 #include "vp8/tables.h"
 
 typedef struct {
@@ -354,11 +357,19 @@ static int partition_layout(Format *fmt, const qw_frame *frame, size_t total,
   return !r.error;
 }
 
-static inline int partition_header(Format *fmt, const qw_frame *frame) {
-  return partition_layout(fmt, frame, frame->size, NULL, NULL) == 1;
+/* The type of a macroblock and its chroma mode have fixed probabilities and take over
+ * 1.5 bits. So a few damaged bytes that claim a large image need no memory for it. */
+static inline int modes_fit(const qw_frame *frame) {
+  const size_t count = (size_t)((frame->width + 15) / 16) * ((frame->height + 15) / 16);
+  return count * 3 / 16 <= (get24(frame->image) >> 5) + 16;
 }
 
-enum { DC, UP, LEFT, MOTION, SPLIT };
+static inline int partition_header(Format *fmt, const qw_frame *frame) {
+  return partition_layout(fmt, frame, frame->size, NULL, NULL) == 1 && modes_fit(frame);
+}
+
+/* The luma modes are DC, V, H and TM at 0 to 3; 4 splits the block. */
+enum { DC, UP, LEFT, SPLIT = 4 };
 typedef struct {
   uint8_t segment, skip, y, uv, small[16];
 } Choice;

@@ -2,6 +2,9 @@
 /* RFC 9649, sections 3.6 and 3.7. Prefix coding for the VP8L writer. */
 #ifndef QUICKWEBP_WRITE_CODES_H
 #define QUICKWEBP_WRITE_CODES_H
+#include <stdint.h>
+#include <string.h>
+#include "core/parallel.h"
 
 /* The variable part of the green alphabet follows the fixed alphabets. */
 enum {

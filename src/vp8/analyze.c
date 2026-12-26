@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
-/* Decisions compatible with libwebp method 0 at its default settings, worked
- * out from its public API: encode an image, then read the frame header (RFC
- * 6386 section 9) and the documented macroblock maps. Recorded answers are in
- * tests/native/analyze.c.
+/* Reproduces the decisions of libwebp method 0 at its default settings, down to
+ * its constants and rounding, so files look the same. tests/native/analyze.c
+ * compares them with recorded answers of libwebp. The code is our own, but
+ * was written with knowledge of libwebp. See docs/origins.md.
  *
  * Every macroblock gets a chroma activity from 0 (flat) to 255. Four groups are
  * formed by clustering these values. Busy groups are quantized more coarsely

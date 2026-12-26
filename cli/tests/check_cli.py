@@ -493,6 +493,20 @@ class CliTest(unittest.TestCase):
         result = run("decode", "-o", "pam", "-", "-", stdin=bomb, code=1)
         self.assertIn(b"--max-pixels", result.stderr)
         self.assertIn(b"16384x16384, lossless", run("info", "-", stdin=bomb).stdout)
+        # Its headers are damaged, too, which shows before 1 GiB is reserved for its pixels.
+        limits = {}
+        if sys.platform == "linux":
+            import resource
+
+            limit = (1 << 29, 1 << 29)
+            limits["preexec_fn"] = lambda: resource.setrlimit(resource.RLIMIT_AS, limit)
+        for file, code, message in ((webp, 0, b""), (bomb, 1, b"damaged")):
+            command = [TOOL, "decode", "-p", str(1 << 28), "-o", "pam", "-", "-"]
+            result = subprocess.run(command, input=file, capture_output=True, **limits)
+            if file == webp and result.returncode:
+                break  # Sanitizers reserve more than that.
+            self.assertEqual(result.returncode, code)
+            self.assertIn(message, result.stderr)
 
     def test_raised_pixel_limit(self):
         """The codec has its own default limit, which has to be raised as well."""

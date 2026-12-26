@@ -4,6 +4,8 @@
  * prefix loop. All other components must be constant literal values. */
 #ifndef QUICKWEBP_READ_BYTES_H
 #define QUICKWEBP_READ_BYTES_H
+#include "read_pixels.h"
+#include "read_stream.h"
 
 static int byte_alphabet(const Code *c) {
   if (c->depth != 8) return 0;

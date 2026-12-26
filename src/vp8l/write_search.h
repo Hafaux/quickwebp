@@ -2,37 +2,10 @@
 /* Short runs, row matches and substring search for sparse images. */
 #ifndef QUICKWEBP_WRITE_SEARCH_H
 #define QUICKWEBP_WRITE_SEARCH_H
+#include "write_strip.h"
 
 /* The first 120 of the 20-bit distance codes describe nearby pixels. */
 enum { MAX_COPY_DISTANCE = (1 << 20) - 120 };
-
-/* Common members of the neighbourhood in RFC 9649, figure 20. */
-static inline unsigned near_code(int d, int width) {
-  if (d == width) return 1;
-  if (d == 1) return 2;
-  if (d == width + 1) return 3;
-  if (d == width - 1) return 4;
-  if (d == 2 * width) return 5;
-  if (d == 2) return 6;
-  if (d == 2 * width + 1) return 7;
-  if (d == 2 * width - 1) return 8;
-  if (d == width + 2) return 9;
-  if (d == width - 2) return 10;
-  if (d == 2 * width + 2) return 11;
-  if (d == 2 * width - 2) return 12;
-  if (d == 3 * width) return 13;
-  if (d == 3) return 14;
-  if (d == 4 * width) return 23;
-  if (d == 4) return 24;
-  if (d == 5 * width) return 35;
-  if (d == 5) return 40;
-  if (d == 6 * width) return 55;
-  if (d == 6) return 56;
-  if (d == 7 * width) return 73;
-  if (d == 7) return 74;
-  if (d == 8) return 97;
-  return (unsigned)d + 120;
-}
 
 #ifndef QUICKWEBP_NO_LOSSLESS
 /* A three-pixel key starts before the last two pixels of a frame of at
@@ -52,7 +25,7 @@ static inline int remember(uint32_t *slots, const uint32_t *p, int i, int bits) 
 
 static inline unsigned cache_slot(uint32_t x, int bits) {
   uint32_t argb = ((x & 255) << 16) | (x & 0xff00ff00u) | ((x >> 16) & 255);
-  return (argb * 0x1e35a7bdu) >> (32 - bits);
+  return qw_cache_slot(argb, bits);
 }
 
 /* A pixel can only hit in its own colour-cache slot. Zero always
@@ -150,7 +123,7 @@ WRITE_INLINE void sparse(Strip *st, const uint32_t *p, int width, int floor, uin
           same_pair(p + i, p + prev) && p[i + len] == p[prev + len]) {
         int n = repeat_length(p + i, p + prev, available);
         if (n > len) {
-          unsigned code = near_code(i - prev, width);
+          unsigned code = qw_near_code(i - prev, width);
           int penalty = code < 121 ? 0 : (green_only ? 2 : 1);
           if (n > len + penalty) len = n, d = i - prev;
         }
@@ -159,7 +132,7 @@ WRITE_INLINE void sparse(Strip *st, const uint32_t *p, int width, int floor, uin
     if (!d) {
       cache_literal(st, p, i++, h, green_only, cache, cache_bits, symbols);
     } else {
-      copy_pixels(st, h, i, len, near_code(d, width));
+      copy_pixels(st, h, i, len, qw_near_code(d, width));
       if (cache_bits) {
         /* For an overlapping copy the final period overwrites all
          * earlier insertions into the colour cache. */

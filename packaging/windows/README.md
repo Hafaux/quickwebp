@@ -16,9 +16,7 @@ Python 3.10+ uses `_qw_cpu.dll` to select a compatible DLL from the root, `ssse3
 
 ```powershell
 .\embedding.exe
-.\check-link.exe
 python check.py
-python check_buffers.py
 python check_cli.py .\quickwebp.exe
 ```
 
@@ -31,4 +29,4 @@ python3 packaging/png_deps.py --windows --prefix .work/png-win
 python3 packaging/windows/bundle.py --png-root .work/png-win
 ```
 
-The packager writes the ZIP under `.work/windows/release`. Use `--compare` to also build the optional benchmark archive. For a single Windows archive with runtime SIMD dispatch, use [CMake](../../docs/build.md#windows-and-cross-builds).
+The packager writes the ZIP under `.work/windows/release`. For a single Windows archive with runtime SIMD dispatch, use [CMake](../../docs/build.md#windows-and-cross-builds).

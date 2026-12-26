@@ -8,6 +8,8 @@ Use CMake 3.21+ and a C11 compiler with vector extensions. The codec builds with
 | Linux arm64 or x86-64, including musl | Clang or GCC |
 | Windows x64 | ClangCL with the Windows SDK, or MinGW |
 
+The tests of the current sources ran on macOS arm64, on Linux arm64 and x86-64 with Clang and GCC, on Linux arm64 with musl, and on Windows x64 with MinGW GCC under Wine. x86-64 ran only under Rosetta, not on an Intel or AMD processor. These sources have not been tested with ClangCL, on real Windows or on macOS x86-64.
+
 ## Build and install
 
 ```sh
@@ -34,9 +36,9 @@ With pkg-config, include the runtime search path so macOS or Linux can find the 
 
 ```sh
 export PKG_CONFIG_PATH="$PWD/install/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
-cc tests/check_link.c $(pkg-config --cflags --libs libwebp) \
-  -Wl,-rpath,"$(pkg-config --variable=libdir libwebp)" -o check-link
-./check-link
+cc tests/native/embedding.c $(pkg-config --cflags --libs libwebp) \
+  -Wl,-rpath,"$(pkg-config --variable=libdir libwebp)" -o embedding
+./embedding
 ```
 
 ## Static embedding
@@ -65,9 +67,11 @@ Reduced builds omit the standard interface and provide only the core codec as `Q
 | `QUICKWEBP_NO_LOSSLESS`, `QUICKWEBP_NO_LOSSY` | OFF | Remove one image format |
 | `QUICKWEBP_CPU` | Portable | `native` optimizes for the build machine |
 | `QUICKWEBP_X86_DISPATCH` | Automatic | Select SSE2, SSE4.1 or AVX2 kernels at runtime |
+| `QUICKWEBP_SIMDE_PORTABLE` | OFF | SIMDe portable vector fallbacks instead of native vectors |
 | `QUICKWEBP_X86_HWCAPS` | OFF | Separate x86-64 Linux shared libraries for glibc |
 | `QUICKWEBP_LTO` | ON | Try link-time optimization for shared libraries |
 | `QUICKWEBP_CLI_PNG` | AUTO | ON requires libpng 1.6+, OFF omits PNG |
+| `QUICKWEBP_FUZZ` | OFF | Build everything with AddressSanitizer and UndefinedBehaviorSanitizer, and add a libFuzzer target. Needs a Clang with libFuzzer, which Apple does not ship |
 | `QUICKWEBP_BUILD_CLI`, `QUICKWEBP_BUILD_TESTS`, `QUICKWEBP_INSTALL` | Top level | Program, CTest checks and install rules |
 
 Use separate build directories for fixed CPU, runtime dispatch and glibc variants. A fixed CPU build can require instructions missing on other machines.
@@ -81,3 +85,16 @@ ctest --test-dir build -C Release --output-on-failure
 ```
 
 The Visual Studio generator puts the executable in `build\bin\Release`. Use `--config Release` when installing. For cross-compilation and the Python DLL bundle, see [Windows packaging](../packaging/windows/README.md#rebuild-from-source).
+
+## Source layout
+
+| Folder | Contents |
+| --- | --- |
+| [include](../include) | Public headers |
+| [src/core](../src/core) | C API, containers and memory |
+| [src/vp8](../src/vp8), [src/vp8l](../src/vp8l) | Lossy and lossless codecs. `read*` decodes, other files mostly encode |
+| [src/libwebp](../src/libwebp) | The [libwebp interface](libwebp.md) on top of the codecs |
+| [src/platform](../src/platform) | Threads for Linux and Windows, CPU detection and SIMD headers |
+| [cli](../cli), [bindings](../bindings) | Command-line tool, JavaScript, Python and Rust |
+| [cmake](../cmake), [packaging](../packaging), [scripts](../scripts) | Build modules, release archives, VP8 table generator |
+| [tests](../tests/README.md), [benchmarks](../benchmarks/README.md) | Checks and measurements |

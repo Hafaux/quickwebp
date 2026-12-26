@@ -4,7 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "quickwebp.h"
+#include "webp/quickwebp.h"
 
 enum { W = 67, H = 51, N = W * H, ROW = W * 4 };
 static uint8_t src[N * 4], dst[N * 4];
@@ -65,6 +65,9 @@ static void limits(qw_decoder* dec, const uint8_t* file, size_t size,
   assert(qw_decoder_decode_alloc(dec, file, size, &out, &w, &h) == QW_OK);
   assert(w == W && h == H && !memcmp(dst, out, sizeof(dst)));
   qw_free(out);
+  w = h = 0;
+  assert(qw_decoder_check(dec, file, size, NULL, NULL) == QW_OK);
+  assert(qw_decoder_check(dec, file, size, &w, &h) == QW_OK && w == W && h == H);
   assert(qw_decoder_set_cache_limit(dec, QW_DEFAULT_CACHE_LIMIT) == QW_OK);
 }
 
@@ -77,6 +80,16 @@ int main(void) {
   uint8_t *one = NULL, *fresh = NULL, *fast = NULL;
   size_t n, count, bytes;
   assert(qw_decoder_decode_alloc(dec, huge, sizeof(huge), &one, NULL, NULL) == QW_ERR_LIMIT);
+  assert(!one);
+  /* Nor if the size is within the limits and the rest is damaged. */
+  const uint8_t damaged[] = {
+      0x52, 0x49, 0x46, 0x46, 0x14, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50,
+      0x38, 0x4c, 0x08, 0x00, 0x00, 0x00, 0x2f, 0x87, 0xd3, 0xe1, 0x04, 0xff, 0xff, 0xff};
+  int width = 1, height = 2;
+  assert(qw_decoder_check(dec, damaged, sizeof(damaged), &width, &height) == QW_ERR_INVALID_DATA);
+  assert(width == 1 && height == 2);
+  assert(qw_decoder_decode_alloc(dec, damaged, sizeof(damaged), &one, NULL, NULL)
+         == QW_ERR_INVALID_DATA);
   assert(!one);
   /* Only a still-image decoder is provided. */
   const uint8_t animation[] = "RIFF\x1e\0\0\0WEBPVP8X\x0a\0\0\0"

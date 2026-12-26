@@ -3,6 +3,9 @@
  * each filtered group until it has also met its next neighbour. */
 #ifndef QUICKWEBP_READ_FILTER_H
 #define QUICKWEBP_READ_FILTER_H
+#include "vp8/read_bits.h"
+#include "vp8/pixels.h"
+#include "vp8/read_rgba.h"
 
 typedef struct {
   uint8x16_t a, b, c, d;

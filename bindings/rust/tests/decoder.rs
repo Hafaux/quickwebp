@@ -112,3 +112,15 @@ fn limits_precede_reservation_and_errors_leave_output_intact() {
     assert_eq!(dec.decode_into(&webp, &mut out).unwrap(), (W, H));
     assert_eq!(out.len(), 1 + N * 4);
 }
+
+#[test]
+fn a_damaged_file_does_not_reserve_its_claimed_size() {
+    let mut file = b"RIFF\x14\0\0\0WEBPVP8L\x08\0\0\0\x2f".to_vec();
+    file.extend((4999u32 | 4999 << 14).to_le_bytes());
+    file.extend([0xff; 3]);
+    let mut dec = Decoder::new().unwrap();
+    assert_eq!(dec.dimensions(&file).unwrap(), (5000, 5000));
+    let mut rgba = Vec::new();
+    assert!(dec.decode_into(&file, &mut rgba).is_err());
+    assert_eq!(rgba.capacity(), 0);
+}

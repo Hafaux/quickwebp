@@ -3,7 +3,7 @@
 /* Check the VP8 analysis against a plain scalar version of its rules and
  * against answers recorded from libwebp 1.6.0 through its public API:
  *
- *   clang -std=c11 -O2 -D_DARWIN_C_SOURCE -I. -Isrc -Iinclude/quickwebp \
+ *   clang -std=c11 -O2 -D_DARWIN_C_SOURCE -Isrc -Iinclude \
  *     tests/native/analyze.c src/vp8/analyze.c src/core/workspace.c -o check-analyze
  *
  * Add -DQW_REFERENCE and a separately installed libwebp (-lwebp) to compare

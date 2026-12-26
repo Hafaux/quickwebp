@@ -23,8 +23,7 @@ static int qw_alpha_concentration(const unsigned *hist) {
 }
 
 static inline int qw_choose_alpha(const uint8_t *src, int w, size_t n,
-                                  int dense, qw_mask_search *search,
-                                  int *smooth) {
+                                  qw_mask_search *search, int *smooth) {
   if (n < 256) return QW_OPACITY_FILTER_NONE;
   const int m = n < 65536 ? 128 : 512;
   int edge = 0, middle = 0, semi = 0, small = 0;
@@ -34,15 +33,13 @@ static inline int qw_choose_alpha(const uint8_t *src, int w, size_t n,
   for (int j = 0; j < m; ++j) {
     seed = 1664525u * seed + 1013904223u;
     const size_t i = 1u + (size_t)(((uint64_t)(n - 4u) * seed) >> 32);
-    if (dense) {
-      low = qw_min(low, src[i]);
-      high = qw_max(high, src[i]);
-      steep += i >= (size_t)w && abs((int)src[i] - src[i - (size_t)w]) > 2;
-    }
+    low = qw_min(low, src[i]);
+    high = qw_max(high, src[i]);
+    steep += i >= (size_t)w && abs((int)src[i] - src[i - (size_t)w]) > 2;
     /* Look for a recurring edge, ignoring constant runs and isolated steps.
      * Sampling a few changed bytes catches repeated shapes
      * without allocating the larger match table for every sparse mask. */
-    if (dense && i + 8 <= n && src[i] != src[i + 1] && src[i + 1] != src[i + 2]) {
+    if (i + 8 <= n && src[i] != src[i + 1] && src[i + 1] != src[i + 2]) {
       uint32_t key;
       memcpy(&key, src + i, sizeof(key));
       unsigned slot = (key * 0x9e3779b9u) >> 24;
@@ -55,16 +52,14 @@ static inline int qw_choose_alpha(const uint8_t *src, int w, size_t n,
       const uint8_t u = src[i + (size_t)k - 1u];
       edge += v != u;
       middle += v != 0 && v != 255;
-      if (dense) {
-        const int diff = (int)v - (int)u;
-        semi += v != u && v != 0 && v != 255 && u != 0 && u != 255;
-        small += v != u && diff >= -2 && diff <= 2;
-      }
+      const int diff = (int)v - (int)u;
+      semi += v != u && v != 0 && v != 255 && u != 0 && u != 255;
+      small += v != u && diff >= -2 && diff <= 2;
     }
   }
   /* Dither over a narrow alpha range repeats short strings by chance.
    * Keep its small literal alphabet and avoid costly distant offsets. */
-  if (dense && high - low <= 8 && edge > m / 8) {
+  if (high - low <= 8 && edge > m / 8) {
     *search = QW_MASK_LOCAL;
     return QW_OPACITY_FILTER_NONE;
   }
@@ -80,7 +75,7 @@ static inline int qw_choose_alpha(const uint8_t *src, int w, size_t n,
   /* Small steps along a soft edge favour horizontal residuals and a
    * wider search on earlier rows. Other gradients benefit from comparing
    * the two filters directly, using a narrower search for each. */
-  if (dense && n >= 4096 && w >= 4 && n >= 4u * (size_t)w && middle && edge &&
+  if (n >= 4096 && w >= 4 && n >= 4u * (size_t)w && middle && edge &&
       ((!local && edge < 2 * m) ||
        (semi * 10 > edge * 7 && small * 8 >= edge))) {
     if (w >= 16 && edge < 2 * m && semi * 10 >= edge * 7 && small * 2 >= edge) {
@@ -108,34 +103,50 @@ static inline int qw_choose_alpha(const uint8_t *src, int w, size_t n,
     hist[0][v]++;
     hist[1][(uint8_t)(v - left)]++;
     hist[2][(uint8_t)(v - up)]++;
-    if (dense) {
-      int gp;
-      if (i % (size_t)w == 0) {
-        gp = (int)up;
-      } else {
-        gp = (int)left + (int)up - (int)src[i - (size_t)w - 1u];
-        if (gp < 0)
-          gp = 0;
-        else if (gp > 255)
-          gp = 255;
-      }
-      hist[3][(uint8_t)(v - (uint8_t)gp)]++;
+    int gp;
+    if (i % (size_t)w == 0) {
+      gp = (int)up;
+    } else {
+      gp = (int)left + (int)up - (int)src[i - (size_t)w - 1u];
+      if (gp < 0)
+        gp = 0;
+      else if (gp > 255)
+        gp = 255;
     }
+    hist[3][(uint8_t)(v - (uint8_t)gp)]++;
   }
   const int r = qw_alpha_concentration(hist[0]);
   const int h = qw_alpha_concentration(hist[1]);
   const int v = qw_alpha_concentration(hist[2]);
-  if (dense) {
-    const int g = qw_alpha_concentration(hist[3]);
-    if (g > r + m / 3 && g > h && g > v) return QW_OPACITY_FILTER_GRADIENT;
-  }
+  const int g = qw_alpha_concentration(hist[3]);
+  if (g > r + m / 3 && g > h && g > v) return QW_OPACITY_FILTER_GRADIENT;
   if (h > r + m / 3 && h > v) return QW_OPACITY_FILTER_HORIZONTAL;
   if (v > r + m / 3) return QW_OPACITY_FILTER_VERTICAL;
   return QW_OPACITY_FILTER_NONE;
 }
 
+typedef struct {
+  uint8_t *data;
+  uint32_t size;
+} qw_opacity_best;
+
+/* Keeps the result if it is smaller than best->size. `tmp` has room for the filtered plane. */
+static void qw_try_mask(qw_opacity_best *best, uint8_t *a, uint8_t *tmp, int width, int height,
+                        int workers, int filter, qw_mask_search search) {
+  uint32_t size = 0;
+  if (filter) qw_opacity_filter(filter, a, tmp, width, height, workers);
+  uint8_t *data = qw_encode_mask(filter ? tmp : a, width, height, workers, search, &size);
+  if (!data || !size || size >= best->size) {
+    free(data);
+    return;
+  }
+  free(best->data);
+  data[0] = (uint8_t)((data[0] & 0xF3u) | ((unsigned)filter << 2));
+  *best = (qw_opacity_best){data, size};
+}
+
 uint8_t *qw_opacity_pack(uint8_t *a, int width, int height, int workers,
-                         int dense, uint32_t *bytes) {
+                         uint32_t *bytes) {
   if (bytes) *bytes = 0;
   if (!a || !bytes || width <= 0 || height <= 0 || width > QW_MAX_DIMENSION ||
       height > QW_MAX_DIMENSION) {
@@ -147,48 +158,19 @@ uint8_t *qw_opacity_pack(uint8_t *a, int width, int height, int workers,
   if (n > 4) {
     qw_mask_search search = QW_MASK_DICT;
     int smooth = 0;
-    int filter = qw_choose_alpha(a, width, n, dense, &search, &smooth);
-    uint8_t *tmp = filter ? (uint8_t *)malloc(n) : NULL;
-    if (tmp) {
-      qw_opacity_filter(filter, a, tmp, width, height, workers);
-    } else {
-      filter = QW_OPACITY_FILTER_NONE;
-    }
-
-    uint32_t best_size = 0;
-    uint8_t *best =
-        qw_encode_mask(tmp ? tmp : a, width, height, workers, search, &best_size);
-    if (best && (best_size == 0 || (size_t)best_size >= n + 1u)) {
-      free(best);
-      best = NULL;
-      best_size = 0;
-    }
-    int best_f = filter;
-
-    if (smooth) {
-      if (!tmp) tmp = (uint8_t *)malloc(n);
-      if (tmp) {
-        qw_opacity_filter_gradient(a, tmp, width, height, workers);
-        uint32_t gsize = 0;
-        uint8_t *gdata =
-            qw_encode_mask(tmp, width, height, workers, search, &gsize);
-        if (gdata && gsize > 0 && (size_t)gsize < n + 1u &&
-            (!best || gsize < best_size)) {
-          free(best);
-          best = gdata;
-          best_size = gsize;
-          best_f = QW_OPACITY_FILTER_GRADIENT;
-        } else {
-          free(gdata);
-        }
-      }
-    }
+    const int filter = qw_choose_alpha(a, width, n, &search, &smooth);
+    uint8_t *tmp = filter || smooth ? (uint8_t *)malloc(n) : NULL;
+    qw_opacity_best best = {.size = (uint32_t)n + 1u};
+    if (!filter || tmp) qw_try_mask(&best, a, tmp, width, height, workers, filter, search);
+    if (smooth && tmp)
+      qw_try_mask(&best, a, tmp, width, height, workers, QW_OPACITY_FILTER_GRADIENT, search);
+    /* The samples cannot tell whether a pattern repeats, and rows are searched in parts. */
+    if (best.size > n / 32u + 64u)
+      qw_try_mask(&best, a, tmp, width, height, workers, QW_OPACITY_FILTER_NONE, QW_MASK_WHOLE);
     free(tmp);
-
-    if (best) {
-      best[0] = (uint8_t)((best[0] & 0xF3u) | ((unsigned)best_f << 2));
-      *bytes = best_size;
-      return best;
+    if (best.data) {
+      *bytes = best.size;
+      return best.data;
     }
   }
 

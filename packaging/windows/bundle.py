@@ -15,8 +15,8 @@ PROJECT = HERE.parent.parent
 TARGET = PROJECT / ".work/windows"
 
 
-def distribute(variants, dest, compare):
-    name = "QuickWebP-Windows-x64" + ("-benchmark" if compare else "")
+def distribute(variants, dest):
+    name = "QuickWebP-Windows-x64"
     target = dest / (name + ".zip")
     with tempfile.TemporaryDirectory(dir=dest) as scratch:
         package = Path(scratch) / name
@@ -30,23 +30,18 @@ def distribute(variants, dest, compare):
                 "quickwebp.exe",
                 "codec-api.exe",
                 "boundaries.exe",
-                "check-link.exe",
                 "embedding.exe",
             ]
-            if compare:
-                selected.append("compare.dll")
             if isa == "sse2":
                 selected += [
                     "quickwebp.py",
                     "_qw_cpu.dll",
                     "README.md",
                     "check.py",
-                    "check_buffers.py",
                     "check_cli.py",
                     "CLI.md",
                     "CODEC.md",
                     "SECURITY.md",
-                    "check_link.c",
                     "embedding.c",
                     "LICENSE",
                     "NOTICE",
@@ -57,11 +52,6 @@ def distribute(variants, dest, compare):
                         or p.name.endswith("-LICENSE.txt")
                     ],
                 ]
-                if compare:
-                    selected.append("speed.py")
-                    shutil.copytree(
-                        src / "comparison-notices", out / "comparison-notices"
-                    )
             for filename in selected:
                 shutil.copyfile(src / filename, out / filename)
         files = sorted(p for p in package.rglob("*") if p.is_file())
@@ -96,9 +86,6 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dest", type=Path, default=TARGET / "release")
     parser.add_argument("--png-root", type=Path, help="PNG prefix from png_deps.py")
-    parser.add_argument(
-        "--compare", action="store_true", help="also package the native benchmark"
-    )
     opts = parser.parse_args()
     opts.dest.mkdir(exist_ok=True, parents=True)
     # Do not let files left by a previous release leak into this one.
@@ -116,7 +103,6 @@ def build(opts, variants):
                 isa,
                 "--dest",
                 variants / isa,
-                *(["--compare"] if opts.compare else []),
                 *(["--png-root", opts.png_root] if opts.png_root else []),
             ],
             check=True,
@@ -129,24 +115,31 @@ def build(opts, variants):
     build_dir = variants / "build-sdk"
     subprocess.run(
         [
-            "cmake", "-G", "Ninja", "-S", PROJECT, "-B", build_dir,
+            "cmake",
+            "-G",
+            "Ninja",
+            "-S",
+            PROJECT,
+            "-B",
+            build_dir,
             "-DCMAKE_SYSTEM_NAME=Windows",
             "-DCMAKE_C_COMPILER=x86_64-w64-mingw32-clang",
             "-DCMAKE_RC_COMPILER=x86_64-w64-mingw32-windres",
             "-DCMAKE_SHARED_LINKER_FLAGS_RELEASE=-s",
-            "-DQUICKWEBP_BUILD_CLI=OFF", "-DQUICKWEBP_BUILD_TESTS=OFF",
+            "-DQUICKWEBP_BUILD_CLI=OFF",
+            "-DQUICKWEBP_BUILD_TESTS=OFF",
             "-DCMAKE_BUILD_TYPE=Release",
         ],
-        env=env, check=True,
+        env=env,
+        check=True,
     )
     subprocess.run(["cmake", "--build", build_dir], env=env, check=True)
     subprocess.run(
         ["cmake", "--install", build_dir, "--prefix", variants / "sdk"],
-        env=env, check=True,
+        env=env,
+        check=True,
     )
-    distribute(variants, opts.dest, False)
-    if opts.compare:
-        distribute(variants, opts.dest, True)
+    distribute(variants, opts.dest)
 
 
 if __name__ == "__main__":

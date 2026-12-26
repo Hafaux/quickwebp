@@ -48,7 +48,9 @@ typedef struct qw_encode_options {
 const char *qw_status_str(qw_status status);
 void qw_free(void *p);
 
-/* Read dimensions only. Available even with QUICKWEBP_NO_DECODE. */
+/* Read dimensions only. Available even with QUICKWEBP_NO_DECODE.
+ * Container checks match decoding and are stricter than libwebp's: the RIFF
+ * size must be even and within the data, and every chunk must be valid. */
 qw_status qw_get_info(const uint8_t *data, size_t size, int *width, int *height);
 
 /* Images use unpremultiplied RGBA8. Width w and height h are in pixels.
@@ -98,6 +100,12 @@ qw_status qw_decoder_set_cache_limit(qw_decoder *d, size_t bytes);
  * is independent of the active workspace budget. */
 qw_status qw_decoder_set_limits(qw_decoder *d, size_t pixels, size_t input,
                                 size_t workspace);
+
+/* Read the dimensions within the limits before allocating memory for the pixels. If the image
+ * is large for the size of its file, this reads all headers, too, so that a few damaged bytes
+ * do not reserve much. Decoding can still fail. */
+qw_status qw_decoder_check(qw_decoder *d, const uint8_t *data, size_t size,
+                           int *width, int *height);
 
 /* Supply the image dimensions and a writable RGBA8 buffer. A failure can
  * leave the buffer partially written. */

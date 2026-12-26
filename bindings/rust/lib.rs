@@ -1,6 +1,6 @@
 //! Raw bindings to [QuickWebP](https://github.com/Hafaux/quickwebp).
 //!
-//! Names and behavior match `include/quickwebp/quickwebp.h`. Pixels are straight RGBA with
+//! Names and behavior match `include/webp/quickwebp.h`. Pixels are straight RGBA with
 //! eight bits per channel. The `alloc` feature includes a safe `Encoder`
 //! and, with `decode`, a safe `Decoder`. Both can append to a `Vec<u8>`.
 //!
@@ -109,17 +109,6 @@ extern "C" {
 }
 
 extern "C" {
-    /// Encodes into a new buffer. Null options select lossy quality 75 and effort 0.
-    pub fn qw_encode_rgba(
-        rgba: *const u8,
-        width: c_int,
-        height: c_int,
-        stride: usize,
-        options: *const qw_encode_options,
-        out: *mut *mut u8,
-        out_size: *mut usize,
-    ) -> qw_status;
-
     /// Returns null if memory runs out.
     pub fn qw_encoder_new() -> *mut qw_encoder;
 
@@ -139,7 +128,7 @@ extern "C" {
     /// Copies a table of 256 bytes that maps lossy alpha. Null is exact.
     pub fn qw_encoder_set_alpha_lut(enc: *mut qw_encoder, table: *const u8) -> qw_status;
 
-    /// Like [`qw_encode_rgba`] and reuses the encoder.
+    /// Encodes into a new buffer. Null options select lossy quality 75 and effort 0.
     pub fn qw_encoder_encode(
         enc: *mut qw_encoder,
         rgba: *const u8,
@@ -170,15 +159,6 @@ extern "C" {
 
 #[cfg(feature = "decode")]
 extern "C" {
-    /// Decodes into a new buffer with the default limits.
-    pub fn qw_decode_rgba(
-        data: *const u8,
-        size: usize,
-        rgba: *mut *mut u8,
-        width: *mut c_int,
-        height: *mut c_int,
-    ) -> qw_status;
-
     /// Returns null if memory runs out.
     pub fn qw_decoder_new() -> *mut qw_decoder;
 
@@ -199,6 +179,16 @@ extern "C" {
 
     /// Sets how many bytes of work buffers stay allocated between calls.
     pub fn qw_decoder_set_cache_limit(dec: *mut qw_decoder, bytes: usize) -> qw_status;
+
+    /// Checks the limits, and the headers of a file that claims many pixels.
+    /// The dimensions may be null.
+    pub fn qw_decoder_check(
+        dec: *mut qw_decoder,
+        data: *const u8,
+        size: usize,
+        width: *mut c_int,
+        height: *mut c_int,
+    ) -> qw_status;
 
     /// Decodes into a new buffer with the limits of this decoder.
     pub fn qw_decoder_decode_alloc(

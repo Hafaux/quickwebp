@@ -5,7 +5,16 @@
 # then the system include path. Nothing is downloaded unless
 # QUICKWEBP_FETCH_SIMDE is on.
 set(QUICKWEBP_SIMDE_VERSION 0.8.4)
+set(QUICKWEBP_SIMDE_MINIMUM 0.8.0)
 set(QUICKWEBP_SIMDE_COMMIT 2a00b791016f71a2f49e2a51553e53987ad28a58)
+
+function(_quickwebp_simde_version dir out)
+  file(STRINGS "${dir}/simde/simde-common.h" lines
+    REGEX "define SIMDE_VERSION_(MAJOR|MINOR|MICRO) [0-9]+")
+  string(REGEX REPLACE "[^0-9;]" "" version "${lines}")
+  string(REPLACE ";" "." version "${version}")
+  set(${out} "${version}" PARENT_SCOPE)
+endfunction()
 
 function(quickwebp_find_simde out)
   set(hints "")
@@ -24,6 +33,13 @@ function(quickwebp_find_simde out)
     find_path(QUICKWEBP_SIMDE_INCLUDE_DIR simde/arm/neon.h)
     mark_as_advanced(QUICKWEBP_SIMDE_INCLUDE_DIR)
     set(dir "${QUICKWEBP_SIMDE_INCLUDE_DIR}")
+    if(dir AND QUICKWEBP_FETCH_SIMDE)
+      # Distributions ship old copies. Fetch the pinned one instead of failing.
+      _quickwebp_simde_version("${dir}" version)
+      if(version VERSION_LESS QUICKWEBP_SIMDE_MINIMUM)
+        set(dir "")
+      endif()
+    endif()
     if(NOT dir AND QUICKWEBP_FETCH_SIMDE)
       _quickwebp_fetch_simde(dir)
     endif()
@@ -34,11 +50,11 @@ function(quickwebp_find_simde out)
         "clone the pinned commit. See docs/build.md.")
     endif()
   endif()
-  file(STRINGS "${dir}/simde/simde-common.h" lines
-    REGEX "define SIMDE_VERSION_(MAJOR|MINOR|MICRO) [0-9]+")
-  string(REGEX REPLACE "[^0-9;]" "" version "${lines}")
-  string(REPLACE ";" "." version "${version}")
-  if(NOT version VERSION_EQUAL QUICKWEBP_SIMDE_VERSION)
+  _quickwebp_simde_version("${dir}" version)
+  if(version VERSION_LESS QUICKWEBP_SIMDE_MINIMUM)
+    message(FATAL_ERROR "SIMDe ${version} at ${dir} is too old. QuickWebP "
+      "needs ${QUICKWEBP_SIMDE_MINIMUM} or later.")
+  elseif(NOT version VERSION_EQUAL QUICKWEBP_SIMDE_VERSION)
     message(WARNING "Found SIMDe ${version} at ${dir}. QuickWebP is tested "
       "with ${QUICKWEBP_SIMDE_VERSION}. Run the tests before using this build.")
   endif()

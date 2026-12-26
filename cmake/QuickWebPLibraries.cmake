@@ -11,7 +11,7 @@ endif()
 if(NOT QUICKWEBP_CORE_ONLY)
   set(_webp_sources config container decode distortion encode encode_alpha encode_vp8
     jpeg_size memory output picture rescale sharp vp8_rows vp8l_rows)
-  list(TRANSFORM _webp_sources PREPEND "${_webp_dir}/src/")
+  list(TRANSFORM _webp_sources PREPEND "${_webp_dir}/")
   list(TRANSFORM _webp_sources APPEND ".c")
   list(APPEND _codec_sources ${_webp_sources})
   if(NOT MSVC)
@@ -23,12 +23,6 @@ function(_quickwebp_library target)
   target_include_directories(${target} PUBLIC
     "$<BUILD_INTERFACE:${QuickWebP_SOURCE_DIR}/include>"
     "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
-  # Never put webp/types.h on a consumer's search path as bare types.h.
-  if(QUICKWEBP_CORE_ONLY)
-    target_include_directories(${target} PUBLIC
-      "$<BUILD_INTERFACE:${QuickWebP_SOURCE_DIR}/include/quickwebp>"
-      "$<INSTALL_INTERFACE:${_include_dir}>")
-  endif()
   set_target_properties(${target} PROPERTIES
     OUTPUT_NAME quickwebp
     VERSION ${PROJECT_VERSION}
@@ -36,7 +30,6 @@ function(_quickwebp_library target)
     C_EXTENSIONS OFF
     C_VISIBILITY_PRESET hidden)
   if(NOT QUICKWEBP_CORE_ONLY)
-    target_compile_definitions(${target} PRIVATE QUICKWEBP_WEBP_API=1)
     # libwebp 1.6.0 uses libtool 9:0:2.
     set_target_properties(${target} PROPERTIES OUTPUT_NAME webp VERSION 7.2.0 SOVERSION 7
       MACHO_CURRENT_VERSION 10.0.0 MACHO_COMPATIBILITY_VERSION 10.0.0)

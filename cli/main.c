@@ -360,10 +360,8 @@ static int run_decode(const Options* options) {
   if (!check_dimensions(input, (uint64_t)image.width, (uint64_t)image.height,
                         options->max_pixels))
     goto done;
-  const size_t stride = (size_t)image.width * 4;
-  image.storage = image.rgba = malloc(stride * (size_t)image.height);
   decoder = qw_decoder_new();
-  if (!image.rgba || !decoder) {
+  if (!decoder) {
     log_error("%s: out of memory", input);
     goto done;
   }
@@ -376,9 +374,16 @@ static int run_decode(const Options* options) {
                                   QW_DEFAULT_MAX_INPUT_BYTES, workspace);
   if (status == QW_OK)
     status = qw_decoder_set_threads(decoder, options->threads);
+  /* A damaged file fails here, before the memory for its pixels. */
   if (status == QW_OK)
-    status = qw_decoder_decode(decoder, file.data, file.size, image.rgba,
-                                image.width, image.height, stride);
+    status = qw_decoder_check(decoder, file.data, file.size, &image.width, &image.height);
+  const size_t stride = (size_t)image.width * 4;
+  if (status == QW_OK) {
+    image.storage = image.rgba = malloc(stride * (size_t)image.height);
+    status = image.rgba ? qw_decoder_decode(decoder, file.data, file.size, image.rgba,
+                                            image.width, image.height, stride)
+                        : QW_ERR_OUT_OF_MEMORY;
+  }
   if (status != QW_OK) {
     log_error("%s: %s", input,
               status == QW_ERR_LIMIT

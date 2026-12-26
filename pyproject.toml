@@ -22,11 +22,11 @@ wheel.packages = []
 wheel.py-api = "py3"
 sdist.inclusion-mode = "explicit"
 sdist.include = [
-  "pyproject.toml", "CMakeLists.txt", "LICENSE", "NOTICE", "SECURITY.md",
+  "pyproject.toml", "/CMakeLists.txt", "LICENSE", "NOTICE", "SECURITY.md",
   "bindings/python/CMakeLists.txt", "bindings/python/README.md",
   "bindings/python/quickwebp.py", "bindings/python/bridge.c",
-  "cmake/*.cmake", "cmake/*.cmake.in", "include/quickwebp/*.h", "include/webp/quickwebp.h",
-  "platform/**/*.c", "platform/**/*.h", "platform/windows/quickwebp.def",
-  "src/sources.txt", "src/**/*.c", "src/**/*.h",
-  "tests/check_buffers.py",
+  "bindings/python/check.py",
+  "cmake/*.cmake", "cmake/QuickWebPConfig.cmake.in", "include/webp/quickwebp.h",
+  "src/sources.txt", "src/exports.def", "src/core/*.[ch]", "src/platform/**/*.[ch]",
+  "src/vp8/*.[ch]", "src/vp8l/*.[ch]",
 ]

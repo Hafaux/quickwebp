@@ -254,7 +254,7 @@ struct WebPDecoderOptions {
   int bypass_filtering;            /* 1 skips the in-loop filter */
   int no_fancy_upsampling;         /* 1 repeats the chroma samples */
   int use_cropping;                /* 1 crops before scaling */
-  int crop_left, crop_top;         /* rounded down to even values */
+  int crop_left, crop_top;         /* lossy files round these down to even */
   int crop_width, crop_height;
   int use_scaling;
   int scaled_width, scaled_height; /* 0 keeps the aspect ratio */

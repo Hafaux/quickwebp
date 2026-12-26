@@ -41,7 +41,7 @@ python3 packaging/package_unix.py --prefix "$prefix" --png-root "$png" --platfor
 
 For Linux, omit the deployment target. Set `platform=Linux-arm64` and `cpu=generic` on Arm. On x86-64 set `platform=Linux-x64`, leave `cpu` empty and set `SIMDE_ROOT`. The default build selects SSE2, SSE4.1 or AVX2 at runtime in one library. Build against the oldest glibc you intend to support.
 
-For Windows, see [the cross-build guide](windows/README.md#rebuild-from-source). Pass `--compare` with `--png-root` to build the optional second ZIP.
+For Windows, see [the cross-build guide](windows/README.md#rebuild-from-source).
 
 ## Python packages
 

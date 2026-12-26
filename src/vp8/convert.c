@@ -187,7 +187,8 @@ static inline __attribute__((always_inline)) int block(const Curve *c, const uin
 }
 
 /* Two bits of fraction remain in the result. */
-static inline __attribute__((always_inline)) int16x8x2_t gamma4(uint8x16x2_t knot, uint8x16x2_t rise,
+static inline __attribute__((always_inline)) int16x8x2_t gamma4(
+    uint8x16x2_t knot, uint8x16x2_t rise,
                                                                 const uint16_t *s) {
   const uint16x8_t low = vdupq_n_u16(511);
   uint16x8_t a = vld1q_u16(s), b = vld1q_u16(s + 8);
@@ -266,7 +267,8 @@ static int rows(const Image *m, const Curve *c, int row, int keep) {
     size_t n = w - at < SPAN ? w - at : SPAN, x = 0;
     for (; x + COLS <= n; x += COLS) {
       size_t i = at + x;
-      if (block(c, s0 + 4 * i, s1 + 4 * i, y0 + i, y1 + i, a0 + i, a1 + i, keep, sums, x / 2, m->map) &&
+      if (block(c, s0 + 4 * i, s1 + 4 * i, y0 + i, y1 + i, a0 + i, a1 + i, keep, sums,
+                x / 2, m->map) &&
           !keep) {
         memset(a0, 255, i);
         memset(a1, 255, i);
@@ -280,7 +282,8 @@ static int rows(const Image *m, const Curve *c, int row, int keep) {
       memcpy(p[0], s0 + 4 * i, 4 * left);
       memcpy(p[1], s1 + 4 * i, 4 * left);
       for (size_t k = left; k < COLS; k++) p[0][k] = p[0][left - 1], p[1][k] = p[1][left - 1];
-      if (block(c, (uint8_t *)p[0], (uint8_t *)p[1], t[0], t[1], t[2], t[3], keep, sums, x / 2, m->map) &&
+      if (block(c, (uint8_t *)p[0], (uint8_t *)p[1], t[0], t[1], t[2], t[3], keep, sums, x / 2,
+                m->map) &&
           !keep) {
         memset(a0, 255, i);
         memset(a1, 255, i);
@@ -293,6 +296,10 @@ static int rows(const Image *m, const Curve *c, int row, int keep) {
         memcpy(a1 + i, t[3], left);
       }
     }
+    /* The second pass takes two blocks at once. */
+    const size_t filled = (n + COLS - 1) / COLS * (COLS / 2);
+    if (filled % COLS)
+      for (int k = 0; k < 3; k++) memset(sums[k] + filled, 0, COLS / 2 * sizeof(sums[k][0]));
     chroma(sums, (int)(n + 1) / 2, u + at / 2, v + at / 2);
   }
   return keep;

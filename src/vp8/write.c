@@ -15,6 +15,7 @@
 #endif
 #include "vp8/write_blocks.h"
 #include "vp8/write_layout.h"
+#include "vp8/write_planes.h"
 
 typedef void BlockKernel(const Picture *, int, int, Border *, const Border *,
                          Border *, Levels *, int);
@@ -214,8 +215,13 @@ static void pack_job(void *context, size_t rank) {
       Interval modes;
       start_partition(&modes, pic->cols * pic->rows * 4 + 128);
       emit_settings(&modes, s, book, count);
+      const size_t headers = modes.used + modes.pending / 8;
       emit_modes(&modes, s, book, pic->map, pic->cols, pic->rows);
       if (!finish_partition(&modes)) modes.failed = 1;
+      /* The incremental decoder of libwebp rejects a file if its reader, which looks ahead,
+       * has loaded this whole partition after the headers. That takes few blocks.
+       * finish_partition() leaves room for one more byte. */
+      else if (modes.used < headers + 4) modes.bytes[modes.used++] = 0;
       *task->modes = modes;
       continue;
     }
@@ -274,9 +280,18 @@ static void drop_partitions(Interval *modes, Interval *streams, int count) {
 #define QW_COEFF_LIMIT (1u << 24)
 #endif
 
+/* What qw_vp8_write_planes() can ask for. Zeros select the usual behavior. */
+typedef struct {
+  int parts, first_plan;
+  qw_vp8_stage *stage;
+  void *context;
+  int stopped;
+} Control;
+
 static qw_status make_streams(qw_workspace *mem, int workers, const Picture *pic,
                                const qw_settings *s, Interval *modes,
-                               Interval *streams, int *parts, int plan) {
+                               Interval *streams, int *parts, int plan,
+                               Control *control) {
   const int w = pic->cols, h = pic->rows, n = w * h;
   /* Independent of the worker limit, so changing the number of threads
    * leaves every output byte unchanged. Spare capacity covers one block. */
@@ -309,10 +324,12 @@ static qw_status make_streams(qw_workspace *mem, int workers, const Picture *pic
     {
       ok = serial_rows(pic, row, initial, stats, plan);
     }
-    if (ok) {
+    if (ok && control->stage && !control->stage(control->context)) {
+      control->stopped = 1;
+    } else if (ok) {
       reduce_stats(stats, jobs);
       fit_alphabet(book, bank, stats, n, workers, 1);
-      *parts = choose_parts(w, h);
+      *parts = control->parts ? control->parts : choose_parts(w, h);
       for (;;) {
         status = pack_partitions(pic, s, book, row, *parts, workers, modes, streams);
         if (status) break;
@@ -340,7 +357,8 @@ static qw_status make_streams(qw_workspace *mem, int workers, const Picture *pic
 
 static qw_status compress_planes(qw_workspace *mem, int workers, Picture *p,
                                   const qw_settings *s, Interval *modes,
-                                  Interval *streams, int *parts) {
+                                  Interval *streams, int *parts,
+                                  Control *control) {
   int n = p->cols * p->rows;
   p->prices = priority;
   p->map = qw_scratch(mem, n * sizeof(*p->map));
@@ -355,14 +373,15 @@ static qw_status compress_planes(qw_workspace *mem, int workers, Picture *p,
     }
     /* If the 19-bit header cannot fit all the 4x4 decisions, retry with
      * only macroblock predictions. A uniform mode is the final bound. */
-    for (int plan = 0; plan <= 2; ++plan) {
+    for (int plan = control->first_plan; plan <= 2; ++plan) {
       qw_settings settings = *s;
       if (plan == 2) {
         /* No segment or skip map. The four constant predictor decisions
          * per macroblock fit even at the 1024 x 1024 macroblock limit. */
         settings.groups = 1;
       }
-      st = make_streams(mem, workers, p, &settings, modes, streams, parts, plan);
+      st = make_streams(mem, workers, p, &settings, modes, streams, parts, plan,
+                        control);
       if (st != QW_ERR_PARTITION) break;
       drop_partitions(modes, streams, *parts);
     }
@@ -373,16 +392,50 @@ static qw_status compress_planes(qw_workspace *mem, int workers, Picture *p,
   return st;
 }
 
+void qw_vp8_hide(uint8_t *y, uint8_t *u, uint8_t *v, const uint8_t *alpha, int width,
+                 int height, int workers, uint8_t *coverage) {
+  if (coverage) cover_image(y, u, v, alpha, width, height, workers, coverage);
+  else hide_colors(y, u, v, alpha, width, height, workers);
+}
+
+qw_planes_result qw_vp8_write_planes(int workers, const qw_vp8_planes *planes, uint8_t **out,
+                                     size_t *out_size, qw_status *status) {
+  init_writer();
+  Picture p = {.y = planes->y, .u = planes->u, .v = planes->v,
+               .width = planes->width, .height = planes->height,
+               .cols = (planes->width + 15) / 16, .rows = (planes->height + 15) / 16,
+               .dense = planes->dense, .quality = planes->quality,
+               .choice = planes->blocks, .coverage = planes->coverage,
+               .alpha = planes->alpha};
+  Control control = {planes->parts, planes->one_mode, planes->stage, planes->context, 0};
+  Interval modes = {0}, streams[8] = {0};
+  int parts = 0;
+  qw_planes_result result = QW_PLANES_OK;
+  *status = compress_planes(NULL, workers, &p, planes->settings, &modes, streams, &parts,
+                            &control);
+  if (control.stopped) {
+    result = QW_PLANES_STOPPED;
+  } else if (*status) {
+    result = *status == QW_ERR_PARTITION ? QW_PLANES_MODES_OVERFLOW : QW_PLANES_FAILED;
+  } else {
+    *status = wrap_webp(NULL, p.width, p.height, &modes, streams, parts, planes->alpha_chunk,
+                        planes->alpha_chunk_size, out, out_size);
+    if (*status) result = QW_PLANES_FAILED;
+  }
+  drop_partitions(&modes, streams, parts);
+  return result;
+}
+
 typedef struct {
   uint8_t *mask;
-  int width, height, jobs, dense;
+  int width, height, jobs;
   uint8_t *data;
   uint32_t size;
 } AlphaJob;
 
 static void compress_alpha(void *context) {
   AlphaJob *p = context;
-  p->data = qw_opacity_pack(p->mask, p->width, p->height, p->jobs, p->dense, &p->size);
+  p->data = qw_opacity_pack(p->mask, p->width, p->height, p->jobs, &p->size);
 }
 
 #ifndef QUICKWEBP_NO_THREADS
@@ -411,7 +464,7 @@ qw_status qw_vp8_write(qw_workspace *mem, int workers, int dense, const uint8_t 
   Picture p = {.y = y, .u = u, .v = v,
                .width = width, .height = height, .cols = cols, .rows = rows,
                .dense = dense, .quality = quality, .choice = blocks};
-  AlphaJob alpha = {a, width, height, workers, dense, NULL, 0};
+  AlphaJob alpha = {a, width, height, workers, NULL, 0};
   int jobs = workers;
 #ifndef QUICKWEBP_NO_THREADS
   dispatch_queue_t q = NULL;
@@ -426,25 +479,25 @@ qw_status qw_vp8_write(qw_workspace *mem, int workers, int dense, const uint8_t 
     }
   }
 #endif
-  if (active && dense) {
-    uint8_t *coverage = a + pixels;
-    cover_image(y, u, v, a, width, height, jobs, coverage);
-    p.coverage = coverage;
-    p.alpha = a;
-  } else if (active) {
-    hide_colors(y, u, v, a, width, height, jobs);
+  if (active) {
+    uint8_t *coverage = dense ? a + pixels : NULL;
+    qw_vp8_hide(y, u, v, a, width, height, jobs, coverage);
+    if (dense) {
+      p.coverage = coverage;
+      p.alpha = a;
+    }
   }
   qw_settings settings;
   qw_status st = QW_OK;
   const int strength = quality >= 65 ? 24 : 22;
   if (uniform) {
-    double rate = quality < 75 ? quality / 150. : (2 * quality - 100) / 100.;
-    int q = (int)(127 * (1 - pow(rate, 1. / 3.)));
-    int level = qw_min(63, (strength * (qw_qac[q] / 4) + 8) / 16);
+    double linear = quality < 75 ? quality / 150. : (2 * quality - 100) / 100.;
+    int qi = (int)(127 * (1 - pow(linear, 1. / 3.)));
+    int filter_level = qw_min(63, (strength * (qw_qac[qi] / 4) + 8) / 16);
     settings = (qw_settings){.groups = 1, .uvdc = -2};
     for (int i = 0; i < 4; ++i) {
-      settings.q[i] = q;
-      settings.filter[i] = level < 2 ? 0 : level;
+      settings.q[i] = qi;
+      settings.filter[i] = filter_level < 2 ? 0 : filter_level;
     }
   } else {
     st = qw_analyze(mem, jobs, y, u, v, width, height, quality, &settings, blocks);
@@ -463,7 +516,8 @@ qw_status qw_vp8_write(qw_workspace *mem, int workers, int dense, const uint8_t 
   }
   Interval modes = {0}, streams[8] = {0};
   int parts = 0;
-  if (!st) st = compress_planes(mem, jobs, &p, &settings, &modes, streams, &parts);
+  Control control = {0};
+  if (!st) st = compress_planes(mem, jobs, &p, &settings, &modes, streams, &parts, &control);
 #ifndef QUICKWEBP_NO_THREADS
   if (q) {
     dispatch_sync_f(q, NULL, alpha_barrier);

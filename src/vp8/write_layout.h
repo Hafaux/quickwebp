@@ -128,7 +128,8 @@ static void chunk_header(uint8_t *p, const char tag[4], uint32_t size) {
   memcpy(p + 4, &size, 4);
 }
 
-static qw_status wrap_webp(qw_workspace *mem, int w, int h, const Interval *modes, const Interval *part,
+static qw_status wrap_webp(qw_workspace *mem, int w, int h, const Interval *modes,
+                           const Interval *part,
                             int count, const uint8_t *alpha, uint32_t alpha_bytes,
                             uint8_t **out, size_t *bytes) {
   size_t vp8 = 10 + modes->used + 3 * (count - 1);

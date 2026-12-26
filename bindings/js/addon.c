@@ -2,7 +2,7 @@
  * Synchronous Node-API binding. Borrowed byte spans are live only for a call.
  * The codec calls reserve on the calling thread, never on a worker. */
 #include <node_api.h>
-#include <quickwebp/quickwebp.h>
+#include <webp/quickwebp.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -292,6 +292,8 @@ static napi_value decode(napi_env env, napi_callback_info info) {
     if (output.size < required) return too_small(env, required);
   } else if (operation == 1) {
     void *ptr;
+    status = qw_decoder_check(c->dec, input.data, input.size, NULL, NULL);
+    if (status != QW_OK) return codec_error(env, status);
     CHECK(allocate_bytes(env, h * stride, &ptr, &rgba));
     output.data = ptr;
   }

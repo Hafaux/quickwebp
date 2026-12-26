@@ -104,13 +104,17 @@ fn picture() -> Vec<u8> {
 fn decode(file: &[u8]) -> Vec<u8> {
     let (mut pixels, mut width, mut height) = (ptr::null_mut(), 0, 0);
     let status = unsafe {
-        qw_decode_rgba(
+        let decoder = qw_decoder_new();
+        let status = qw_decoder_decode_alloc(
+            decoder,
             file.as_ptr(),
             file.len(),
             &mut pixels,
             &mut width,
             &mut height,
-        )
+        );
+        qw_decoder_free(decoder);
+        status
     };
     assert_eq!(status, QW_OK);
     assert_eq!((width as usize, height as usize), (WIDTH, HEIGHT));
@@ -154,35 +158,29 @@ fn writes_directly_into_a_vec() {
 }
 
 #[test]
-fn matches_the_allocating_calls() {
+fn matches_the_allocating_call() {
     const W: c_int = WIDTH as c_int;
     const H: c_int = HEIGHT as c_int;
     let rgba = picture();
     let encoder = Encoder::new();
     for options in SETTINGS {
         let expected = encoder.encode(&rgba, options);
-        for reusable in [false, true] {
-            let (mut file, mut size) = (ptr::null_mut(), 0);
-            let status = unsafe {
-                if reusable {
-                    qw_encoder_encode(
-                        encoder.0,
-                        rgba.as_ptr(),
-                        W,
-                        H,
-                        STRIDE,
-                        &options,
-                        &mut file,
-                        &mut size,
-                    )
-                } else {
-                    qw_encode_rgba(rgba.as_ptr(), W, H, STRIDE, &options, &mut file, &mut size)
-                }
-            };
-            assert_eq!(status, QW_OK);
-            assert_eq!(unsafe { std::slice::from_raw_parts(file, size) }, expected);
-            unsafe { qw_free(file.cast()) };
-        }
+        let (mut file, mut size) = (ptr::null_mut(), 0);
+        let status = unsafe {
+            qw_encoder_encode(
+                encoder.0,
+                rgba.as_ptr(),
+                W,
+                H,
+                STRIDE,
+                &options,
+                &mut file,
+                &mut size,
+            )
+        };
+        assert_eq!(status, QW_OK);
+        assert_eq!(unsafe { std::slice::from_raw_parts(file, size) }, expected);
+        unsafe { qw_free(file.cast()) };
     }
 }
 

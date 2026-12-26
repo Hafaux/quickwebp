@@ -2,8 +2,10 @@
 /* A bounded survey of the source guides transform and dictionary choices. */
 #ifndef QUICKWEBP_WRITE_TUNE_H
 #define QUICKWEBP_WRITE_TUNE_H
+#include "write_strip.h"
 
 typedef struct {
+  int kind; /* See attempt(). */
   int decorrelate;
   int cross;
   int cache;
@@ -11,6 +13,12 @@ typedef struct {
   int local;
   int raw;
   int full;
+  int noisy;  /* Errors are about as large as the values. */
+  int flat;   /* Mostly equal to what prediction gives. */
+  int refine; /* 1 or 2: finish with refine(), if that takes less than `limit` bytes. */
+  size_t limit;
+  size_t enough; /* If not refined: only find the size if it is less than this. */
+  int smooth; /* Mostly gradients: many steps, and few larger than one. */
 } Survey;
 
 /* Piecewise-linear interpolation of n log2(n). */
@@ -73,6 +81,9 @@ static Survey survey(const uint8_t *rgba, int width, int height, size_t stride) 
   const int fine = small - equal;
   const int neutral = grey - equal;
   const int large = width * height > 4096;
+  s.noisy = magnitude > 150 * total;
+  s.flat = 5 * equal > 3 * total;
+  s.smooth = 20 * small >= 19 * total && 4 * changes > total;
   if (total >= 128 && changes > 0) {
     /* Repeated colour triples, sharp flat artwork and sparse outlines often
      * lose useful repetitions after prediction. Parse these directly. */

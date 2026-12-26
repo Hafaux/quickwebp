@@ -89,7 +89,8 @@ static _Thread_local Output *caller_output;
 static uint8_t *reserve(void *context, size_t bytes) {
   Output *slot = context;
   assert(caller_output == slot && bytes == slot->bytes);
-  assert(++slot->calls == 1);
+  ++slot->calls;
+  assert(slot->calls == 1);
   return slot->base ? slot->base + 1 : NULL;
 }
 

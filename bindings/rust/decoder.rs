@@ -87,6 +87,17 @@ impl Decoder {
         rgba: &mut Vec<u8>,
     ) -> Result<(u32, u32), WebpError> {
         let (width, height) = self.dimensions(data)?;
+        // A few damaged bytes can claim a large image.
+        // SAFETY: The input is valid through return, and both results are optional.
+        check(unsafe {
+            qw_decoder_check(
+                self.handle.as_ptr(),
+                data.as_ptr(),
+                data.len(),
+                core::ptr::null_mut(),
+                core::ptr::null_mut(),
+            )
+        })?;
         let stride = width as usize * 4;
         let size = stride * height as usize;
         rgba.try_reserve_exact(size)

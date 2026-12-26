@@ -91,6 +91,11 @@ for (const limit of [{ maxPixels: w * h - 1 }, { maxInputBytes: file.length - 1 
   assert.throws(() => limited.decode(file), { code: "ERR_QUICKWEBP_LIMIT" });
   limited.close();
 }
+// A few damaged bytes that claim 5000 by 5000 pixels must not reserve room for them.
+const damaged = Buffer.from("5249464614000000574542505650384c080000002f87d3e104ffffff", "hex");
+const before = process.memoryUsage().arrayBuffers;
+assert.throws(() => q.decode(damaged), { code: "ERR_QUICKWEBP_DATA" });
+assert(process.memoryUsage().arrayBuffers - before < 2 ** 20);
 for (const bad of [0, -1, 1.5, 2 ** 32 + 1, NaN, Infinity, "1"]) {
   assert.throws(() => q.encode(pixels, bad, h), RangeError);
 }

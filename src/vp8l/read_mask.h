@@ -3,6 +3,9 @@
  * When only green carries information, use the destination for history. */
 #ifndef QUICKWEBP_READ_MASK_H
 #define QUICKWEBP_READ_MASK_H
+#include "read_bytes.h"
+#include "read_jump.h"
+#include "read_pixels.h"
 
 static inline void repeat_mask(uint8_t *p, unsigned dist, unsigned n, unsigned remaining) {
   const uint8_t *q = p - dist;
@@ -31,7 +34,7 @@ static void mask_table(Group *g, uint32_t *table, const uint32_t *palette, int p
   for (unsigned j = 0; j < 256; ++j) {
     unsigned code = lookup(g->tree + DISTANCE, j);
     size_t bits = code & 255;
-    unsigned d = back_pixels(expand_number(code >> 8, j >> bits, &bits), pitch);
+    unsigned d = qw_back_pixels(expand_number(code >> 8, j >> bits, &bits), pitch);
     table[g->mask + j + 1] = bits <= 8 ? (d << 8) | (unsigned)bits : 0;
   }
   for (unsigned j = 0; j <= g->mask; ++j) {

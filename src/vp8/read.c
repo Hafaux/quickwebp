@@ -432,28 +432,24 @@ static int decode_band(Band *b, int workers) {
 static void alpha_done(void *unused) { (void)unused; }
 #endif
 
-qw_status qw_vp8_read(qw_workspace *mem, int workers, const qw_frame *frame,
-                       uint8_t *rgba, size_t stride, qw_alpha *alpha) {
-  Band band;
-  Band *b = &band;
-  b->width = frame->width;
-  b->height = frame->height;
-  if (b->width < 1 || b->width > QW_LOSSY_MAX_DIMENSION || b->height < 1 ||
-      b->height > QW_LOSSY_MAX_DIMENSION || !partition_header(&b->fmt, frame))
-    return QW_ERR_INVALID_DATA;
-  b->out = rgba;
-  b->stride = stride;
-#ifdef QUICKWEBP_X86_DISPATCH
-  b->convert = color_kernels[qw_x86_level()];
-#endif
-  b->cols = (b->width + 15) / 16;
-  b->pitch = b->cols * 16 + 64;
-  const int rows = (b->height + 15) / 16;
+qw_status qw_vp8_check(const qw_frame *frame) {
+  Format fmt;
+  return partition_header(&fmt, frame) ? QW_OK : QW_ERR_INVALID_DATA;
+}
+
+/* Whether `mem` allows an allocation without evicting anything in use. */
+static int affordable(const qw_workspace *mem, size_t bytes) {
+  return !mem || !mem->budget || bytes <= mem->budget - mem->allocated + mem->cached;
+}
+
+/* Chooses how to divide the work and how many rows to keep in memory. Returns the number of
+ * jobs. */
+static int plan(Band *b, const qw_workspace *mem, int workers, size_t bytes, int rows) {
   /* With few partitions it pays to overlap token reading and pixel
    * reconstruction even on small frames. With more partitions, limit
    * contention between workers catching up to the preceding row. */
-  const int parts = b->fmt.parts;
-  const int limit = parts < 4 ? parts + 1 : qw_min(parts, frame->size < 8192 ? 5 : 6);
+  const int parts = b->fmt.parts, lean = mem && mem->skip_optional;
+  const int limit = parts < 4 ? parts + 1 : qw_min(parts, bytes < 8192 ? 5 : 6);
   int jobs = qw_min(limit, qw_workers(workers, b->cols * rows, parts < 8 ? 24 : 48));
 #ifdef QUICKWEBP_NO_THREADS
   b->paired = 0;
@@ -461,14 +457,12 @@ qw_status qw_vp8_read(qw_workspace *mem, int workers, const qw_frame *frame,
   /* On small single-partition frames the second job can unpack alpha
    * while the first consumes tokens, then both can reconstruct pixels.
    * Reuse the worker reserved by the caller, avoiding a separate queue. */
-  b->paired = parts == 1 && rows > 1 && b->cols * rows < 192 &&
-              alpha && alpha->load && !(mem && mem->skip_optional);
+  b->paired = parts == 1 && rows > 1 && b->cols * rows < 192 && b->alpha && b->alpha->load && !lean;
 #endif
-  b->fused = parts >= 4 || (jobs == 1 && !b->paired) || (mem && mem->skip_optional);
+  b->fused = parts >= 4 || (jobs == 1 && !b->paired) || lean;
   b->capacity = qw_min(rows, (b->fused ? 24576 : 8192) / b->cols);
   if (mem && mem->budget) {
-    size_t available = mem->budget - mem->allocated + mem->cached;
-    while (b->capacity > 1 && space_needed(b) > available)
+    while (b->capacity > 1 && !affordable(mem, space_needed(b)))
       b->capacity = (b->capacity + 1) / 2;
     if (b->capacity == 1) b->fused = 1;
   }
@@ -477,30 +471,14 @@ qw_status qw_vp8_read(qw_workspace *mem, int workers, const qw_frame *frame,
     if (jobs == 1) b->fused = 1;
   }
   if (b->paired) jobs = 2;
-  if (b->capacity == 1 || (mem && mem->skip_optional)) jobs = 1;
-  void *memory = qw_scratch(mem, space_needed(b));
-  if (!memory) return mem && mem->exceeded ? QW_ERR_LIMIT : QW_ERR_OUT_OF_MEMORY;
-  setup(b, memory);
-  Table *accelerator = NULL;
-  const size_t extra = 32 * sizeof(Table);
-  if (frame->size >= 3400 &&
-      (!mem ||
-       (!mem->skip_optional &&
-        (!mem->budget || extra <= mem->budget - mem->allocated + mem->cached))))
-    accelerator = qw_scratch(mem, extra);
-  b->tables = accelerator;
-  if (!accelerator) memset(b->fmt.fast, 0, sizeof(b->fmt.fast));
-  atomic_init(&b->prepare, 0);
-  atomic_init(&b->ready, 0);
-  /* Color now owns all of its scratch. Until the join below only the
-   * alpha job may use mem, so the two planes share a single budget. */
-  b->alpha = alpha;
-  b->alpha_status = QW_OK;
-  atomic_init(&b->alpha_ready, alpha && !alpha->load);
-  atomic_init(&b->pending, 0);
+  return b->capacity == 1 || lean ? 1 : jobs;
+}
+
+/* The frame in bands of `capacity` rows, with its alpha on another thread. */
+static qw_status decode_bands(Band *b, int jobs, int rows) {
 #ifndef QUICKWEBP_NO_THREADS
   dispatch_queue_t q = NULL;
-  if (alpha && alpha->load && !b->paired) {
+  if (b->alpha && b->alpha->load && !b->paired) {
     q = dispatch_queue_create("quickwebp.alpha.read",
         dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL,
                                                 QOS_CLASS_USER_INITIATED, 0));
@@ -524,9 +502,46 @@ qw_status qw_vp8_read(qw_workspace *mem, int workers, const qw_frame *frame,
   }
   if (!status) status = b->alpha_status;
 #endif
-  if (alpha)
-    alpha->pending = atomic_load_explicit(&b->pending, memory_order_relaxed);
-  qw_drop(mem, accelerator);
+  return status;
+}
+
+qw_status qw_vp8_read(qw_workspace *mem, int workers, const qw_frame *frame,
+                       uint8_t *rgba, size_t stride, qw_alpha *alpha) {
+  Band band;
+  Band *b = &band;
+  b->width = frame->width;
+  b->height = frame->height;
+  if (b->width < 1 || b->width > QW_LOSSY_MAX_DIMENSION || b->height < 1 ||
+      b->height > QW_LOSSY_MAX_DIMENSION || !partition_header(&b->fmt, frame))
+    return QW_ERR_INVALID_DATA;
+  b->out = rgba;
+  b->stride = stride;
+#ifdef QUICKWEBP_X86_DISPATCH
+  b->convert = color_kernels[qw_x86_level()];
+#endif
+  b->cols = (b->width + 15) / 16;
+  b->pitch = b->cols * 16 + 64;
+  b->alpha = alpha;
+  b->alpha_status = QW_OK;
+  const int rows = (b->height + 15) / 16;
+  const int jobs = plan(b, mem, workers, frame->size, rows);
+  void *memory = qw_scratch(mem, space_needed(b));
+  if (!memory) return mem && mem->exceeded ? QW_ERR_LIMIT : QW_ERR_OUT_OF_MEMORY;
+  setup(b, memory);
+  /* The tables only speed up larger images. */
+  const size_t extra = 32 * sizeof(Table);
+  const int tables = frame->size >= 3400 && !(mem && mem->skip_optional) && affordable(mem, extra);
+  b->tables = tables ? qw_scratch(mem, extra) : NULL;
+  if (!b->tables) memset(b->fmt.fast, 0, sizeof(b->fmt.fast));
+  atomic_init(&b->prepare, 0);
+  atomic_init(&b->ready, 0);
+  atomic_init(&b->alpha_ready, alpha && !alpha->load);
+  atomic_init(&b->pending, 0);
+  /* Color now owns all of its scratch. Until this returns only the alpha
+   * job may use mem, so the two planes share a single budget. */
+  const qw_status status = decode_bands(b, jobs, rows);
+  if (alpha) alpha->pending = atomic_load_explicit(&b->pending, memory_order_relaxed);
+  qw_drop(mem, b->tables);
   qw_drop(mem, memory);
   return status;
 }

@@ -6,7 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "quickwebp.h"
+#include "webp/quickwebp.h"
 #ifdef WITH_REFERENCE
 #include "webp/decode.h"
 #endif
@@ -156,67 +156,7 @@ static void check_case(qw_encoder* enc, qw_decoder* dec, int w, int h,
   free(ob);
   free(ib);
 }
-static uint8_t* read_bytes(const char* path, size_t* length) {
-  FILE* f = fopen(path, "rb");
-  assert(f);
-  assert(!fseek(f, 0, SEEK_END));
-  const long n = ftell(f);
-  assert(n > 0);
-  rewind(f);
-  uint8_t* data = malloc((size_t)n);
-  assert(data && fread(data, 1, (size_t)n, f) == (size_t)n);
-  assert(!fclose(f));
-  *length = (size_t)n;
-  return data;
-}
-
-/* Reuse the same decoder across changes of size, color cache, prediction
- * mode, output stride and worker count. This includes streams that
- * neither of our own encoder modes would produce. */
-static void reference_streams(qw_decoder* dec, const char* manifest) {
-  FILE* list = fopen(manifest, "r");
-  assert(list);
-  int w, h;
-  size_t count = 0;
-  char image[512], stream[512];
-  while (fscanf(list, "%d %d %511s %511s", &w, &h, image, stream) == 4) {
-    size_t bytes, size;
-    const uint8_t* rgba = read_bytes(image, &bytes);
-    const uint8_t* data = read_bytes(stream, &size);
-    const size_t row = (size_t)w * 4;
-    assert(bytes == row * h);
-    const int workers[] = {1, 2, 0};
-    for (int i = 0; i < 3; i++) {
-      const size_t stride = row + (i == 2 ? 0 : 7 + i);
-      const size_t alloc = stride * h + 31;
-      uint8_t* buf = malloc(alloc);
-      assert(buf);
-      memset(buf, 0x71, alloc);
-      uint8_t* out = buf + 13;
-      assert(!qw_decoder_set_threads(dec, workers[i]));
-      assert(!qw_decoder_decode(dec, data, size, out, w, h, stride));
-      check_bytes(buf, 13, 0x71);
-      for (int y = 0; y < h; y++) {
-        assert(!memcmp(out + stride * y, rgba + row * y, row));
-        check_bytes(out + stride * y + row, stride - row, 0x71);
-      }
-      check_bytes(out + stride * h, 18, 0x71);
-      free(buf);
-    }
-    free((void*)data);
-    free((void*)rgba);
-    ++count;
-  }
-  assert(feof(list));
-  fclose(list);
-  /* Match the external and locally generated fixtures in reference_paths.py.
-   * Include independently encoded transforms, predictors and prefix groups. */
-  assert(count == 64 * 7 + 2 + 3 + 268 + 21);
-  printf("Verified %zu reference streams and %zu output layouts.\n", count,
-         count * 3);
-}
-
-int main(int argc, char** argv) {
+int main(void) {
   qw_encoder* enc = qw_encoder_new();
   qw_decoder* dec = qw_decoder_new();
   assert(enc && dec);
@@ -265,7 +205,6 @@ int main(int argc, char** argv) {
     check_case(enc, dec, 1 + n, 16384, 1256);
     check_case(enc, dec, 16384, 7 + n, 1017);
   }
-  if (argc == 2) reference_streams(dec, argv[1]);
   qw_encoder_free(enc);
   qw_decoder_free(dec);
   printf("Verified %zu images, %zu pixels and %zu native round trips.\n",

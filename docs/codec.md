@@ -2,6 +2,8 @@
 
 The CLI, language bindings and QuickWebP contexts use straight RGBA8 in row order. By default, the encoder uses lossy 4:2:0 color at quality 75 and preserves alpha. Quality ranges from 0 to 100. Set `lossless` to preserve all four channels, including colors behind zero alpha. Lossless ignores quality. Effort 0 is fastest, 1 spends more time compressing and 2 enables additional lossless search.
 
+At effort 0, lossless encoding looks for few colors, smooth areas and patterns that repeat over the whole image, and otherwise predicts from the neighboring pixels. Use effort 1 for drawings and text, whose files can be half as large.
+
 For these APIs, keep one codec per calling thread. Set `threads=1` if your application already distributes images across workers. The default `threads=0` chooses up to 16 tasks per call.
 
 On macOS, a child that inherits QuickWebP through `fork()` runs codec work on the calling thread. Use a fresh process such as Python’s `spawn` start method for parallel encoding within each child.
@@ -51,7 +53,7 @@ For lossy WebP, pass `alpha_levels=64` to round alpha to 64 evenly spaced values
 
 ## C API
 
-Link `WebP::webp`. The simple encoders use one worker and effort 1. Strides are in bytes. Use `WebPEncodeLosslessRGBA` for exact RGBA. For advanced settings use `WebPConfig`, `WebPPicture` and `WebPEncode`. See [method mapping and differences](../compat/libwebp/README.md).
+Link `WebP::webp`. The simple encoders use one worker and effort 1. Strides are in bytes. Use `WebPEncodeLosslessRGBA` for exact RGBA. For advanced settings use `WebPConfig`, `WebPPicture` and `WebPEncode`. See [method mapping and differences](libwebp.md).
 
 ```c
 #include <webp/encode.h>
@@ -72,8 +74,9 @@ if (size) {
 
 ### Context extensions
 
-Include [`<webp/quickwebp.h>`](../include/webp/quickwebp.h) for reusable workspaces, effort 0, explicit worker counts and memory limits. See the [context example](../tests/check_link.c). Check `qw_status_str(status)` on failure and free allocated results with `qw_free`.
+Include [`<webp/quickwebp.h>`](../include/webp/quickwebp.h) for reusable workspaces, effort 0, explicit worker counts and memory limits. Check `qw_status_str(status)` on failure and free allocated results with `qw_free`.
 
+- `qw_decoder_check` reads the dimensions within the limits. If the image is large for the size of its file, it also reads the headers, so that a few damaged bytes cannot make you allocate much.
 - For repeated calls, use `qw_encoder_new` and `qw_decoder_new` and release both contexts when finished.
 - `qw_encoder_encode_to` calls your reserve callback once the final size is known. Return writable storage or `NULL` to decline. Keep it valid through the call and avoid reentering the encoder. See [embedding.c](../tests/native/embedding.c).
 - `qw_encoder_set_alpha_lut` copies the table. The setting persists on the encoder. Pass `NULL` or set 256 levels to restore exact alpha.

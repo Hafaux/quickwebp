@@ -71,8 +71,10 @@ struct WebPConfig {
   float quality;            /* 0..100. Effort if lossless. */
   int method;               /* 0 (fast) .. 6 (slow, smaller) */
   WebPImageHint image_hint; /* lossless only */
-  int target_size;          /* bytes, 0 for none. Overrides quality. */
-  float target_PSNR;        /* dB, 0 for none. Overrides target_size. */
+  int target_size;          /* bytes, 0 for none. Overrides quality and
+                             * target_PSNR. Needs pass > 1. */
+  float target_PSNR;        /* dB, 0 for none. Overrides quality.
+                             * Needs pass > 1. */
   int segments;             /* 1..4, most segments to use */
   int sns_strength;         /* spatial noise shaping, 0..100 */
   int filter_strength;      /* 0 (off) .. 100 */
@@ -88,8 +90,9 @@ struct WebPConfig {
   int preprocessing;        /* bits: 1 smooths segments, 2 dithers,
                              * 4 as use_sharp_yuv */
   int partitions;           /* log2 of the token partitions, 0..3 */
-  int partition_limit;      /* 0..100, allowed degradation of the prediction
-                             * modes to fit their 512 KiB partition */
+  int partition_limit;      /* 0..100. 100 avoids small prediction blocks. Lower
+                             * values have no effect, as the encoder retries by
+                             * itself if the 512 KiB partition overflows. */
   int emulate_jpeg_size;    /* 1 aims for the size of a JPEG of this quality */
   int thread_level;         /* 0 uses only the calling thread */
   int low_memory;           /* 1 uses less memory and more time */

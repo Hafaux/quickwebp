@@ -2,7 +2,7 @@
 #ifndef QUICKWEBP_WORKSPACE_H
 #define QUICKWEBP_WORKSPACE_H
 
-#include "quickwebp.h"
+#include "webp/quickwebp.h"
 
 #define QW_WORKSPACE_SLOTS 64
 

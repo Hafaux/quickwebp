@@ -17,12 +17,11 @@ static uint8_t input[N], decoded[N], original[N];
 
 /* Opaque fixtures must never touch a mask or depend on the VP8L codec. */
 uint8_t *qw_opacity_pack(uint8_t *a, int width, int height, int workers,
-                         int dense, uint32_t *bytes) {
+                         uint32_t *bytes) {
   (void)a;
   (void)width;
   (void)height;
   (void)workers;
-  (void)dense;
   (void)bytes;
   abort();
 }

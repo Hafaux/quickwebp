@@ -4,9 +4,12 @@
  * for back references, carrying one reconstructed row between batches. */
 #ifndef QUICKWEBP_READ_PIPELINE_H
 #define QUICKWEBP_READ_PIPELINE_H
+#include "read_jump.h"
+#include "read_pixels.h"
 
 #ifndef QUICKWEBP_NO_THREADS
 #include <stdatomic.h>
+#include "read_slices.h"
 
 /* Select needs the left, top and top-left pixels. Once residuals are
  * available, row bands can therefore progress in parallel, releasing

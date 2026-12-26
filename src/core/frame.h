@@ -2,12 +2,14 @@
 #ifndef QUICKWEBP_FRAME_H
 #define QUICKWEBP_FRAME_H
 #include "core/workspace.h"
-#include "quickwebp.h"
+#include "webp/quickwebp.h"
 
 /* Resolve the requested thread count at the start of each operation. */
 int qw_call_workers(int requested);
 
-typedef enum { QW_MASK_DICT, QW_MASK_LOCAL, QW_MASK_NEAR } qw_mask_search;
+/* Where to look for copies: at one position with the same hash, only nearby, or in up to
+ * seven rows above. QW_MASK_WHOLE is like QW_MASK_DICT, but does not divide the image. */
+typedef enum { QW_MASK_DICT, QW_MASK_LOCAL, QW_MASK_NEAR, QW_MASK_WHOLE } qw_mask_search;
 uint8_t* qw_encode_mask(uint8_t* alpha, int w, int h, int workers,
                         qw_mask_search search, uint32_t* bytes);
 
@@ -35,6 +37,9 @@ qw_status qw_vp8_read(qw_workspace *mem, int workers, const qw_frame *frame,
                        uint8_t *rgba, size_t stride, qw_alpha *alpha);
 qw_status qw_vp8l_read(qw_workspace *mem, int workers, const qw_frame *frame,
                         uint8_t *rgba, size_t stride);
+/* Check everything before the pixels, without memory for them. */
+qw_status qw_vp8_check(const qw_frame *frame);
+qw_status qw_vp8l_check(qw_workspace *mem, const qw_frame *frame);
 qw_status qw_vp8l_mask(qw_workspace *mem, int workers, const uint8_t *src, size_t bytes,
                         uint8_t *mask, int width, int height);
 

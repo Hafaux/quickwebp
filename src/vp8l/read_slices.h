@@ -6,6 +6,7 @@
  * preceding range, or it is discarded. */
 #ifndef QUICKWEBP_READ_SLICES_H
 #define QUICKWEBP_READ_SLICES_H
+#include "read_jump.h"
 
 static inline Entry green_symbol(const Group *g, uint64_t word) {
   unsigned code = lookup(g->tree, word);

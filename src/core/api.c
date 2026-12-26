@@ -177,18 +177,6 @@ qw_status qw_encoder_encode(qw_encoder *e, const uint8_t *src, int w, int h,
   return save(e, src, w, h, pitch, options, dst, n);
 }
 
-#ifndef QUICKWEBP_WEBP_API
-qw_status qw_encode_rgba(const uint8_t *src, int w, int h, size_t pitch,
-                           const qw_encode_options *options,
-                           uint8_t **dst, size_t *n) {
-  qw_encoder e;
-  encoder_init(&e);
-  qw_status st = save(&e, src, w, h, pitch, options, dst, n);
-  qw_workspace_clear(&e.mem);
-  return st;
-}
-#endif
-
 #ifndef QUICKWEBP_NO_DECODE
 static void decoder_init(qw_decoder *d) {
   qw_workspace_init(&d->mem, QW_DEFAULT_CACHE_LIMIT);
@@ -342,13 +330,44 @@ qw_status qw_decoder_decode(qw_decoder *d, const uint8_t *data, size_t size,
   return decode(d, &frame, dst, stride);
 }
 
+/* A few damaged bytes can claim a large image. If there are so few, make sure that the
+ * headers are fine before allocating the output. */
+static qw_status check_headers(qw_decoder *d, const qw_frame *f) {
+  if ((size_t)f->width * f->height / 64 <= f->size) return QW_OK;
+  d->mem.exceeded = 0;
+#ifndef QUICKWEBP_NO_LOSSLESS
+  if (f->lossless) return qw_vp8l_check(&d->mem, f);
+#endif
+#ifndef QUICKWEBP_NO_LOSSY
+  if (!f->lossless) return qw_vp8_check(f);
+#endif
+  return QW_ERR_UNSUPPORTED;
+}
+
+static qw_status check(qw_decoder *d, const uint8_t *data, size_t size, qw_frame *f) {
+  qw_status st = prepare(d, data, size, f);
+  if (!st) st = check_headers(d, f);
+  if (st == QW_ERR_OUT_OF_MEMORY && d->mem.exceeded) st = QW_ERR_LIMIT;
+  return st;
+}
+
+qw_status qw_decoder_check(qw_decoder *d, const uint8_t *data, size_t size, int *width,
+                           int *height) {
+  qw_frame frame;
+  qw_status st = check(d, data, size, &frame);
+  if (st) return st;
+  if (width) *width = frame.width;
+  if (height) *height = frame.height;
+  return QW_OK;
+}
+
 qw_status qw_decoder_decode_alloc(qw_decoder *d, const uint8_t *data,
                                     size_t size, uint8_t **out, int *width,
                                     int *height) {
   if (!out) return QW_ERR_INVALID_ARG;
   *out = NULL;
   qw_frame frame;
-  qw_status st = prepare(d, data, size, &frame);
+  qw_status st = check(d, data, size, &frame);
   if (st) return st;
   const size_t stride = 4u * frame.width;
   uint8_t *pixels = malloc(stride * frame.height);
@@ -363,15 +382,4 @@ qw_status qw_decoder_decode_alloc(qw_decoder *d, const uint8_t *data,
   if (height) *height = frame.height;
   return QW_OK;
 }
-
-#ifndef QUICKWEBP_WEBP_API
-qw_status qw_decode_rgba(const uint8_t *data, size_t size, uint8_t **out,
-                           int *width, int *height) {
-  qw_decoder d;
-  decoder_init(&d);
-  qw_status st = qw_decoder_decode_alloc(&d, data, size, out, width, height);
-  qw_workspace_clear(&d.mem);
-  return st;
-}
-#endif
 #endif

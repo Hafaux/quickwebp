@@ -3,6 +3,8 @@
  * scale keeps the first pass within signed 16-bit SIMD lanes. */
 #ifndef QUICKWEBP_WRITE_TRANSFORM_H
 #define QUICKWEBP_WRITE_TRANSFORM_H
+#include <stdlib.h>
+
 #include "vp8/pixels.h"
 #include "vp8/forward.h"
 #include "vp8/analyze.h"

@@ -2,6 +2,9 @@
 /* Prefix codes in the VP8L stream. See RFC 9649, sections 3.6 and 3.7. */
 #ifndef QUICKWEBP_READ_CODES_H
 #define QUICKWEBP_READ_CODES_H
+#include <string.h>
+#include "core/frame.h"
+#include "core/parallel.h"
 
 enum { ROOT = 9, MAX_ALPHABET = 280 + 2048 };
 _Static_assert(MAX_ALPHABET <= 4096, "A packed code has twelve symbol bits");
@@ -10,7 +13,21 @@ typedef struct {
   const uint8_t *src;
   size_t bit, end, tail_bit;
   uint64_t tail;
+  int cut; /* the last error was the end of the data */
 } Bits;
+
+static inline Bits start_bits(const uint8_t *src, size_t size) {
+  const size_t tail = size > 8 ? size - 8 : 0;
+  Bits b = {src, 0, size * 8, tail * 8, 0, 0};
+  memcpy(&b.tail, src + tail, size - tail);
+  return b;
+}
+
+/* For data that turns out to be invalid after reading up to `at`. */
+static inline qw_status damaged(Bits *b, size_t at) {
+  b->cut = at > b->end;
+  return QW_ERR_INVALID_DATA;
+}
 
 /* Zero-extension is for lookahead only. Every committed position is
  * checked against end, including when a tree consumes no bits. */
@@ -77,7 +94,8 @@ static inline unsigned reverse_code(unsigned code, unsigned len) {
 static qw_status compile_code(qw_workspace *m, Code *c, const uint16_t *symbols, unsigned count,
                                uint32_t *local, const unsigned hist[16]) {
   unsigned start[16] = {0}, depth = 0;
-  if (hist[1] == 1 && count == 1) {
+  /* A single symbol takes no bits. As in libwebp its length may be any. */
+  if (count == 1) {
     unsigned i = symbols[0] >> 4;
     short_code(c, i, i);
     return QW_OK;
@@ -142,7 +160,7 @@ static qw_status read_code(Bits *b, qw_workspace *m, Code *code, unsigned alphab
     const unsigned a = (header >> 3) & ((1u << bits) - 1);
     const unsigned z = pair ? (header >> (3 + bits)) & 255 : a;
     b->bit += 3 + bits + pair * 8;
-    if (a >= alphabet || z >= alphabet || b->bit > b->end) return QW_ERR_INVALID_DATA;
+    if (a >= alphabet || z >= alphabet || b->bit > b->end) return damaged(b, b->bit);
     short_code(code, a, z);
     return QW_OK;
   }
@@ -167,7 +185,7 @@ static qw_status read_code(Bits *b, qw_workspace *m, Code *code, unsigned alphab
   } else {
     ++b->bit;
   }
-  if (b->bit > b->end || limit > alphabet) return QW_ERR_INVALID_DATA;
+  if (b->bit > b->end || limit > alphabet) return damaged(b, b->bit);
   uint32_t pool[128];
   Code meta;
   unsigned hist[16] = {0};
@@ -213,7 +231,7 @@ static qw_status read_code(Bits *b, qw_workspace *m, Code *code, unsigned alphab
       unsigned extra = op == 18 ? 7 : op - 14;
       unsigned times = (op == 18 ? 11 : 3) + ((word >> bits) & ((1u << extra) - 1));
       at += extra;
-      if (times > alphabet - used) return QW_ERR_INVALID_DATA;
+      if (times > alphabet - used) return damaged(b, at);
       if (op == 16) {
         hist[prior] += times;
         for (unsigned i = 0; i < times; ++i)
@@ -223,7 +241,7 @@ static qw_status read_code(Bits *b, qw_workspace *m, Code *code, unsigned alphab
     }
   }
   b->bit = at;
-  if (b->bit > b->end) return QW_ERR_INVALID_DATA;
+  if (b->bit > b->end) return damaged(b, b->bit);
   return compile_code(m, code, symbols, count, NULL, hist);
 }
 

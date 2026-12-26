@@ -10,8 +10,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 PROJECT = HERE.parent.parent
-PLATFORM = PROJECT / "platform/windows"
-INCLUDE = PROJECT / "include/quickwebp"
+PLATFORM = PROJECT / "src/platform"
 PYTHON = PROJECT / "bindings/python"
 
 SIMDE = "2a00b791016f71a2f49e2a51553e53987ad28a58"
@@ -52,11 +51,6 @@ def main():
     parser.add_argument("--dest", type=Path, default=PROJECT / ".work/windows/bin")
     parser.add_argument("--isa", choices=["sse2", "ssse3", "avx2"], default="sse2")
     parser.add_argument(
-        "--compare",
-        action="store_true",
-        help="also build a separate benchmark DLL and runner",
-    )
-    parser.add_argument(
         "--png-root",
         type=Path,
         help="static PNG and zlib prefix built by packaging/png_deps.py",
@@ -94,8 +88,6 @@ def main():
         "-Wextra",
         "-Werror",
         "-I",
-        INCLUDE,
-        "-I",
         PROJECT / "include",
     ]
     probe = dest / "_qw_cpu.dll"
@@ -104,7 +96,7 @@ def main():
         *flags,
         "-march=x86-64",
         "-shared",
-        PROJECT / "platform/x86/probe.c",
+        PLATFORM / "x86/probe.c",
         "-o",
         probe,
     )
@@ -116,19 +108,17 @@ def main():
         "-DNDEBUG",
         "-flto",
         "-I",
-        PROJECT,
-        "-I",
         PROJECT / "src",
         "-D_WIN32_WINNT=0x0601",
         "-I",
-        PROJECT / "platform",
+        PLATFORM / "threads",
         "-I",
-        PROJECT / "platform/x86",
+        PLATFORM / "x86",
         "-isystem",
         simde,
         "-shared",
-        PLATFORM / "quickwebp.def",
-        PLATFORM / "threads.c",
+        PROJECT / "src/exports.def",
+        PLATFORM / "threads/windows.c",
         *(
             PROJECT / name
             for name in (PROJECT / "src/sources.txt").read_text().splitlines()
@@ -174,15 +164,6 @@ def main():
         dest / "codec-api.exe",
     )
     run(cc, *flags, PROJECT / "tests/native/boundaries.c", implib, "-o", exe)
-    link_check = dest / "check-link.exe"
-    run(
-        cc,
-        *flags,
-        PROJECT / "tests/check_link.c",
-        implib,
-        "-o",
-        link_check,
-    )
     run(cc, *flags, PROJECT / "tests/native/embedding.c", implib, "-o", embedding)
     for srcpath, name in [
         (PROJECT / "LICENSE", "LICENSE"),
@@ -190,11 +171,9 @@ def main():
         (simde / "COPYING", "SIMDe-LICENSE.txt"),
         (PROJECT / "include/webp/quickwebp.h", "quickwebp.h"),
         (PYTHON / "quickwebp.py", "quickwebp.py"),
-        (PROJECT / "tests/check_codec.py", "check.py"),
-        (PROJECT / "tests/check_buffers.py", "check_buffers.py"),
+        (PYTHON / "check.py", "check.py"),
         (PROJECT / "cli/tests/check_cli.py", "check_cli.py"),
         (PROJECT / "SECURITY.md", "SECURITY.md"),
-        (PROJECT / "tests/check_link.c", "check_link.c"),
         (PROJECT / "tests/native/embedding.c", "embedding.c"),
     ]:
         shutil.copyfile(srcpath, dest / name)
@@ -208,11 +187,6 @@ def main():
     mingw = Path(cc).parent.parent / "x86_64-w64-mingw32/share/mingw32"
     for path in mingw.glob("COPYING*"):
         shutil.copyfile(path, dest / path.name)
-    if args.compare:
-        sys.path.insert(0, str(PROJECT / "benchmarks/windows"))
-        import baselines
-
-        baselines.build(dest, args.isa, cc)
     for p in (dll, exe, embedding, probe, command):
         print(p.name, hashlib.sha256(p.read_bytes()).hexdigest())
     if os.name == "nt":
@@ -224,14 +198,9 @@ def main():
             return
         run(embedding, cwd=dest)
         run(exe, cwd=dest)
-        run(link_check, cwd=dest)
         run(dest / "codec-api.exe", cwd=dest)
-        run(sys.executable, dest / "check_buffers.py", cwd=dest)
         run(sys.executable, dest / "check_cli.py", command, cwd=dest)
         run(sys.executable, dest / "check.py", cwd=dest)
-        if args.compare:
-            run(sys.executable, dest / "speed.py", "--z6", "--check-only", cwd=dest)
-            run(sys.executable, dest / "speed.py", "--lossy", "--check-only", cwd=dest)
     else:
         print("Cross-build complete. Run boundaries.exe on x86-64 Windows before use.")
 

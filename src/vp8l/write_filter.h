@@ -2,6 +2,10 @@
 /* Spatial prediction and colour decorrelation in RGBA byte order. */
 #ifndef QUICKWEBP_WRITE_FILTER_H
 #define QUICKWEBP_WRITE_FILTER_H
+#include <arm_neon.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
 
 static inline uint32_t read_pixel(const uint8_t *p) {
   uint32_t x;
@@ -54,8 +58,10 @@ static inline int gap(uint32_t a, uint32_t b) {
  * precedes prediction. Distinguish the opposite order internally. */
 enum { SELECT_RGB = 14 };
 
-#ifdef QUICKWEBP_X86_DISPATCH
 typedef uint32_t WritePixels(const uint8_t *, int, size_t, int, int, uint32_t *, int);
+#ifdef QUICKWEBP_X86_DISPATCH
+#include "platform/x86/dispatch.h"
+
 WritePixels qw_write_pixels_base, qw_write_pixels_sse41, qw_write_pixels_avx2;
 #endif
 
@@ -147,5 +153,18 @@ static inline uint32_t filter_pixels(const uint8_t *rgba, int width, size_t stri
   return seen | vget_lane_u32(pairs, 0) | vget_lane_u32(pairs, 1);
 }
 
+#endif
+
+#ifndef QW_WRITE_PIXELS
+/* filter_pixels() for this processor. */
+static inline WritePixels *pixel_kernel(void) {
+#ifdef QUICKWEBP_X86_DISPATCH
+  static WritePixels *const filters[] = {qw_write_pixels_base, qw_write_pixels_sse41,
+                                         qw_write_pixels_avx2};
+  return filters[qw_x86_level()];
+#else
+  return filter_pixels;
+#endif
+}
 #endif
 #endif

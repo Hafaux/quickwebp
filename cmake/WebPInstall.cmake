@@ -21,7 +21,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     string(APPEND _private_libs " -pthread")
   endif()
 endif()
-configure_package_config_file("${_webp_dir}/cmake/WebPConfig.cmake.in" WebPConfig.cmake
+configure_package_config_file(cmake/WebPConfig.cmake.in WebPConfig.cmake
   INSTALL_DESTINATION "${_package_dir}" PATH_VARS CMAKE_INSTALL_INCLUDEDIR)
 write_basic_package_version_file(WebPConfigVersion.cmake VERSION 1.6.0 COMPATIBILITY SameMajorVersion)
 install(EXPORT WebPTargets NAMESPACE WebP:: DESTINATION "${_package_dir}" COMPONENT development)
@@ -40,7 +40,7 @@ foreach(_dir LIBDIR INCLUDEDIR)
     set(_pc_${_dir} "\${prefix}/${CMAKE_INSTALL_${_dir}}")
   endif()
 endforeach()
-configure_file("${_webp_dir}/cmake/libwebp.pc.in" libwebp.pc @ONLY)
+configure_file(cmake/libwebp.pc.in libwebp.pc @ONLY)
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/libwebp.pc"
   DESTINATION "${CMAKE_INSTALL_LIBDIR}/pkgconfig" COMPONENT development)
 

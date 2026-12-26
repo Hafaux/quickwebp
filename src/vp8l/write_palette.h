@@ -2,6 +2,7 @@
 /* Solid colours and packed palette indices (RFC 9649, section 3.5.4). */
 #ifndef QUICKWEBP_WRITE_PALETTE_H
 #define QUICKWEBP_WRITE_PALETTE_H
+#include "write_stream.h"
 
 #ifndef QUICKWEBP_NO_LOSSLESS
 static int one_colour(const uint8_t *rgba, int width, int height, size_t stride,
@@ -208,6 +209,12 @@ static void predict_indices(const Palette *pal, const uint8_t *rgba, size_t stri
     }
     row[0] = (row[0] - u) & 0xff00u;
   }
+}
+
+static void set_palette(Layout *fmt, const Palette *pal) {
+  fmt->entries = pal->size;
+  fmt->palette = pal->colours;
+  for (int i = 0; i < pal->size; i++) fmt->transparency |= (pal->colours[i] >> 24) != 255;
 }
 
 #endif

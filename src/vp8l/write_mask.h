@@ -2,6 +2,8 @@
 /* A headerless VP8L image for an ALPH chunk. Each pixel is one green byte. */
 #ifndef QUICKWEBP_WRITE_MASK_H
 #define QUICKWEBP_WRITE_MASK_H
+#include "write_palette.h"
+#include "write_search.h"
 
 static inline int mask_length(const uint8_t *p, const uint8_t *q, int max) {
   int n = 0;
@@ -116,7 +118,7 @@ static void mask_parse(Strip *st, const uint8_t *p, int width, int *dict, int bi
       h[GREEN + p[i++]]++;
       continue;
     }
-    copy_pixels(st, h, i, len, code ? code : near_code(d, width));
+    copy_pixels(st, h, i, len, code ? code : qw_near_code(d, width));
     i += len;
     if (dict && i + 2 < end) {
       dict[mask_key(p + i - 2, bits)] = i - 2;
@@ -204,9 +206,9 @@ uint8_t *qw_encode_mask(uint8_t *alpha, int w, int h, int workers, qw_mask_searc
   int pitch = indices ? (w + 7) >> 3 : w;
   n = pitch * h;
   if (indices) alpha = indices;
-  int count = qw_min(h, qw_min(MAX_STRIPS, qw_max(1, n / 32000)));
+  int count = search == QW_MASK_WHOLE ? 1 : qw_min(h, qw_min(MAX_STRIPS, qw_max(1, n / 32000)));
   int jobs = qw_workers(workers, count, 1);
-  int bits = search == QW_MASK_DICT ? 14 : 0;
+  int bits = search == QW_MASK_DICT || search == QW_MASK_WHOLE ? 14 : 0;
   Strip *strips = qw_scratch_zero(NULL, count, sizeof(Strip));
   uint32_t *hist = qw_scratch_zero(NULL, (size_t)count * CACHE, sizeof(*hist));
   int *dict = bits ? qw_scratch(NULL, ((size_t)jobs * sizeof(*dict)) << bits) : NULL;

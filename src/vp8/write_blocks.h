@@ -36,10 +36,6 @@ static inline uint32x4_t add_squares(uint32x4_t sum, uint8x16_t d) {
 #endif
 }
 
-static inline unsigned match4(uint8x16_t image, uint8x16_t pred) {
-  return vaddvq_u32(add_squares(vdupq_n_u32(0), vabdq_u8(image, pred)));
-}
-
 static inline int mean_edges(int top, int left, int a, int b, int n) {
   if (a && b) return (top + left + n) / (2 * n);
   if (!a && !b) return 128;

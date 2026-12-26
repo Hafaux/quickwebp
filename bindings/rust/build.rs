@@ -11,10 +11,10 @@ const SOURCES: &[&str] = &[
     "CMakeLists.txt",
     "cmake",
     "include",
-    "platform",
     "bindings/rust/build.rs",
     "src/sources.txt",
     "src/core",
+    "src/platform",
     "src/vp8",
     "src/vp8l",
 ];
@@ -106,10 +106,7 @@ fn main() {
     let prefix = config.build();
     fs::write(stamp, signature).expect("could not record CMake toolchain");
 
-    println!(
-        "cargo:include={}",
-        prefix.join("include/quickwebp").display()
-    );
+    println!("cargo:include={}", prefix.join("include").display());
     println!(
         "cargo:rustc-link-search=native={}",
         prefix.join("lib").display()

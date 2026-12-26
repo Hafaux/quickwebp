@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 
-#include "quickwebp.h"
+#include "webp/quickwebp.h"
 
 typedef struct {
   qw_encoder* enc;
@@ -44,6 +44,10 @@ int qw_set_limits(Session* s, size_t max_input, size_t max_workspace,
   if (!st) st = qw_encoder_set_cache_limit(s->enc, cache_limit);
   if (!st) st = qw_decoder_set_cache_limit(s->dec, cache_limit);
   return st;
+}
+
+int qw_check_status(Session* s, const uint8_t* data, size_t n) {
+  return qw_decoder_check(s->dec, data, n, NULL, NULL);
 }
 
 int qw_decode_status(Session* s, const uint8_t* data, size_t n, int w, int h,

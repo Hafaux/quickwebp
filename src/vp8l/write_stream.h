@@ -2,8 +2,22 @@
 /* Serial parameters and parallel emission for a VP8L image. */
 #ifndef QUICKWEBP_WRITE_STREAM_H
 #define QUICKWEBP_WRITE_STREAM_H
+#include "write_body.h"
 
 #ifndef QUICKWEBP_NO_LOSSLESS
+/* VP8L infers the table count from the largest group ID in the map.
+ * A sampled cluster centre or the top palette band may be unoccupied. */
+static void trim_groups(Layout *fmt) {
+  if (fmt->groups <= 1) return;
+  uint8x16_t maximum = vdupq_n_u8(0);
+  int i = 0;
+  for (; i + 16 <= fmt->blocks; i += 16)
+    maximum = vmaxq_u8(maximum, vld1q_u8(fmt->regions + i));
+  int id = vmaxvq_u8(maximum);
+  for (; i < fmt->blocks; i++) id = qw_max(id, fmt->regions[i]);
+  fmt->groups = id + 1;
+}
+
 static void constant_filter(Sink *s, int mode) {
   put(s, 1, 3); /* Prediction, largest available blocks. */
   put(s, 7, 3);
@@ -16,81 +30,91 @@ static void constant_filter(Sink *s, int mode) {
 /* Subimages have ordinary prefix tables, without transforms or entropy
  * maps of their own. A byte map supplies only the green channel. */
 
-static inline int map_run(const uint8_t *map, int n) {
-  if (n < 8 || map[7] != map[-1]) return 0;
-  uint64_t word = 0x0101010101010101ull * map[-1];
+typedef struct {
+  const uint8_t *bytes; /* One of these is NULL. */
+  const uint32_t *colours;
+  int width, count;
+} Map;
+
+/* How many values from `at` on repeat those `back` values earlier. */
+WRITE_INLINE int map_match(const Map *map, int at, int back) {
+  const int n = qw_min(map->count - at, 4096);
+  if (at < back) return 0;
+  if (map->colours) {
+    const uint32_t *p = map->colours + at;
+    return *p == *(p - back) ? repeat_length(p, p - back, n) : 0;
+  }
+  const uint8_t *p = map->bytes + at;
   int i = 0;
-  while (i + 8 <= n && !memcmp(map + i, &word, 8)) i += 8;
+  while (i + 8 <= n && !memcmp(p + i, p + i - back, 8)) i += 8;
+  while (i < n && p[i] == p[i - back]) i++;
   return i;
 }
 
-static inline int colour_run(const uint32_t *map, int n) {
-  if (n < 4 || map[3] != map[-1]) return 0;
-  int i = repeat_length(map, map - 1, n);
-  return i >= 4 ? i : 0;
+/* A copy from the left or from above, if one is worth its codes. */
+WRITE_INLINE int map_copy(const Map *map, int at, int *code) {
+  enum { WORTH = 5 };
+  const int left = map_match(map, at, 1), above = map_match(map, at, map->width);
+  *code = above > left ? 1 : 2;
+  const int n = qw_max(left, above);
+  return n >= WORTH ? n : 0;
 }
 
-WRITE_INLINE void map_code(Sink *s, const uint8_t *map, const uint32_t *rgba, int n) {
+static void metadata(Sink *s, const Map *map) {
   uint32_t hist[CACHE] = {0};
   Code book[CACHE];
-  for (int i = 0; i < n;) {
-    int available = qw_min(n - i, 4096);
-    int run = i == 0 ? 0
-              : map  ? map_run(map + i, available)
-                     : colour_run(rgba + i, available);
+  for (int i = 0, code; i < map->count;) {
+    const int run = map_copy(map, i, &code);
     if (run) {
       hist[LENGTH + prefix(run)]++;
-      hist[DIST + 1]++;
-      i += run;
+      hist[DIST + prefix(code)]++;
+    } else if (map->bytes) {
+      hist[GREEN + map->bytes[i]]++;
     } else {
-      if (map)
-        hist[GREEN + map[i]]++;
-      else
-        count_pixel(hist, rgba[i], 1, 1);
-      i++;
+      count_pixel(hist, map->colours[i], 1, 1);
     }
+    i += run ? run : 1;
   }
   put(s, 0, 1);
   tables(s, hist, 0, book);
-  for (int i = 0; i < n;) {
-    int available = qw_min(n - i, 4096);
-    int run = i == 0 ? 0
-              : map  ? map_run(map + i, available)
-                     : colour_run(rgba + i, available);
+  for (int i = 0, code; i < map->count;) {
+    const int run = map_copy(map, i, &code);
     if (run) {
       number(s, book + LENGTH, run);
-      number(s, book + DIST, 2);
-      i += run;
+      number(s, book + DIST, code);
+    } else if (map->bytes) {
+      send(s, book[GREEN + map->bytes[i]]);
     } else {
-      if (map)
-        send(s, book[GREEN + map[i]]);
-      else {
-        uint32_t x = rgba[i];
-        send(s, book[GREEN + ((x >> 8) & 255)]);
-        send(s, book[RED + (x & 255)]);
-        send(s, book[BLUE + ((x >> 16) & 255)]);
-        send(s, book[ALPHA + (x >> 24)]);
-      }
-      i++;
+      const uint32_t x = map->colours[i];
+      send(s, book[GREEN + ((x >> 8) & 255)]);
+      send(s, book[RED + (x & 255)]);
+      send(s, book[BLUE + ((x >> 16) & 255)]);
+      send(s, book[ALPHA + (x >> 24)]);
     }
+    i += run ? run : 1;
   }
 }
 
-static void metadata(Sink *s, const uint8_t *map, const uint32_t *rgba, int n) {
-  if (map)
-    map_code(s, map, NULL, n);
-  else
-    map_code(s, NULL, rgba, n);
-}
 /* Maps and entropy tables can be coded concurrently. Each map is
  * initially staged at the back of the header's workspace. Copy forward
  * when assembling the stream, leaving at least 4096 bytes of separation. */
 typedef struct {
   uint8_t *start;
   Sink tail;
-  const uint8_t *values;
-  const uint32_t *colours;
+  Map map;
 } ImageMap;
+
+static inline Map mode_map(const Layout *fmt) {
+  return (Map){.bytes = fmt->modes, .width = fmt->columns, .count = fmt->blocks};
+}
+
+static inline Map colour_map(const Layout *fmt) {
+  return (Map){.colours = fmt->coefficients, .width = fmt->columns, .count = fmt->blocks};
+}
+
+static inline Map region_map(const Layout *fmt) {
+  return (Map){.bytes = fmt->regions, .width = region_columns(fmt), .count = region_count(fmt)};
+}
 
 static void append(Sink *s, const uint8_t *start, Sink tail) {
   for (const uint8_t *p = start; p < tail.dst; p += 4) put(s, read_pixel(p), 32);
@@ -105,7 +129,7 @@ static void parameters(Sink *s, const Layout *fmt, const ImageMap *maps) {
       delta[i] = minus_pixel(fmt->palette[i], fmt->palette[i - 1]);
     put(s, 7, 3);
     put(s, fmt->entries - 1, 8);
-    metadata(s, NULL, delta, fmt->entries);
+    metadata(s, &(Map){.colours = delta, .width = fmt->entries, .count = fmt->entries});
   }
   if (fmt->green == 1) put(s, 5, 3);
   if (fmt->modes) {
@@ -114,8 +138,10 @@ static void parameters(Sink *s, const Layout *fmt, const ImageMap *maps) {
     if (maps) {
       append(s, maps->start, maps->tail);
       maps++;
-    } else
-      metadata(s, fmt->modes, NULL, fmt->blocks);
+    } else {
+      const Map map = mode_map(fmt);
+      metadata(s, &map);
+    }
   } else if (fmt->predictor >= 0) {
     constant_filter(s, fmt->predictor);
   }
@@ -124,7 +150,7 @@ static void parameters(Sink *s, const Layout *fmt, const ImageMap *maps) {
     uint32_t colour = 0xff000000u | (uint8_t)fmt->cross;
     put(s, 3, 3);
     put(s, 7, 3);
-    metadata(s, NULL, &colour, 1);
+    metadata(s, &(Map){.colours = &colour, .width = 1, .count = 1});
   }
   if (fmt->coefficients) {
     put(s, 3, 3);
@@ -132,20 +158,24 @@ static void parameters(Sink *s, const Layout *fmt, const ImageMap *maps) {
     if (maps) {
       append(s, maps->start, maps->tail);
       maps++;
-    } else
-      metadata(s, NULL, fmt->coefficients, fmt->blocks);
+    } else {
+      const Map map = colour_map(fmt);
+      metadata(s, &map);
+    }
   }
   put(s, 0, 1);
   put(s, fmt->cache_bits != 0, 1);
   if (fmt->cache_bits) put(s, fmt->cache_bits, 4);
   put(s, fmt->groups > 1, 1);
   if (fmt->groups > 1) {
-    put(s, fmt->tile_bits - 2, 3);
+    put(s, region_bits(fmt) - 2, 3);
     if (maps) {
       append(s, maps->start, maps->tail);
       maps++;
-    } else
-      metadata(s, fmt->regions, NULL, fmt->blocks);
+    } else {
+      const Map map = region_map(fmt);
+      metadata(s, &map);
+    }
   }
 }
 
@@ -153,7 +183,7 @@ static void parameters(Sink *s, const Layout *fmt, const ImageMap *maps) {
  * contiguous run of the same table as one span for both passes. */
 static inline int span_end(const Layout *fmt, const uint8_t *regions, int *x, int block) {
   if (!fmt->modes) {
-    int b = *x >> fmt->tile_bits;
+    int b = *x >> region_bits(fmt);
     while (*x + block < fmt->pitch && regions[b] == regions[b + 1]) {
       *x += block;
       b++;
@@ -165,18 +195,18 @@ static inline int span_end(const Layout *fmt, const uint8_t *regions, int *x, in
 WRITE_INLINE void regional_body(const Layout *fmt, Strip *st, const uint32_t *p,
                                 const Code *books, int size_one, int rgb, int alpha,
                                 int packed) {
-  int width = fmt->pitch, block = 1 << fmt->tile_bits;
+  int width = fmt->pitch, block = 1 << region_bits(fmt);
   int pos = st->start;
   Command *c = st->begin;
   Sink s = st->tail;
   for (int y = pos / width; y * width < st->end; y++) {
-    const uint8_t *regions = fmt->regions + (y >> fmt->tile_bits) * fmt->columns;
+    const uint8_t *regions = fmt->regions + (y >> region_bits(fmt)) * region_columns(fmt);
     for (int x = 0; x < width; x += block) {
       if (pos >= y * width + x + block) continue;
-      const Code *table = books + regions[x >> fmt->tile_bits] * size_one;
+      const Code *table = books + regions[x >> region_bits(fmt)] * size_one;
       int end = y * width + span_end(fmt, regions, &x, block);
       if (pos >= end) continue;
-      int opaque = alpha && !fmt->modes && table == books;
+      int opaque = alpha && !fmt->modes && !fmt->refined && table == books;
       while (c < st->cursor && c->at < end) {
         if (opaque)
           literals(&s, p + pos, c->at - pos, table, 1, 0, 0, NULL);
@@ -248,7 +278,7 @@ static void build_group(void *opaque, size_t task) {
     if (job < ctx->map_count) {
       ImageMap *m = ctx->maps + job;
       m->tail = (Sink){m->start, 0, 0, NULL};
-      metadata(&m->tail, m->values, m->colours, ctx->fmt->blocks);
+      metadata(&m->tail, &m->map);
       continue;
     }
     int group = job - ctx->map_count;
@@ -272,10 +302,10 @@ static void parallel_tables(const Layout *fmt, Strip *strips, int count, int job
   int n = CACHE + slots(fmt);
   ImageMap maps[3] = {0};
   int m = 0;
-  if (fmt->modes) maps[m++].values = fmt->modes;
-  if (fmt->coefficients) maps[m++].colours = fmt->coefficients;
-  if (fmt->groups > 1) maps[m++].values = fmt->regions;
-  size_t capacity = 4096 + (size_t)fmt->blocks * 8;
+  if (fmt->modes) maps[m++] = (ImageMap){.map = mode_map(fmt)};
+  if (fmt->coefficients) maps[m++] = (ImageMap){.map = colour_map(fmt)};
+  if (fmt->groups > 1) maps[m++] = (ImageMap){.map = region_map(fmt)};
+  size_t capacity = 4096 + (size_t)qw_max(fmt->blocks, region_count(fmt)) * 8;
   for (int i = 0; i < m; i++)
     maps[i].start = head->dst + (size_t)(fmt->groups + 2) * 4096 + (size_t)fmt->entries * 8 +
                     i * capacity;
@@ -458,7 +488,8 @@ static int emit(qw_workspace *mem, const Layout *fmt, const uint32_t *p, Strip *
    * Each map pixel takes at most 4 * 15 literal bits. */
   int words = (CACHE + slots(fmt)) * fmt->groups;
   size_t head_size = (size_t)(fmt->groups + maps + 2) * 4096 +
-                     (size_t)fmt->blocks * maps * 8 + (size_t)fmt->entries * 8;
+                     (size_t)qw_max(fmt->blocks, region_count(fmt)) * maps * 8 +
+                     (size_t)fmt->entries * 8;
   size_t extra =
       jobs > 1 && (fmt->groups > 1 || maps) ? (size_t)fmt->groups * sizeof(Description) : 0;
   uint32_t *work = qw_scratch(mem, head_size + (size_t)words * 8 + extra);

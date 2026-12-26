@@ -4,6 +4,7 @@
  * and finish from the first undecided component. */
 #ifndef QUICKWEBP_READ_JUMP_H
 #define QUICKWEBP_READ_JUMP_H
+#include "read_stream.h"
 
 enum { CACHE_HIT = 64, MATCH = 128, LONG_PIXEL = 192 };
 enum { WIDEST = 14, GREEN_WIDTH = 11, ONE_BYTE = (1 << 8) | 8 };
@@ -230,10 +231,6 @@ static inline void put_greens(uint32_t *p, const Group *g, Entry e) {
   vst1q_u32(p, vorrq_u32(vdupq_n_u32(g->fixed), vreinterpretq_u32_u8(greens)));
 }
 
-#ifndef QUICKWEBP_NO_THREADS
-#include "read_slices.h"
-#endif
-
 static inline int green_run(const Bits *b, size_t *at, const Group *g, uint32_t *p, int i,
                             int stop, int total, int width, int octets) {
   size_t bit = *at;
@@ -324,7 +321,7 @@ static __attribute__((noinline)) int decode_span(Bits *restrict b, const Stream 
         uint32_t v = (slot >> 8) | g->fixed;
         if (cached) {
           uint32_t index = slot >> 8;
-          unsigned hash = v * 0x1e35a7bdu >> (32 - s->cache_bits);
+          unsigned hash = qw_cache_slot(v, s->cache_bits);
           uint32_t hit = s->cache[index & ((1u << s->cache_bits) - 1)];
           v = (kind & CACHE_HIT) ? hit : v;
           /* All nonzero cache entries are already in their hash

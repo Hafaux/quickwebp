@@ -2,6 +2,7 @@
 /* Mode choice and spatial entropy modelling. */
 #ifndef QUICKWEBP_WRITE_ADAPTIVE_H
 #define QUICKWEBP_WRITE_ADAPTIVE_H
+#include "write_tune.h"
 
 typedef struct {
   int red, green, blue, alpha;
@@ -108,7 +109,7 @@ static uint32_t filter_tile(const uint8_t *rgba, size_t stride, int width, int x
     const uint8_t *src = rgba + y * stride;
     const uint8_t *top = y ? src - stride : src;
     for (int x = x0; x < x1; x += 4) {
-      uint8x16_t c, u, l, d;
+      uint8x16_t c, u, l, d, r;
       if (x + 4 <= x1) {
         c = vld1q_u8(src + 4 * x);
         u = vld1q_u8(top + 4 * x);
@@ -128,7 +129,16 @@ static uint32_t filter_tile(const uint8_t *rgba, size_t stride, int width, int x
         l = vld1q_u8(src + 4 * x - 4);
         d = vld1q_u8(top + 4 * x - 4);
       }
-      uint8x16_t pred = y ? predict(mode, l, u, d, u) : l;
+      if (x + 5 <= width) {
+        r = vld1q_u8(top + 4 * x + 4);
+      } else {
+        /* The format takes the first pixel of this row for the one beyond the end above. */
+        uint8_t next[16];
+        for (int i = 0; i < 4; i++)
+          memcpy(next + 4 * i, x + i + 1 < width ? top + 4 * (x + i + 1) : src, 4);
+        r = vld1q_u8(next);
+      }
+      uint8x16_t pred = y ? predict(mode, l, u, d, r) : l;
       if (y && !x) {
         pred = vreinterpretq_u8_u32(
             vsetq_lane_u32(read_pixel(top), vreinterpretq_u32_u8(pred), 0));
@@ -257,7 +267,7 @@ static int distance(const Feature *a, const Feature *b) {
          square(a->alpha - b->alpha);
 }
 
-enum { MAX_GROUPS = 12 };
+enum { MAX_GROUPS = 48 };
 
 /* Seed cluster centres by farthest point sampling. Integer centroids keep
  * ties identical across architectures. */

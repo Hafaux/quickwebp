@@ -7,7 +7,7 @@ quickwebp decode image.webp output.png
 quickwebp info *.webp
 ```
 
-`info` reads headers and reports dimensions, format, alpha and size. It does not validate the compressed pixels.
+`info` reads headers and reports dimensions, format, alpha and size. It does not validate the compressed pixels. Container checks match the core API and bindings, which are stricter than the [libwebp interface](../docs/libwebp.md#what-to-expect) about RIFF sizes and trailing or malformed chunks.
 
 | Option | Meaning |
 | --- | --- |
