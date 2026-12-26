@@ -51,9 +51,8 @@ static inline void qw_parallel(int jobs, void *ctx, void (*fn)(void *, size_t)) 
 #else
   if (jobs == 1) fn(ctx, 0);
   else if (jobs > 1)
-    dispatch_apply_f((size_t)jobs,
-                     dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0),
-                     ctx, fn);
+    dispatch_apply_f((size_t)jobs, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ctx,
+                     fn);
 #endif
 }
 #endif

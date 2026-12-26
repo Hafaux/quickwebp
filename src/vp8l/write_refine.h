@@ -15,9 +15,9 @@
 enum {
   KEY_BITS = 16,
   SHORTEST_COPY = 3,
-  LONG_COPY = 16, /* Good without knowing any prices. */
-  ENOUGH = 32,    /* No need to look for a longer one. */
-  PLAIN_COPY = 128, /* No need to look at anything inside it. */
+  LONG_COPY = 16,
+  SKIP_CHAIN_AT = 32,  /* A local match this long skips the hash chain. */
+  SKIP_RUN_AT = 128,   /* Skip positions inside long runs at normal effort. */
   LONGEST_COPY = 4096,
   REFINE_GROUPS = MAX_GROUPS,
   SWITCH_COST = 32,
@@ -39,7 +39,7 @@ typedef struct {
   uint16_t kind;   /* Of a copy: from the left, from above, or the one that was found. */
 } Step;
 
-/* More than any path from there can cost, for pixels that no token ends at yet. */
+/* Initial cost relative to the current position, beyond any candidate in the window. */
 #define UNREACHED (UINT32_C(1) << 30)
 
 typedef struct {
@@ -136,15 +136,15 @@ static inline int region_of(const Layout *fmt, int x, int y) {
   return fmt->regions[(y >> bits) * region_columns(fmt) + (x >> bits)];
 }
 
-/* Length of a copy from the left or above that is so long that no other path is worth a look,
- * or 0. */
-static inline int plain_copy(const Refine *ctx, int i, int most) {
+/* Return the length of a run we can encode in one step, or zero to keep
+ * searching. At high effort, only skip runs that reach the format limit. */
+static inline int run_to_skip(const Refine *ctx, int i, int most) {
   const int length = qw_max(qw_min(ctx->run[i], most), ctx->above[i]);
-  return length >= (ctx->high ? LONGEST_COPY : PLAIN_COPY) ? length : 0;
+  return length >= (ctx->high ? LONGEST_COPY : SKIP_RUN_AT) ? length : 0;
 }
 
-/* Runs of matching pixels to the left and above, and the best copy from anywhere else. Inside
- * of plain copies there is none. */
+/* Scan backward for vertical matches, then forward for dictionary matches.
+ * The path search skips the same runs, so it needs no entries inside them. */
 static void find_strip(void *opaque, size_t task) {
   const Refine *ctx = opaque;
   const uint32_t *p = ctx->p;
@@ -159,7 +159,7 @@ static void find_strip(void *opaque, size_t task) {
     }
     for (int i = start; i < end; i++) {
       const int most = qw_min(end - i, LONGEST_COPY);
-      const int plain = plain_copy(ctx, i, most);
+      const int plain = run_to_skip(ctx, i, most);
       if (plain) {
         memset(ctx->found + i, 0, (size_t)plain * sizeof(*ctx->found));
         i += plain - 1;
@@ -167,7 +167,7 @@ static void find_strip(void *opaque, size_t task) {
       }
       int best = qw_max(SHORTEST_COPY - 1, qw_max(qw_min(ctx->run[i], most), ctx->above[i]));
       Copy copy = {0};
-      /* The rest of a long copy is as good as anything that starts inside it. */
+      /* Reuse the suffix of a long match to avoid another chain search. */
       if (i > start && ctx->found[i - 1].length > (ctx->high ? 64 : LONG_COPY)) {
         copy = ctx->found[i - 1];
         copy.length--;
@@ -176,7 +176,7 @@ static void find_strip(void *opaque, size_t task) {
           continue;
         }
       }
-      int left = best < ENOUGH ? depth : 0;
+      int left = best < SKIP_CHAIN_AT ? depth : 0;
       for (int q = ctx->before[i]; q >= 0 && left && best < most; q = ctx->before[q], left--) {
         if (i - q > MAX_COPY_DISTANCE) break;
         if (p[q + best] != p[i + best] || p[q] != p[i]) continue;
@@ -197,9 +197,9 @@ static inline int copy_distance(const Refine *ctx, int i, int kind) {
   return kind == 0 ? 1 : kind == 1 ? ctx->fmt->pitch : ctx->found[i].distance;
 }
 
-/* Cheapest path through a strip. Lengths in one prefix class cost the same, so the longest
- * of each class will do. A copy that only goes on where another one was already possible is
- * tried in full. */
+/* Each position is a possible token boundary. Try the longest match in
+ * each prefix class because all lengths in the class cost the same.
+ * For a continuation of the previous match, try only the full length. */
 static void cheapest_path(const Refine *ctx, const Strip *st, Step *steps) {
   const Layout *fmt = ctx->fmt;
   const int width = fmt->pitch;
@@ -214,7 +214,7 @@ static void cheapest_path(const Refine *ctx, const Strip *st, Step *steps) {
     const int most = qw_min(st->end - i, LONGEST_COPY);
     while (ready < i + most) steps[++ready] = (Step){base + UNREACHED, 0, 0};
     if (x >= width) y += x / width, x %= width;
-    const int plain = plain_copy(ctx, i, most);
+    const int plain = run_to_skip(ctx, i, most);
     if (fmt->groups > 1 && (after_plain || !x || !(x & ((1 << bits) - 1))))
       c = ctx->prices + region_of(fmt, x, y);
     after_plain = plain;
@@ -237,11 +237,11 @@ static void cheapest_path(const Refine *ctx, const Strip *st, Step *steps) {
       const uint32_t cost = base + c->distance[classes[kind]];
       const int most_class = prefix((unsigned)full);
       reach(steps + i + full, cost + c->length[most_class], full, kind);
-      const int goes_on = i > st->start &&
+      const int continues_match = i > st->start &&
                           (kind == 0   ? ctx->run[i - 1] > full
                            : kind == 1 ? ctx->above[i - 1] > full
                                        : ctx->found[i].distance == last_distance);
-      if (goes_on) continue;
+      if (continues_match) continue;
       for (int k = 2; k < most_class; k++) {
         const int length = k < 4 ? k + 1 : (2 + (k & 1) + 1) << ((k >> 1) - 1);
         reach(steps + i + length, cost + c->length[k], length, kind);

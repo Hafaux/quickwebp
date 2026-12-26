@@ -1,4 +1,5 @@
-/* Public still-image adapters. One caller owns each context and its cache. */
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Each caller owns its encoder or decoder and the associated scratch buffers. */
 #include "core/frame.h"
 #if !defined(QUICKWEBP_NO_LOSSY) && !defined(QUICKWEBP_NO_DECODE)
 #include "vp8/opacity.h"
@@ -13,9 +14,7 @@
 /* A child cannot reuse the parent's libdispatch queues. Record the process
  * once, without leaving an atfork callback behind when a plugin unloads. */
 static pid_t load_pid;
-__attribute__((constructor)) static void remember_process(void) {
-  load_pid = getpid();
-}
+__attribute__((constructor)) static void remember_process(void) { load_pid = getpid(); }
 #endif
 
 struct qw_encoder {
@@ -118,9 +117,9 @@ qw_status qw_encoder_set_alpha_levels(qw_encoder *e, int levels) {
 
 static const qw_encode_options defaults = QW_ENCODE_OPTIONS_INIT;
 
-static qw_status save(qw_encoder *e, const uint8_t *rgba, int width, int height,
-                       size_t stride, const qw_encode_options *options,
-                       uint8_t **out, size_t *bytes) {
+static qw_status encode_rgba(qw_encoder *e, const uint8_t *rgba, int width, int height,
+                             size_t stride, const qw_encode_options *options, uint8_t **out,
+                             size_t *bytes) {
   if (out) *out = NULL;
   if (bytes) *bytes = 0;
   if (!options) options = &defaults;
@@ -136,29 +135,28 @@ static qw_status save(qw_encoder *e, const uint8_t *rgba, int width, int height,
 #ifdef QUICKWEBP_NO_LOSSLESS
     return QW_ERR_UNSUPPORTED;
 #else
-    return qw_vp8l_write(&e->mem, workers, options->effort, rgba, width,
-                         height, stride, out, bytes);
+    return qw_vp8l_write(&e->mem, workers, options->effort, rgba, width, height, stride, out,
+                         bytes);
 #endif
   }
 #ifdef QUICKWEBP_NO_LOSSY
   return QW_ERR_UNSUPPORTED;
 #else
-  return qw_vp8_write(&e->mem, workers, options->effort, rgba, width, height,
-                      stride, options->quality, e->map_alpha ? e->lut : NULL,
-                      out, bytes);
+  return qw_vp8_write(&e->mem, workers, options->effort, rgba, width, height, stride,
+                      options->quality, e->map_alpha ? e->lut : NULL, out, bytes);
 #endif
 }
 
-qw_status qw_encoder_encode_to(qw_encoder *e, const uint8_t *src, int w, int h,
-                                 size_t stride, const qw_encode_options *options,
-                                 qw_reserve_fn reserve, void *ctx, size_t *written) {
+qw_status qw_encoder_encode_to(qw_encoder *e, const uint8_t *src, int w, int h, size_t stride,
+                               const qw_encode_options *options, qw_reserve_fn reserve,
+                               void *ctx, size_t *written) {
   if (written) *written = 0;
   if (!e || !reserve || !written || e->mem.reserve) return QW_ERR_INVALID_ARG;
   e->mem.reserve = reserve;
   e->mem.reserve_context = ctx;
   e->mem.refused = 0;
   uint8_t *data;
-  qw_status status = save(e, src, w, h, stride, options, &data, written);
+  qw_status status = encode_rgba(e, src, w, h, stride, options, &data, written);
   e->mem.reserve = NULL;
   e->mem.reserve_context = NULL;
   if (e->mem.refused) status = QW_ERR_OUTPUT;
@@ -166,15 +164,14 @@ qw_status qw_encoder_encode_to(qw_encoder *e, const uint8_t *src, int w, int h,
   return status;
 }
 
-qw_status qw_encoder_encode(qw_encoder *e, const uint8_t *src, int w, int h,
-                              size_t pitch, const qw_encode_options *options,
-                              uint8_t **dst, size_t *n) {
+qw_status qw_encoder_encode(qw_encoder *e, const uint8_t *src, int w, int h, size_t stride,
+                            const qw_encode_options *options, uint8_t **dst, size_t *n) {
   if (e && e->mem.reserve) {
     if (dst) *dst = NULL;
     if (n) *n = 0;
     return QW_ERR_INVALID_ARG;
   }
-  return save(e, src, w, h, pitch, options, dst, n);
+  return encode_rgba(e, src, w, h, stride, options, dst, n);
 }
 
 #ifndef QUICKWEBP_NO_DECODE
@@ -209,8 +206,7 @@ qw_status qw_decoder_set_cache_limit(qw_decoder *d, size_t bytes) {
   return QW_OK;
 }
 
-qw_status qw_decoder_set_limits(qw_decoder *d, size_t pixels, size_t input,
-                                  size_t workspace) {
+qw_status qw_decoder_set_limits(qw_decoder *d, size_t pixels, size_t input, size_t workspace) {
   if (!d || !pixels || !input || !workspace) return QW_ERR_INVALID_ARG;
   if (workspace < d->mem.allocated) qw_workspace_clear(&d->mem);
   d->pixel_limit = pixels;
@@ -219,34 +215,33 @@ qw_status qw_decoder_set_limits(qw_decoder *d, size_t pixels, size_t input,
   return QW_OK;
 }
 
-static qw_status prepare(qw_decoder *d, const uint8_t *data, size_t size,
-                          qw_frame *f) {
+static qw_status parse_with_limits(qw_decoder *d, const uint8_t *data, size_t size,
+                                   qw_frame *f) {
   if (!d || !data) return QW_ERR_INVALID_ARG;
   if (size > d->input_limit) return QW_ERR_LIMIT;
-  qw_status st = qw_parse(data, size, f);
-  if (st) return st;
+  qw_status status = qw_parse(data, size, f);
+  if (status) return status;
   if ((size_t)f->width * f->height > d->pixel_limit) return QW_ERR_LIMIT;
   return QW_OK;
 }
 
 #ifndef QUICKWEBP_NO_LOSSY
 typedef struct {
-  qw_workspace *m;
-  const qw_frame *f;
+  qw_workspace *workspace;
+  const qw_frame *frame;
   uint8_t *mask;
   int jobs;
 } ReadMask;
 
 static qw_status read_mask(void *context) {
-  ReadMask *r = context;
-  const qw_frame *f = r->f;
-  return qw_opacity_read(r->m, r->jobs, f->alpha, f->alpha_size, r->mask,
-                         f->width, f->height);
+  ReadMask *task = context;
+  const qw_frame *frame = task->frame;
+  return qw_opacity_read(task->workspace, task->jobs, frame->alpha, frame->alpha_size,
+                         task->mask, frame->width, frame->height);
 }
 #endif
 
-static qw_status render(qw_decoder *d, const qw_frame *f, uint8_t *dst,
-                         size_t stride) {
+static qw_status decode_frame(qw_decoder *d, const qw_frame *f, uint8_t *dst, size_t stride) {
   qw_workspace *m = &d->mem;
   const int w = f->width, h = f->height, jobs = qw_call_workers(d->workers);
   if (f->lossless) {
@@ -262,21 +257,21 @@ static qw_status render(qw_decoder *d, const qw_frame *f, uint8_t *dst,
   return QW_ERR_UNSUPPORTED;
 #else
   if (!f->alpha) return qw_vp8_read(m, jobs, f, dst, stride, NULL);
-  const size_t n = (size_t)w * h;
+  const size_t pixels = (size_t)w * h;
   /* A raw plane needs neither a copy nor scratch storage. Ignore the
    * reserved high bits and allow preprocessing values 0 and 1. */
-  if (f->alpha_size > n && !(f->alpha[0] & 0x2f)) {
+  if (f->alpha_size > pixels && !(f->alpha[0] & 0x2f)) {
     qw_alpha alpha = {.plane = f->alpha + 1};
     return qw_vp8_read(m, jobs, f, dst, stride, &alpha);
   }
-  uint8_t *mask = qw_scratch(m, n);
+  uint8_t *mask = qw_scratch(m, pixels);
   if (!mask) return QW_ERR_OUT_OF_MEMORY;
   ReadMask task = {m, f, mask, jobs};
   qw_alpha alpha = {.plane = mask};
   int color_jobs = jobs;
-  qw_status st = QW_OK;
+  qw_status status = QW_OK;
 #ifndef QUICKWEBP_NO_THREADS
-  if (jobs > 1 && n >= 4096 && !m->skip_optional) {
+  if (jobs > 1 && pixels >= 4096 && !m->skip_optional) {
     /* The common ALPH decoder writes green directly into the mask.
      * Reserve one worker for it and leave the rest for color. */
     task.jobs = 1;
@@ -287,53 +282,54 @@ static qw_status render(qw_decoder *d, const qw_frame *f, uint8_t *dst,
 #endif
   {
     /* On the tight-budget retry only one set of scratch buffers is live. */
-    st = read_mask(&task);
+    status = read_mask(&task);
   }
-  if (!st) st = qw_vp8_read(m, color_jobs, f, dst, stride, &alpha);
-  if (!st && alpha.pending)
-    qw_opacity_merge(jobs, mask, w, alpha.pending, dst, stride);
+  if (!status) status = qw_vp8_read(m, color_jobs, f, dst, stride, &alpha);
+  if (!status && alpha.pending) qw_opacity_merge(jobs, mask, w, alpha.pending, dst, stride);
   qw_drop(m, mask);
-  return st;
+  return status;
 #endif
 }
 
-static qw_status decode(qw_decoder *d, const qw_frame *f, uint8_t *dst,
-                         size_t stride) {
+static qw_status decode_with_retry(qw_decoder *d, const qw_frame *f, uint8_t *dst,
+                                   size_t stride) {
   qw_workspace *m = &d->mem;
   m->exceeded = m->skip_optional = 0;
-  qw_status status = render(d, f, dst, stride);
-  /* A cached block larger than requested, or speculative acceleration,
-   * can crowd out a required allocation. Retry from an empty cache. */
-  if ((status == QW_ERR_OUT_OF_MEMORY || status == QW_ERR_LIMIT) &&
-      m->exceeded) {
+  qw_status status = decode_frame(d, f, dst, stride);
+  /* Retry once without cached buffers or optional work, such as decoding
+   * alpha and color in parallel, so more of the budget is available. */
+  if ((status == QW_ERR_OUT_OF_MEMORY || status == QW_ERR_LIMIT) && m->exceeded) {
     qw_workspace_clear(m);
     m->exceeded = 0;
     m->skip_optional = 1;
-    status = render(d, f, dst, stride);
+    status = decode_frame(d, f, dst, stride);
     m->skip_optional = 0;
     if (status == QW_ERR_OUT_OF_MEMORY && m->exceeded) status = QW_ERR_LIMIT;
   }
   return status;
 }
 
-qw_status qw_decoder_decode(qw_decoder *d, const uint8_t *data, size_t size,
-                              uint8_t *dst, int w, int h, size_t stride) {
-  if (!dst || !valid_surface(w, h, stride, QW_MAX_DIMENSION))
-    return QW_ERR_INVALID_ARG;
+qw_status qw_decoder_decode(qw_decoder *d, const uint8_t *data, size_t size, uint8_t *dst,
+                            int w, int h, size_t stride) {
+  if (!dst || !valid_surface(w, h, stride, QW_MAX_DIMENSION)) return QW_ERR_INVALID_ARG;
   qw_frame frame;
-  qw_status st = prepare(d, data, size, &frame);
-  if (st) return st;
+  qw_status status = parse_with_limits(d, data, size, &frame);
+  if (status) return status;
   if (frame.width != w || frame.height != h) return QW_ERR_INVALID_ARG;
-  uintptr_t a = (uintptr_t)data, b = (uintptr_t)dst;
-  if (b >= a ? b - a < size : a - b < stride * (h - 1) + 4u * w)
+  /* Compare distances to avoid computing end pointers past either buffer. */
+  const uintptr_t input = (uintptr_t)data, output = (uintptr_t)dst;
+  const size_t output_bytes = stride * (h - 1) + 4u * w;
+  if (output >= input ? output - input < size : input - output < output_bytes)
     return QW_ERR_INVALID_ARG;
-  return decode(d, &frame, dst, stride);
+  return decode_with_retry(d, &frame, dst, stride);
 }
 
-/* A few damaged bytes can claim a large image. If there are so few, make sure that the
- * headers are fine before allocating the output. */
-static qw_status check_headers(qw_decoder *d, const qw_frame *f) {
-  if ((size_t)f->width * f->height / 64 <= f->size) return QW_OK;
+/* A damaged frame can claim a large output with very little input. Check
+ * the codec headers before allocating pixels when the ratio is unusual. */
+static qw_status check_codec_headers(qw_decoder *d, const qw_frame *f) {
+  const size_t pixels_per_byte_threshold = 64;
+  const size_t pixels = (size_t)f->width * f->height;
+  if (pixels / pixels_per_byte_threshold <= f->size) return QW_OK;
   d->mem.exceeded = 0;
 #ifndef QUICKWEBP_NO_LOSSLESS
   if (f->lossless) return qw_vp8l_check(&d->mem, f);
@@ -344,38 +340,38 @@ static qw_status check_headers(qw_decoder *d, const qw_frame *f) {
   return QW_ERR_UNSUPPORTED;
 }
 
-static qw_status check(qw_decoder *d, const uint8_t *data, size_t size, qw_frame *f) {
-  qw_status st = prepare(d, data, size, f);
-  if (!st) st = check_headers(d, f);
-  if (st == QW_ERR_OUT_OF_MEMORY && d->mem.exceeded) st = QW_ERR_LIMIT;
-  return st;
+static qw_status check_before_alloc(qw_decoder *d, const uint8_t *data, size_t size,
+                                    qw_frame *f) {
+  qw_status status = parse_with_limits(d, data, size, f);
+  if (!status) status = check_codec_headers(d, f);
+  if (status == QW_ERR_OUT_OF_MEMORY && d->mem.exceeded) status = QW_ERR_LIMIT;
+  return status;
 }
 
 qw_status qw_decoder_check(qw_decoder *d, const uint8_t *data, size_t size, int *width,
                            int *height) {
   qw_frame frame;
-  qw_status st = check(d, data, size, &frame);
-  if (st) return st;
+  qw_status status = check_before_alloc(d, data, size, &frame);
+  if (status) return status;
   if (width) *width = frame.width;
   if (height) *height = frame.height;
   return QW_OK;
 }
 
-qw_status qw_decoder_decode_alloc(qw_decoder *d, const uint8_t *data,
-                                    size_t size, uint8_t **out, int *width,
-                                    int *height) {
+qw_status qw_decoder_decode_alloc(qw_decoder *d, const uint8_t *data, size_t size,
+                                  uint8_t **out, int *width, int *height) {
   if (!out) return QW_ERR_INVALID_ARG;
   *out = NULL;
   qw_frame frame;
-  qw_status st = check(d, data, size, &frame);
-  if (st) return st;
+  qw_status status = check_before_alloc(d, data, size, &frame);
+  if (status) return status;
   const size_t stride = 4u * frame.width;
   uint8_t *pixels = malloc(stride * frame.height);
   if (!pixels) return QW_ERR_OUT_OF_MEMORY;
-  st = decode(d, &frame, pixels, stride);
-  if (st) {
+  status = decode_with_retry(d, &frame, pixels, stride);
+  if (status) {
     free(pixels);
-    return st;
+    return status;
   }
   *out = pixels;
   if (width) *width = frame.width;
