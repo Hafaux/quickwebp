@@ -101,6 +101,7 @@ static void sparse(void) {
   }
   qw_animation_free(a);
   limits(data, size);
+  assert(qw_animation_open(data, 0, NULL, &a) == QW_ERR_INVALID_DATA && !a);
   for (size_t n = 0; n < size; n += 31) assert(qw_animation_open(data, n, NULL, &a) && !a);
   const int offsets[] = {4, 16, 20, 34, 48, 52, 58, 66 + 6};
   for (size_t i = 0; i < sizeof(offsets) / sizeof(offsets[0]); i++) {

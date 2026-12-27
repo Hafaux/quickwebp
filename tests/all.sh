@@ -234,7 +234,7 @@ for job in "$@"; do
     echo "$status" > "$work/$job.status"
     if [ $status != ok ]; then
       echo "      see $work/$job.log"
-      grep -E 'error:|FAILED|Failed|\*\*\*|ERROR:|runtime error|(decode|options|roundtrip)\.c:' "$work/$job.log" | head -12
+      grep -E 'error:|FAILED|Failed|\*\*\*|ERROR:|runtime error|(decode|options|animation|roundtrip)\.c:' "$work/$job.log" | head -12
     fi
   ) &
 done

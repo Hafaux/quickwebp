@@ -608,6 +608,7 @@ class CliTest(unittest.TestCase):
             ["-h"],
             ["encode", "--help"],
             ["info", "-h"],
+            ["-v", "--help"],
         ):
             self.assertIn(b"Usage:", run(*args).stdout)
         self.assertTrue(run("--version").stdout.startswith(b"quickwebp "))
@@ -769,6 +770,17 @@ class CliTest(unittest.TestCase):
         self.assertIn(b"ignored", clip.stderr)
         decoded = run("decode", "-n", 2, "-o", "rgba", "-", "-", stdin=clip.stdout)
         self.assertEqual(decoded.stdout, a)
+
+    def test_long_animation(self):
+        """The CLI holds one canvas at a time and has no limit on their sum."""
+        w, h = 2000, 2000
+        first = self.write("first.rgba", bytes(w * h * 4))
+        clip = self.dir / "clip.webp"
+        frames = [first] * 65  # 260 million pixels
+        run("animate", "-l", "-r", f"{w}x{h}", *frames, clip)
+        self.assertIn(b"65 frames", run("info", clip).stdout)
+        out = run("decode", "-n", 2, "-o", "rgba", clip, "-").stdout
+        self.assertEqual(out, bytes(w * h * 4))
 
     def test_info(self):
         data = pixels(131, 67)

@@ -33,6 +33,7 @@ qw_status qw_animation_open(const uint8_t *data, size_t size, const qw_anim_limi
   *out = NULL;
   if (!l) l = &defaults;
   if (!data || !valid_limits(l)) return QW_ERR_INVALID_ARG;
+  if (!size) return QW_ERR_INVALID_DATA;
   if (size > l->input_bytes) return QW_ERR_LIMIT;
   qw_animation *a = calloc(1, sizeof(*a));
   if (!a) return QW_ERR_OUT_OF_MEMORY;

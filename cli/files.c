@@ -131,8 +131,8 @@ const char* read_input(const char* path, size_t limit, Buffer* out) {
     const size_t n = fread(chunk, 1, 1 << 18, file);
     if (n > limit - out->size) {
       error = "limit";
-      log_error("%s: file is too large for the current --max-pixels limit",
-                path);
+      log_error("%s: file is larger than the input limit of %zu MiB%s", path, limit >> 20,
+                limit == QW_DEFAULT_MAX_INPUT_BYTES ? "" : ". Raise it with --max-pixels");
       goto done;
     }
     if (!buffer_append(out, chunk, n)) {

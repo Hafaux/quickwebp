@@ -105,9 +105,12 @@ int read_jpeg(const char* path, const Buffer* file, uint64_t max_pixels,
   tjhandle decoder = tj3Init(TJINIT_DECOMPRESS);
   if (!decoder) return log_error("%s: cannot initialize JPEG decoder", path);
   int ok = 0;
+  /* Progressive files need up to 6 bytes per pixel for their coefficients. */
+  const uint64_t memory = max_pixels * 8 > QW_DEFAULT_MAX_WORKSPACE_BYTES
+                              ? max_pixels * 8 : QW_DEFAULT_MAX_WORKSPACE_BYTES;
   if (tj3Set(decoder, TJPARAM_STOPONWARNING, 1) ||
       tj3Set(decoder, TJPARAM_SCANLIMIT, 100) ||
-      tj3Set(decoder, TJPARAM_MAXMEMORY, QW_DEFAULT_MAX_WORKSPACE_BYTES >> 20) ||
+      tj3Set(decoder, TJPARAM_MAXMEMORY, (int)(memory >> 20)) ||
       tj3Set(decoder, TJPARAM_MAXPIXELS, (int)max_pixels) ||
       tj3DecompressHeader(decoder, file->data, file->size))
     goto error;

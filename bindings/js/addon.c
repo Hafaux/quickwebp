@@ -429,6 +429,7 @@ static napi_value decode_animation(napi_env env, napi_callback_info info) {
     return range(env, "Invalid animation limits");
   Span input;
   if (!bytes(env, args[1], &input)) return invalid(env, "Expected WebP bytes");
+  if (!input.size) return codec_error(env, QW_ERR_INVALID_DATA);
   qw_animation *a = NULL;
   qw_status s = qw_animation_open(input.data, input.size, &limits, &a);
   if (s) return codec_error(env, s);

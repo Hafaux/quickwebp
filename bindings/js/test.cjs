@@ -147,6 +147,7 @@ assert.throws(() => codec.encode(pixels, w, h), { code: "ERR_QUICKWEBP_CLOSED" }
   assert.throws(() => q.decodeAnimation(encoded, { maxFrames: 2 }));
   assert.throws(() => q.decodeAnimation(encoded, { maxTotalPixels: 3 * w * h - 1 }));
   assert.throws(() => q.decodeAnimation(encoded.subarray(0, -1)));
+  assert.throws(() => q.decodeAnimation(new Uint8Array(0)), { code: "ERR_QUICKWEBP_DATA" });
   assert.throws(() => q.encodeAnimation([], w, h));
   assert.throws(() => q.encodeAnimation([{ rgba: tight, duration: -1 }], w, h));
   assert.throws(() => q.encodeAnimation([{ rgba: tight.subarray(1), duration: 1 }], w, h));

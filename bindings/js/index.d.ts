@@ -37,9 +37,11 @@ export interface AnimationLimits {
 }
 
 export type AnimationOptions = AnimationLimits & {
+  /** 0 (default) repeats forever. */
   loopCount?: number;
   /** Packed 0xAARRGGBB. */
   bgcolor?: number;
+  /** Frames between full canvases, 64 by default. 0 stores only the first in full. */
   keyInterval?: number;
   quality?: number;
 } & ({ lossless: true; effort?: 0 | 1 | 2 } | { lossless?: false; effort?: 0 | 1 });

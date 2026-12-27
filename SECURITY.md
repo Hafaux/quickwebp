@@ -11,7 +11,7 @@ Native animation defaults also limit playback to 10,000 frames and 256 million p
 - **C** — Use `qw_decoder_set_limits` and call `qw_decoder_check` before allocating output, or use `qw_decoder_decode_alloc`.
 - **Python** — Set `max_pixels` per decode and `max_input_bytes` and `max_workspace_bytes` on `Codec`.
 - **Node.js and Bun** — Set `maxPixels`, `maxInputBytes` and `maxWorkspaceBytes` on `Codec`.
-- **CLI** — Raising `--max-pixels` can increase the workspace limit. Compressed WebP input stays capped at 256 MiB.
+- **CLI** — Raising `--max-pixels` can increase the workspace limit. Compressed WebP input stays capped at 256 MiB. Animations are limited to 10,000 frames, with no cap on total pixels.
 
 Use one context per concurrent caller. Keep input stable, give the decoder exclusive access to output and discard partial output on failure.
 

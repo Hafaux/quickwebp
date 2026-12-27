@@ -118,7 +118,7 @@ static void print_help(void) {
       "  -n, --frame N         extract displayed frame N, starting at 1\n"
       "  -o, --format FORMAT   %spam, ppm (opaque images only) or rgba\n"
       "\n"
-      "Encode and decode:\n"
+      "Encode, animate and decode:\n"
       "  -t, --threads N       1 to %d, or 0 to choose by image size (default)\n"
       "  -f, --force           replace OUTPUT if it exists\n"
       "  -p, --max-pixels N    refuse larger images (default %zu)\n"
@@ -234,7 +234,7 @@ static int parse_options(int argc, char** argv, Options* options) {
     used[k] = 1;
     const char* value = equals ? equals + 1 : NULL;
     if (arg[1] != '-' && arg[2]) value = arg + 2;
-    if (options->command == ENCODE && option_table[k].key == 'o')
+    if ((options->command & (ENCODE | ANIMATE)) && option_table[k].key == 'o')
       return log_error("-o selects the decode format. Put the output path last");
     if (!option_table[k].has_value && value)
       return log_error("--%s does not take a value", option_table[k].name);
@@ -245,6 +245,7 @@ static int parse_options(int argc, char** argv, Options* options) {
     }
     if (!set_option(options, option_table[k].key, value)) return 0;
   }
+  if (options->help) return 1;
   if (!options->command) {
     if (options->out_dir)
       return log_error("use encode --out-dir DIR INPUT... for batch encoding");
@@ -351,9 +352,26 @@ const char* describe(qw_status status) {
  * and metadata. */
 static int read_file(const Options* options, const char* path, Buffer* file) {
   const uint64_t limit = options->max_pixels * 8 + ((uint64_t)64 << 20);
-  if (options->command != ENCODE && limit > QW_DEFAULT_MAX_INPUT_BYTES)
+  if (options->command == DECODE && limit > QW_DEFAULT_MAX_INPUT_BYTES)
     return read_input(path, QW_DEFAULT_MAX_INPUT_BYTES, file) == NULL;
   return read_input(path, limit > SIZE_MAX ? SIZE_MAX : (size_t)limit, file) == NULL;
+}
+
+/* --max-pixels checks the size. Let the workspace grow with it. */
+static size_t decoder_workspace(const Options* options, size_t bytes_per_pixel) {
+  const uint64_t bytes = options->max_pixels * bytes_per_pixel;
+  if (bytes <= QW_DEFAULT_MAX_WORKSPACE_BYTES) return QW_DEFAULT_MAX_WORKSPACE_BYTES;
+  return bytes > SIZE_MAX ? SIZE_MAX : (size_t)bytes;
+}
+
+/* Only one canvas is in memory at a time, so any number of pixels in total is fine. */
+static qw_anim_limits animation_limits(const Options* options) {
+  qw_anim_limits limits = QW_ANIM_LIMITS_INIT;
+  limits.pixels = (size_t)options->max_pixels;
+  limits.total_pixels = SIZE_MAX;
+  /* The workspace also holds a decoded frame. */
+  limits.workspace_bytes = decoder_workspace(options, 20);
+  return limits;
 }
 
 int is_webp(const Buffer* file) {
@@ -365,7 +383,7 @@ static int load_webp(const Options* options, const char* path, const Buffer* fil
   qw_decoder* decoder = qw_decoder_new();
   if (!decoder) return log_error("out of memory");
   qw_decoder_set_limits(decoder, options->max_pixels, QW_DEFAULT_MAX_INPUT_BYTES,
-                        QW_DEFAULT_MAX_WORKSPACE_BYTES);
+                        decoder_workspace(options, 16));
   qw_decoder_set_threads(decoder, options->threads);
   qw_status status = qw_decoder_check(decoder, file->data, file->size, &image->width,
                                       &image->height);
@@ -491,8 +509,7 @@ static int run_animate(const Options* options) {
   const int count = options->file_count - 1;
   const char* output = options->files[count];
   const char* durations = options->durations ? options->durations : "100";
-  qw_anim_limits limits = QW_ANIM_LIMITS_INIT;
-  limits.pixels = options->max_pixels;
+  const qw_anim_limits limits = animation_limits(options);
   qw_anim_encoder* encoder = NULL;
   int width = 0, height = 0, ok = 0;
   uint8_t* webp = NULL;
@@ -542,8 +559,7 @@ done:
 
 static int extract(const Options* options, const Buffer* file) {
   qw_animation* animation = NULL;
-  qw_anim_limits limits = QW_ANIM_LIMITS_INIT;
-  limits.pixels = options->max_pixels;
+  const qw_anim_limits limits = animation_limits(options);
   qw_status status = qw_animation_open(file->data, file->size, &limits, &animation);
   const qw_anim_info* info = qw_animation_info(animation);
   int ok = 0;
@@ -594,13 +610,9 @@ static int run_decode(const Options* options) {
     log_error("%s: out of memory", input);
     goto done;
   }
-  /* The size is already checked. Let the codec's workspace limit grow with
-   * the number of pixels that the user allows. */
-  size_t workspace = (size_t)options->max_pixels * 16;
-  if (workspace < QW_DEFAULT_MAX_WORKSPACE_BYTES)
-    workspace = QW_DEFAULT_MAX_WORKSPACE_BYTES;
   status = qw_decoder_set_limits(decoder, (size_t)options->max_pixels,
-                                  QW_DEFAULT_MAX_INPUT_BYTES, workspace);
+                                  QW_DEFAULT_MAX_INPUT_BYTES,
+                                  decoder_workspace(options, 16));
   if (status == QW_OK)
     status = qw_decoder_set_threads(decoder, options->threads);
   /* A damaged file fails here, before the memory for its pixels. */
