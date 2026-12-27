@@ -16,16 +16,12 @@ quickwebp decode --frame 2 clip.webp frame.png
 
 Build from source for shortcuts, JPEG, batch encoding and animation. Check available formats with `quickwebp --version`. For user uploads, [isolate the decoder](SECURITY.md).
 
-## Lossy encoding vs. libwebp
+## QuickWebP vs. libwebp
 
-Both encoders processed the same 129 images in memory at quality 75.
-Speed is based on the median of three runs per image.
+![QuickWebP vs. libwebp across 129 images. Lossy encoding was 16× as fast with 3.4% larger files, and decoding was 1.6× as fast. Lossless encoding was 26× as fast with 0.8% smaller files.](benchmarks/comparison.svg)
 
-![At effort 1, QuickWebP encoded the image set 16× as fast as libwebp at method 4.](benchmarks/lossy-speed.svg)
-
-![QuickWebP files were 3.4% larger in total, ranging from 1.4% smaller for photos to 6.5% larger for web pages.](benchmarks/lossy-size.svg)
-
-[More benchmarks, including lossless encoding](benchmarks/README.md)
+QuickWebP used effort 1 and libwebp used method 4. Both used quality 75 for
+lossy encoding. [See speeds, file sizes and test settings](benchmarks/README.md).
 
 ## Documentation
 

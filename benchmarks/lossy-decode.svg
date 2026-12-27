@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="864" height="370" viewBox="0 0 864 370" role="img" aria-labelledby="decode-title decode-desc">
+<title id="decode-title">Lossy decoding speed · QuickWebP vs. libwebp</title>
+<desc id="decode-desc">QuickWebP decoded 129 lossy WebP files to RGBA 1.6× as fast as libwebp. Throughput in megapixels per second, using the median of three runs per image.</desc>
+<style>
+  text {font-family:Arial,Helvetica,sans-serif;font-variant-numeric:tabular-nums}
+  .bg {fill:#fff} .ink {fill:#192333} .sub {fill:#526173} .line {fill:#e2e7ed}
+  .quick {fill:#1762cb} .lib {fill:#78889e}
+  @media (prefers-color-scheme:dark) {
+    .bg {fill:#0d1117} .ink {fill:#edf2f8} .sub {fill:#adbacb} .line {fill:#293340}
+    .quick {fill:#60a5ff} .lib {fill:#9caabe}
+  }
+</style>
+<rect class="bg" x="0" y="0" width="864.00" height="370" rx="12" />
+<text x="22" y="39" class="ink" font-size="26" font-weight="700" text-anchor="start">Lossy decoding speed</text>
+<text x="714" y="39" class="quick" font-size="26" font-weight="700" text-anchor="end">1.6×</text>
+<text x="842" y="38" class="sub" font-size="16" font-weight="400" text-anchor="end">overall speedup</text>
+<text x="22" y="78" class="sub" font-size="15" font-weight="400" text-anchor="start">Image type</text>
+<text x="193" y="78" class="sub" font-size="15" font-weight="400" text-anchor="start">Megapixels per second</text>
+<rect class="quick" x="524" y="67" width="11.00" height="11" rx="2" />
+<rect class="lib" x="656" y="67" width="11.00" height="11" rx="2" />
+<text x="625" y="78" class="ink" font-size="15" font-weight="700" text-anchor="end">QuickWebP</text>
+<text x="731" y="78" class="ink" font-size="15" font-weight="700" text-anchor="end">libwebp</text>
+<text x="842" y="78" class="sub" font-size="15" font-weight="400" text-anchor="end">Speedup</text>
+<rect class="line" x="22" y="91" width="820.00" height="1" rx="0" />
+<text x="22" y="120" class="ink" font-size="17" font-weight="400" text-anchor="start">Photos</text>
+<rect class="quick" x="193" y="103" width="123.04" height="10" rx="2" />
+<rect class="lib" x="193" y="115" width="86.37" height="10" rx="2" />
+<text x="625" y="120" class="ink" font-size="17" font-weight="400" text-anchor="end">262.2</text>
+<text x="731" y="120" class="sub" font-size="17" font-weight="400" text-anchor="end">184.1</text>
+<text x="842" y="120" class="quick" font-size="18" font-weight="700" text-anchor="end">1.4×</text>
+<rect class="line" x="22" y="137" width="820.00" height="1" rx="0" />
+<text x="22" y="166" class="ink" font-size="17" font-weight="400" text-anchor="start">Web pages</text>
+<rect class="quick" x="193" y="149" width="287.34" height="10" rx="2" />
+<rect class="lib" x="193" y="161" width="193.07" height="10" rx="2" />
+<text x="625" y="166" class="ink" font-size="17" font-weight="400" text-anchor="end">612.4</text>
+<text x="731" y="166" class="sub" font-size="17" font-weight="400" text-anchor="end">411.5</text>
+<text x="842" y="166" class="quick" font-size="18" font-weight="700" text-anchor="end">1.5×</text>
+<rect class="line" x="22" y="183" width="820.00" height="1" rx="0" />
+<text x="22" y="212" class="ink" font-size="17" font-weight="400" text-anchor="start">Game captures</text>
+<rect class="quick" x="193" y="195" width="226.90" height="10" rx="2" />
+<rect class="lib" x="193" y="207" width="173.18" height="10" rx="2" />
+<text x="625" y="212" class="ink" font-size="17" font-weight="400" text-anchor="end">483.6</text>
+<text x="731" y="212" class="sub" font-size="17" font-weight="400" text-anchor="end">369.1</text>
+<text x="842" y="212" class="quick" font-size="18" font-weight="700" text-anchor="end">1.3×</text>
+<rect class="line" x="22" y="229" width="820.00" height="1" rx="0" />
+<text x="22" y="258" class="ink" font-size="17" font-weight="400" text-anchor="start">Cutouts</text>
+<rect class="quick" x="193" y="241" width="265.47" height="10" rx="2" />
+<rect class="lib" x="193" y="253" width="145.55" height="10" rx="2" />
+<text x="625" y="258" class="ink" font-size="17" font-weight="400" text-anchor="end">565.8</text>
+<text x="731" y="258" class="sub" font-size="17" font-weight="400" text-anchor="end">310.2</text>
+<text x="842" y="258" class="quick" font-size="18" font-weight="700" text-anchor="end">1.8×</text>
+<rect class="line" x="22" y="275" width="820.00" height="1" rx="0" />
+<text x="22" y="304" class="ink" font-size="17" font-weight="400" text-anchor="start">Icons</text>
+<rect class="quick" x="193" y="287" width="272.38" height="10" rx="2" />
+<rect class="lib" x="193" y="299" width="164.62" height="10" rx="2" />
+<text x="625" y="304" class="ink" font-size="17" font-weight="400" text-anchor="end">580.5</text>
+<text x="731" y="304" class="sub" font-size="17" font-weight="400" text-anchor="end">350.8</text>
+<text x="842" y="304" class="quick" font-size="18" font-weight="700" text-anchor="end">1.7×</text>
+<rect class="line" x="22" y="321" width="820.00" height="1" rx="0" />
+<text x="22" y="350" class="sub" font-size="15" font-weight="400" text-anchor="start">129 images   ·   Quality 75   ·   Apple M6   ·   1 thread</text>
+<text x="842" y="350" class="sub" font-size="15" font-weight="400" text-anchor="end">RGBA output   ·   Encoded by libwebp 1.6.0 (method 4)</text>
+</svg>

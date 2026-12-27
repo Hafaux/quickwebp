@@ -1,5 +1,18 @@
 # QuickWebP vs. libwebp
 
+The [README comparison](../README.md#quickwebp-vs-libwebp) covers 129 images on
+one Apple M6 thread. QuickWebP used effort 1 and libwebp 1.6.0 used method 4
+at quality 75. Timings exclude file I/O and use the median of three runs per image.
+
+- **Lossy** · [Encoding speed](lossy-speed.svg) · [Decoding speed](lossy-decode.svg) · [File size](lossy-size.svg)
+- **Lossless** · [Encoding speed](lossless-speed.svg) · [File size](lossless-size.svg)
+
+Both decoders read the same lossy files produced by libwebp and returned
+identical RGBA pixels. Both lossless encoders preserved every RGBA byte,
+including colors under zero alpha. We enabled libwebp’s `exact` option for that test.
+
+## Release benchmarks
+
 Tables show **QuickWebP 0.6.2 / libwebp 1.6.0** on Apple M6, one thread.
 Size is the change in total bytes. Positive values mean larger files.
 `q` is quality and `m` is [method](../docs/codec.md#libwebp-compatibility).

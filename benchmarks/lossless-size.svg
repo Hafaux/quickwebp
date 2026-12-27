@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="864" height="370" viewBox="0 0 864 370" role="img" aria-labelledby="lossless-size-title lossless-size-desc">
+<title id="lossless-size-title">Average lossless file size · QuickWebP vs. libwebp</title>
+<desc id="lossless-size-desc">QuickWebP vs. libwebp on 129 images. Mean kilobytes per image, with −0.8% change in total bytes. Bars to the right of zero mean larger QuickWebP files. Both encoders preserved all RGBA bytes.</desc>
+<style>
+  text {font-family:Arial,Helvetica,sans-serif;font-variant-numeric:tabular-nums}
+  .bg {fill:#fff} .ink {fill:#192333} .sub {fill:#526173} .line {fill:#e2e7ed}
+  .quick {fill:#1762cb} .lib {fill:#78889e}
+  @media (prefers-color-scheme:dark) {
+    .bg {fill:#0d1117} .ink {fill:#edf2f8} .sub {fill:#adbacb} .line {fill:#293340}
+    .quick {fill:#60a5ff} .lib {fill:#9caabe}
+  }
+</style>
+<rect class="bg" x="0" y="0" width="864.00" height="370" rx="12" />
+<text x="22" y="39" class="ink" font-size="26" font-weight="700" text-anchor="start">Average lossless file size</text>
+<text x="757" y="39" class="ink" font-size="26" font-weight="700" text-anchor="end">−0.8%</text>
+<text x="842" y="38" class="sub" font-size="16" font-weight="400" text-anchor="end">total bytes</text>
+<text x="22" y="78" class="sub" font-size="15" font-weight="400" text-anchor="start">Image type</text>
+<text x="195" y="78" class="sub" font-size="15" font-weight="400" text-anchor="start">−50%</text>
+<text x="345" y="78" class="sub" font-size="15" font-weight="400" text-anchor="middle">0%</text>
+<text x="495" y="78" class="sub" font-size="15" font-weight="400" text-anchor="end">+50%</text>
+<text x="625" y="78" class="ink" font-size="15" font-weight="700" text-anchor="end">QuickWebP</text>
+<text x="731" y="78" class="ink" font-size="15" font-weight="700" text-anchor="end">libwebp</text>
+<text x="842" y="78" class="sub" font-size="15" font-weight="400" text-anchor="end">Change</text>
+<rect class="line" x="22" y="91" width="820.00" height="1" rx="0" />
+<text x="22" y="120" class="ink" font-size="17" font-weight="400" text-anchor="start">Photos</text>
+<rect class="line" x="195" y="113" width="300.00" height="2" rx="0" />
+<rect class="lib" x="344" y="104" width="2.00" height="20" rx="0" />
+<rect class="quick" x="341.611" y="109" width="3.39" height="10" rx="2" />
+<text x="625" y="120" class="ink" font-size="17" font-weight="400" text-anchor="end">467.0 kB</text>
+<text x="731" y="120" class="sub" font-size="17" font-weight="400" text-anchor="end">472.3 kB</text>
+<text x="842" y="120" class="sub" font-size="18" font-weight="700" text-anchor="end">−1.1%</text>
+<rect class="line" x="22" y="137" width="820.00" height="1" rx="0" />
+<text x="22" y="166" class="ink" font-size="17" font-weight="400" text-anchor="start">Web pages</text>
+<rect class="line" x="195" y="159" width="300.00" height="2" rx="0" />
+<rect class="lib" x="344" y="150" width="2.00" height="20" rx="0" />
+<rect class="quick" x="345" y="155" width="9.79" height="10" rx="2" />
+<text x="625" y="166" class="ink" font-size="17" font-weight="400" text-anchor="end">1214.1 kB</text>
+<text x="731" y="166" class="sub" font-size="17" font-weight="400" text-anchor="end">1175.7 kB</text>
+<text x="842" y="166" class="sub" font-size="18" font-weight="700" text-anchor="end">+3.3%</text>
+<rect class="line" x="22" y="183" width="820.00" height="1" rx="0" />
+<text x="22" y="212" class="ink" font-size="17" font-weight="400" text-anchor="start">Game captures</text>
+<rect class="line" x="195" y="205" width="300.00" height="2" rx="0" />
+<rect class="lib" x="344" y="196" width="2.00" height="20" rx="0" />
+<rect class="quick" x="345" y="201" width="0.42" height="10" rx="2" />
+<text x="625" y="212" class="ink" font-size="17" font-weight="400" text-anchor="end">238.8 kB</text>
+<text x="731" y="212" class="sub" font-size="17" font-weight="400" text-anchor="end">238.4 kB</text>
+<text x="842" y="212" class="sub" font-size="18" font-weight="700" text-anchor="end">+0.1%</text>
+<rect class="line" x="22" y="229" width="820.00" height="1" rx="0" />
+<text x="22" y="258" class="ink" font-size="17" font-weight="400" text-anchor="start">Cutouts</text>
+<rect class="line" x="195" y="251" width="300.00" height="2" rx="0" />
+<rect class="lib" x="344" y="242" width="2.00" height="20" rx="0" />
+<rect class="quick" x="337.568" y="247" width="7.43" height="10" rx="2" />
+<text x="625" y="258" class="ink" font-size="17" font-weight="400" text-anchor="end">1096.8 kB</text>
+<text x="731" y="258" class="sub" font-size="17" font-weight="400" text-anchor="end">1124.7 kB</text>
+<text x="842" y="258" class="sub" font-size="18" font-weight="700" text-anchor="end">−2.5%</text>
+<rect class="line" x="22" y="275" width="820.00" height="1" rx="0" />
+<text x="22" y="304" class="ink" font-size="17" font-weight="400" text-anchor="start">Icons</text>
+<rect class="line" x="195" y="297" width="300.00" height="2" rx="0" />
+<rect class="lib" x="344" y="288" width="2.00" height="20" rx="0" />
+<rect class="quick" x="345" y="293" width="16.25" height="10" rx="2" />
+<text x="625" y="304" class="ink" font-size="17" font-weight="400" text-anchor="end">28.0 kB</text>
+<text x="731" y="304" class="sub" font-size="17" font-weight="400" text-anchor="end">26.6 kB</text>
+<text x="842" y="304" class="sub" font-size="18" font-weight="700" text-anchor="end">+5.4%</text>
+<rect class="line" x="22" y="321" width="820.00" height="1" rx="0" />
+<text x="22" y="350" class="sub" font-size="15" font-weight="400" text-anchor="start">129 images   ·   Exact RGBA   ·   Apple M6   ·   1 thread</text>
+<text x="842" y="350" class="sub" font-size="15" font-weight="400" text-anchor="end">QuickWebP effort 1   ·   libwebp 1.6.0 method 4, q75</text>
+</svg>
