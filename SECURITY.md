@@ -1,18 +1,18 @@
 # Security
 
-QuickWebP is experimental. The decoders are tested with damaged files under sanitizers, but nobody has audited them. Use trusted still images. For untrusted uploads, isolate decoding in a low-privilege process and enforce input size, memory, CPU time, elapsed time and concurrency limits outside that process.
+The decoder has not had a security audit. For untrusted uploads, isolate decoding in a low-privilege process. Enforce file size, memory, CPU time, elapsed time and concurrency limits outside that process.
 
 ## Input and memory model
 
-Standard `WebP*` functions do not enforce the QuickWebP context limits. For bounded decoding, use a `qw_decoder` from `<webp/quickwebp.h>`. Its defaults are 32 million pixels, 256 MiB compressed input and 512 MiB workspace. Workspace includes active and cached decoder scratch storage. Encoders have no workspace cap. Budget separately for input, output, encoder memory and thread stacks. An RGBA output uses four bytes per pixel.
+QuickWebP contexts default to 32 million pixels, 256 MiB of compressed input and 512 MiB of decoder workspace. Budget separately for input, output (4 bytes per RGBA pixel) and encoder memory. Standard `WebP*` functions bypass these limits.
 
-- Set `qw_decoder_set_limits`, then call `qw_decoder_check` before allocating output, or use `qw_decoder_decode_alloc`, which does the same. Neither proves that the pixels are intact.
-- Python exposes `max_pixels` per decode and `max_input_bytes`, `max_workspace_bytes` and `cache_limit` on `Codec`.
-- Node.js and Bun accept `maxPixels`, `maxInputBytes`, `maxWorkspaceBytes` and `cacheLimit` on `Codec`.
-- Raising `--max-pixels` in the CLI can increase the decode workspace limit. Compressed WebP input stays capped at 256 MiB.
+- **C** — Use `qw_decoder_set_limits` and call `qw_decoder_check` before allocating output, or use `qw_decoder_decode_alloc`.
+- **Python** — Set `max_pixels` per decode and `max_input_bytes` and `max_workspace_bytes` on `Codec`.
+- **Node.js and Bun** — Set `maxPixels`, `maxInputBytes` and `maxWorkspaceBytes` on `Codec`.
+- **CLI** — Raising `--max-pixels` can increase the workspace limit. Compressed WebP input stays capped at 256 MiB.
 
-Use one context per caller. Keep input stable and output exclusive until a call returns. Discard output after a failed decode.
+Use one context per concurrent caller. Keep input stable, give the decoder exclusive access to output and discard partial output on failure.
 
 ## Report an issue
 
-Use **Security → Report a vulnerability** on GitHub if available, or contact the maintainer privately. If you need contact details, ask without posting the reproduction. Include the revision, operating system, CPU, build options and a minimal example stripped of private data.
+Use **Security → Report a vulnerability** on GitHub or contact the maintainer privately. Include the revision, operating system, CPU, build options and a minimal example without private data.

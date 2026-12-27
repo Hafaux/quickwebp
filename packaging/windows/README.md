@@ -8,9 +8,9 @@ Extract the complete ZIP. Use [trusted still images](../../SECURITY.md). Run the
 .\quickwebp.exe decode image.webp result.png
 ```
 
-The [CLI](../../cli/README.md) lists all formats.
+See [CLI options](../../cli/README.md). For Python 3.10+, keep `ssse3` and `avx2` beside `_qw_cpu.dll`.
 
-Python 3.10+ uses `_qw_cpu.dll` to select a compatible DLL from the root, `ssse3` or `avx2`. Keep the three folders together. The root executables use the baseline build. For C, include `<webp/encode.h>` or `<webp/decode.h>` from `include`, link `lib/libwebp.dll.a` with MinGW and deploy `bin/libwebp.dll`. The C DLL selects SIMD kernels at runtime. For MSVC applications, build with ClangCL.
+For MinGW, use the headers in `include`, link `lib/libwebp.dll.a` and deploy `bin/libwebp.dll`. For MSVC, build with ClangCL.
 
 ## Check the archive
 

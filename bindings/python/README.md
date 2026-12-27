@@ -1,14 +1,12 @@
 # QuickWebP for Python
 
-With Python 3.10+, a C11 compiler and CMake installed, run this from the repository root.
+Install from the repository root with Python 3.10+, CMake and a C11 compiler.
 
 ```sh
 python3 -m pip install . -Ccmake.define.QUICKWEBP_FETCH_SIMDE=ON
 ```
 
-The flag lets x86-64 builds fetch SIMDe. For an offline build, install the build dependencies and set `SIMDE_ROOT` instead.
-
-Use trusted still images.
+For offline x86-64 builds, set `SIMDE_ROOT` and omit the fetch flag.
 
 ```python
 from quickwebp import Codec
@@ -19,4 +17,6 @@ with Codec() as codec:
     assert codec.decode(data) == (2, 1, rgba)
 ```
 
-The default is lossy quality 75 with exact alpha. For photos, try `quality=85, effort=1`. Set `lossless=True` for exact RGBA. Reuse one codec per thread. `encode_into` and `decode_into` accept caller-owned buffers. Decoder limits exclude output and encoder workspace.
+For photos, try `quality=85, effort=1`. Use `lossless=True` for exact RGBA.
+Reuse one codec per thread. To reuse buffers, call `encode_into` and `decode_into`.
+If `encode_into` raises `OutputTooSmall`, the exception’s `required` attribute gives the size in bytes.

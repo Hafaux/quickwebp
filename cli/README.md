@@ -7,7 +7,7 @@ quickwebp decode image.webp output.png
 quickwebp info *.webp
 ```
 
-`info` reads headers and reports dimensions, format, alpha and size. It does not validate the compressed pixels. Container checks match the core API and bindings, which are stricter than the [libwebp interface](../docs/libwebp.md#what-to-expect) about RIFF sizes and trailing or malformed chunks.
+`info` reports dimensions, format, alpha and size from the header. It does not validate pixels.
 
 | Option | Meaning |
 | --- | --- |
@@ -31,6 +31,6 @@ Use `-` for stdin or stdout. Supply `--format` when decoding to stdout.
 quickwebp decode picture.webp - --format pam | quickwebp encode --lossless -e 1 - smaller.webp
 ```
 
-The tool holds the input in memory. Raising `--max-pixels` can also raise the allowed input size and decoder workspace. Use [trusted inputs](../SECURITY.md).
+The CLI reads the entire file into memory. See [decoder limits](../SECURITY.md#input-and-memory-model).
 
 Exit codes are 0 for success, 1 for a file error and 2 for invalid arguments. `info` continues after a bad file.

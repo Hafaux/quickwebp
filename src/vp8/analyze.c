@@ -3,7 +3,7 @@
 /* Reproduces the decisions of libwebp method 0 at its default settings, down to
  * its constants and rounding, so files look the same. tests/native/analyze.c
  * compares them with recorded answers of libwebp. The code is our own, but
- * was written with knowledge of libwebp. See docs/origins.md.
+ * was written with knowledge of libwebp.
  *
  * Every macroblock gets a chroma activity from 0 (flat) to 255. Four groups are
  * formed by clustering these values. Busy groups are quantized more coarsely

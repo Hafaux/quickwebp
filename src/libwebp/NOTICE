@@ -2,7 +2,7 @@ QuickWebP libwebp interface
 
 This library is a separate implementation on top of QuickWebP. It does not
 include source files of the libwebp encoder, decoder or utilities. It is not a
-clean-room implementation. docs/origins.md in the source tree has the history.
+clean-room implementation.
 
 The declarations in webp/encode.h, webp/decode.h and webp/types.h
 (names, types, constants, structure layouts and short inline functions)

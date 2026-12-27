@@ -1,32 +1,8 @@
-# Benchmark QuickWebP
+# QuickWebP vs. libwebp
 
-## Against libwebp
-
-Build [QuickWebP](../docs/build.md) and [libwebp 1.6.0](https://github.com/webmproject/libwebp/tree/v1.6.0)
-as shared libraries in Release mode. From the repository root, try the five
-[test images](../tests/libwebp/images/README.md) first. On Linux, replace
-`.dylib` with `.so` and add `-ldl` to the compiler command.
-
-```sh
-cc -O2 -Iinclude benchmarks/compare_libwebp.c -o build/compare_libwebp -lm
-build/compare_libwebp build/lib/libwebp.dylib /path/to/original/libwebp.dylib tests/libwebp/images/*.webp
-```
-
-For your own images, pass lossless WebP files in place of the test images.
-With a PNG-enabled CLI you can convert a file with
-`build/bin/quickwebp encode --lossless photo.png photo.webp`.
-
-## How to read the results
-
-[The benchmark](compare_libwebp.c) gives both encoders the same RGBA pixels
-and both decoders the same files encoded by libwebp. Each runs on one thread.
-The benchmark alternates which library goes first and sums the best of seven
-times for each image. Encoding time includes importing the pixels.
-
-The tables show **QuickWebP / libwebp** on an Apple M6. Size is the change
-in total bytes relative to libwebp. The same method number can imply different
-amounts of work. QuickWebP maps [methods 0–6](../docs/libwebp.md) to two
-lossy and three lossless effort levels.
+Tables show **QuickWebP 0.6.2 / libwebp 1.6.0** on Apple M6, one thread.
+Size is the change in total bytes. Positive values mean larger files.
+`q` is quality and `m` is [method](../docs/codec.md#libwebp-compatibility).
 
 ## 24 Kodak photos
 
@@ -69,10 +45,6 @@ The last three are from the [QOI benchmark suite](https://qoiformat.org/benchmar
 
 ## Lossless encoding time (ms)
 
-QuickWebP spends more time searching for repeated patterns in graphics than
-in photos. Method 4 skips the final search pass when the estimated savings
-are small. Method 6 runs the full search.
-
 | Images | m0 | Speedup | m4 | Speedup | m6 | Speedup | Size at m6 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | scikit-image | 12 / 190 | 16× | 46 / 991 | 21× | 1665 / 3698 | 2.2× | −1.6% |
@@ -80,17 +52,8 @@ are small. Method 6 runs the full search.
 | Web pages | 238 / 1193 | 5.0× | 664 / 12002 | 18× | 11435 / 14217 | 1.2× | −6.5% |
 | Icons | 31 / 159 | 5.0× | 204 / 1912 | 9.4× | 2317 / 9464 | 4.1× | −7.0% |
 
-At method 6 with quality 100, where libwebp searches longest, icons are 2.7% smaller and take 2.3 s instead of 28.8 s.
-
-Individual files can differ substantially from the totals. At method 4,
-eight of the 35 icons grew by more than 10%, with the largest increase at
-24%. One cutout grew by 13%.
-
-The [generated drawings](../tests/libwebp/efficiency.c) show a wider range.
-At method 0, a plain gradient was 80% smaller and a page of text was 91%
-larger. At method 4, a sprite sheet grew by 24%, a page of text by 32% and
-a radial gradient by 84%. Even at method 6 and quality 100, a dithered
-200-color image grew by 30% and a soft shadow by 19%.
+Totals can hide large differences. At method 4, eight of 35 icons grew by more
+than 10%, and a [generated gradient](../tests/libwebp/efficiency.c) grew by 84%.
 
 ## Lossy image quality at method 4
 
@@ -106,6 +69,17 @@ image set. SSIM is the mean of the per-image scores in dB from libwebp's
 | Web pages | 39.27 / 38.73 | 21.00 / 20.43 | 41.16 / 40.97 | 23.53 / 23.32 |
 | Icons | 40.81 / 39.86 | 21.42 / 20.68 | 43.47 / 42.92 | 24.11 / 23.84 |
 
-On the Kodak photos, QuickWebP scored slightly higher on PSNR and lower on
-SSIM at both quality settings. For images with soft alpha masks, also check
-file size. Some were up to 27% larger at method 4.
+## Reproduce the comparison
+
+Build [QuickWebP](../docs/build.md) and [libwebp 1.6.0](https://github.com/webmproject/libwebp/tree/v1.6.0)
+as Release shared libraries. On Linux, replace `.dylib` with `.so` and add `-ldl` when compiling.
+
+```sh
+cc -O2 -Iinclude benchmarks/compare_libwebp.c -o build/compare_libwebp -lm
+build/compare_libwebp build/lib/libwebp.dylib /path/to/original/libwebp.dylib tests/libwebp/images/*.webp
+```
+
+Replace the test files with your own lossless WebP images.
+Both encoders receive the same RGBA pixels. Both decoders read libwebp output.
+The [benchmark](compare_libwebp.c) alternates library order and sums the best of seven
+times per image, including pixel import for encoding.

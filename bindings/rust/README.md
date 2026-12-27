@@ -1,6 +1,6 @@
 # quickwebp-sys
 
-Rust bindings and safe buffer APIs for QuickWebP. The crate builds the C codec as an optimized static library with CMake. Use Rust 1.81+, CMake 3.21+ and Clang or GCC. Windows MSVC targets need ClangCL and the Windows SDK.
+Requires Rust 1.81+, CMake 3.21+ and Clang or GCC. MSVC targets need ClangCL and the Windows SDK.
 
 For a sibling checkout, add this to `Cargo.toml`.
 
@@ -39,10 +39,5 @@ default-features = false
 features = ["alloc", "lossy", "x86-dispatch"]
 ```
 
-For photos, try `EncodeOptions { quality: 85, effort: 1, ..Default::default() }`. The default is lossy quality 75 with effort 0. Only `lossless: true` guarantees exact RGB. Alpha is exact by default. `set_alpha_lut(Some(&table))` copies a 256-byte mapping and keeps it until reset with `None`.
-
-Default features are `alloc`, `decode`, `lossless`, `lossy`, `threads` and `x86-dispatch`. Enable at least one image format. Without `alloc`, use the raw C bindings and release native allocations with `qw_free`.
-
-Decoder limits exclude output and encoder workspace. Use trusted still images.
-
-See the [complete encoder](examples/encode.rs) for file input and error handling.
+Without `alloc`, use the raw bindings and free native allocations with `qw_free`.
+See [encode.rs](examples/encode.rs) for file input and error handling.

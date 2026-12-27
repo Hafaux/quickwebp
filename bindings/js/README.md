@@ -10,9 +10,9 @@ const webp = encode(pixels, 2, 1, { lossless: true });
 const { width, height, rgba } = decode(webp);
 ```
 
-Pass straight RGBA8 as a `Buffer`, `Uint8Array`, `Uint8ClampedArray` or `ArrayBuffer`. Lossy quality defaults to 75. `quality: 100` still uses lossy color. Set `lossless: true` to preserve all four channels. Use `effort: 0` for speed, `1` for smaller files or `2` for extra lossless compression. Alpha stays exact unless you set `alphaLevels` (2–256) or `alphaLut` (256 bytes).
-
-`encode()` and `decode().rgba` return plain `Uint8Array` values. Use `.slice()` for an independent copy or `.subarray()` for a shared view.
+Pass straight RGBA8 as a `Buffer`, `Uint8Array`, `Uint8ClampedArray` or `ArrayBuffer`.
+The default is lossy quality 75. Even quality 100 is lossy. Use `lossless: true` for exact RGBA.
+Set `effort` to 0 for speed, 1 for smaller files or 2 for extra lossless compression.
 
 ## Reuse buffers
 
@@ -34,7 +34,8 @@ try {
 
 `stride` is in bytes. Keep input and output separate. A short buffer raises a `RangeError` with `code === "ERR_QUICKWEBP_OUTPUT"` and `required` bytes. Discard output after a decoding failure.
 
-Calls are synchronous. For a server, run them in a worker and reuse one `Codec` per worker. Use `threads: 1` when parallelizing across images. Use [trusted still images](https://github.com/Hafaux/quickwebp/blob/v0.6.2/SECURITY.md). Default decoder limits are 32 million pixels, 256 MiB input and 512 MiB workspace. These limits exclude output and encoder memory.
+Calls are synchronous. On a server, reuse one `Codec` per worker with `threads: 1`.
+[Isolate decoding](https://github.com/Hafaux/quickwebp/blob/main/SECURITY.md) for user uploads.
 
 ## Build locally
 

@@ -1,6 +1,6 @@
 # Build release packages
 
-Use a clean checkout for each build. The source ZIP reads committed files from Git. Cargo, Python and native builds read the working tree.
+Build from a clean checkout. The source ZIP uses committed files only.
 
 ```sh
 python3 packaging/source.py --revision HEAD --out dist/QuickWebP-source.zip
@@ -8,17 +8,13 @@ cargo package --locked
 python3 -m build --sdist
 ```
 
-The ZIP includes the commit ID and SHA-256 checksums.
-
 ## Node.js and Bun
 
-Build each target from [bindings/js](../bindings/js/README.md) with the same installation prefix. Combine the `prebuilds` and `licenses` directories, then run `npm pack --ignore-scripts` in that prefix. Extract the archive and run `node bindings/js/test.cjs /path/to/package` and `bun bindings/js/test.cjs /path/to/package` on each supported target.
+Combine the [native builds](../bindings/js/README.md#build-locally) under one installation prefix, merging `prebuilds` and `licenses`. Run `npm pack --ignore-scripts` there and test the unpacked package on each target.
 
 ## Native archives
 
-See [the build guide](../docs/build.md) for compiler and SIMDe requirements. Use Python 3.12+, Ninja and CMake for the release helpers. The [PNG dependency builder](png_deps.py) verifies the upstream archives before building static libpng 1.6.59 and zlib 1.4. Only the CLI links those libraries.
-
-Use a clean Release install prefix. This example targets Apple Silicon on macOS 11 or later.
+Use Python 3.12+, Ninja and the [build dependencies](../docs/build.md). For macOS 11+ on Apple Silicon, run
 
 ```sh
 export MACOSX_DEPLOYMENT_TARGET=11.0
@@ -45,7 +41,7 @@ For Windows, see [the cross-build guide](windows/README.md#rebuild-from-source).
 
 ## Python packages
 
-Use Python with the `build` module in a clean checkout. The build backend and source allowlist are in [pyproject.toml](../pyproject.toml). Release is the default build type. On Apple Silicon, run
+Install Python’s `build` module. On Apple Silicon, run
 
 ```sh
 MACOSX_DEPLOYMENT_TARGET=11.0 python3 -m build --wheel -Ccmake.define.QUICKWEBP_CPU=apple-m1
@@ -59,11 +55,11 @@ python3 -m auditwheel show dist/*linux_x86_64.whl
 python3 -m auditwheel repair --plat manylinux_2_34_x86_64 dist/*linux_x86_64.whl
 ```
 
-To package Windows from another host, extract the complete ZIP for this revision first. Supply that directory to the packaging build.
+For Windows, extract the matching ZIP and pass its directory to the build.
 
 ```sh
 SKBUILD_WHEEL_TAGS=py3-none-win_amd64 python3 -m build --wheel \
   -Ccmake.define.QUICKWEBP_WINDOWS_BUNDLE="$PWD/QuickWebP-Windows-x64"
 ```
 
-Install each package in a clean environment and run [the installed-package checks](../tests/README.md).
+Install in a clean environment and [test the bindings](../tests/README.md#bindings).

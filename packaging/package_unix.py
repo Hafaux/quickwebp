@@ -82,7 +82,7 @@ def package(prefix: Path, png: Path, platform: str, dest: Path) -> Path:
             f"""# QuickWebP for {PLATFORMS[platform]}
 
 Extract the whole archive. Keep the directory layout and symbolic links intact.
-This experimental build is for [trusted images](SECURITY.md).
+For user uploads, [isolate the decoder](SECURITY.md).
 
 ## Command line
 
@@ -101,9 +101,7 @@ Point `CMAKE_PREFIX_PATH` at this directory and use
 See [the example](tests/consumer/main.c) and [headers](include/webp).
 Use a separate prefix to avoid overwriting a system libwebp.
 
-Python users can install the separate QuickWebP Python package.
-
-See the [codec guide](CODEC.md) for the full API.
+See the [C API guide](CODEC.md) for examples and compatibility notes.
 
 The [licenses and notices](share/doc/QuickWebP) accompany the binaries.
 """
