@@ -1,6 +1,6 @@
 # QuickWebP for Node.js and Bun
 
-Download [quickwebp-0.6.2.tgz](https://github.com/Hafaux/quickwebp/releases/download/v0.6.2/quickwebp-0.6.2.tgz). Install locally with `npm install ./quickwebp-0.6.2.tgz` or `bun add ./quickwebp-0.6.2.tgz`. The package includes TypeScript types and the native codec for Apple Silicon, Linux arm64 and x64 with glibc 2.34+, and Windows x64.
+[Build the native package](#build-locally), then install it from your app directory with `npm install /path/to/quickwebp/build-js/package` or `bun add /path/to/quickwebp/build-js/package`. TypeScript declarations are included.
 
 ```js
 import { encode, decode } from "quickwebp";
