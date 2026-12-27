@@ -43,6 +43,6 @@ Use `-` for stdin or stdout. Supply `--format` when decoding to stdout.
 quickwebp decode picture.webp - --format pam | quickwebp encode --lossless - smaller.webp
 ```
 
-The CLI reads the entire file into memory. See [decoder limits](../SECURITY.md#input-and-memory-model).
+The CLI reads the entire file into memory. For untrusted uploads, [isolate decoding](../SECURITY.md).
 
 Exit codes are 0 for success, 1 for a file error and 2 for invalid arguments. `info` continues after a bad file.

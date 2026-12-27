@@ -1,15 +1,23 @@
 # QuickWebP vs. libwebp
 
-The [README comparison](../README.md#quickwebp-vs-libwebp) covers 129 images on
-one Apple M6 thread. QuickWebP used effort 1 and libwebp 1.6.0 used method 4
-at quality 75. Timings exclude file I/O and use the median of three runs per image.
+The [README comparison](../README.md#quickwebp-vs-libwebp) uses QuickWebP’s
+automatic threading and libwebp’s `thread_level=1` for encoding and
+`use_threads=1` for decoding. Both libraries processed one image at a time.
 
-- **Lossy** · [Encoding speed](lossy-speed.svg) · [Decoding speed](lossy-decode.svg) · [File size](lossy-size.svg)
-- **Lossless** · [Encoding speed](lossless-speed.svg) · [File size](lossless-size.svg)
+The threaded and single-threaded comparisons used the same 129 images on an
+Apple M6. QuickWebP used effort 1 and libwebp 1.6.0 used method 4 at quality 75.
+We summed the median time of three runs per image, excluding file I/O.
 
 Both decoders read the same lossy files produced by libwebp and returned
 identical RGBA pixels. Both lossless encoders preserved every RGBA byte,
 including colors under zero alpha. We enabled libwebp’s `exact` option for that test.
+
+## Single-threaded results
+
+![On one thread, QuickWebP encoded lossy WebP 16× as fast as libwebp and decoded it 1.6× as fast. Lossless encoding was 26× as fast.](comparison.svg)
+
+- **Lossy** · [Encoding speed](lossy-speed.svg) · [Decoding speed](lossy-decode.svg) · [File size](lossy-size.svg)
+- **Lossless** · [Encoding speed](lossless-speed.svg) · [File size](lossless-size.svg)
 
 ## Release benchmarks
 

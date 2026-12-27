@@ -21,7 +21,7 @@ if (size) {
 
 ## Reusable contexts
 
-Include [`<webp/quickwebp.h>`](../include/webp/quickwebp.h) for thread control, reusable buffers and [decoder limits](../SECURITY.md#input-and-memory-model). Standard `WebP*` functions bypass these limits.
+Include [`<webp/quickwebp.h>`](../include/webp/quickwebp.h) for thread control, reusable buffers and decoder limits. Standard `WebP*` functions bypass these limits.
 
 - Use one encoder or decoder per concurrent caller. Set threads to 1 if you already process images in parallel. On macOS, use `spawn` for worker processes. After `fork()`, the codec runs single-threaded.
 - Use `qw_decoder_decode_alloc` for automatic allocation. For your own buffer, call `qw_decoder_check` first and discard the output if decoding fails.

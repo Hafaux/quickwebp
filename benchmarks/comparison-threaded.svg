@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="964" height="458" viewBox="0 0 964 458" role="img" aria-labelledby="title desc">
+<title id="title">Multithreaded QuickWebP vs. libwebp</title>
+<desc id="desc">
+QuickWebP 0.7.0 at effort 1 with automatic threads and libwebp 1.6.0 at method 4 with threading enabled. Quality 75. Bars show encoding speed in megapixels per second. Photos. Lossy encode 37.3×, decode 2.1×, size −1.4%. Lossless encode 205.6×, size −1.1%. Web pages. Lossy encode 55.5×, decode 2.0×, size +6.5%. Lossless encode 61.3×, size +3.3%. Game captures. Lossy encode 39.5×, decode 1.7×, size +4.6%. Lossless encode 69.2×, size +0.1%. Cutouts. Lossy encode 44.1×, decode 2.4×, size +1.6%. Lossless encode 158.2×, size −2.5%. Icons. Lossy encode 44.6×, decode 3.6×, size +3.5%. Lossless encode 17.3×, size +5.4%. All images. Lossy encode 46.6×, decode 2.2×, size +3.4%. Lossless encode 74.8×, size −0.8%.
+</desc>
+<style>
+  text {font-family:Arial,Helvetica,sans-serif;font-variant-numeric:tabular-nums}
+  .bg {fill:#fff} .ink {fill:#192333} .sub {fill:#526173} .line {fill:#dde4ed}
+  .gray {fill:#737f91} .blue {fill:#1762cb} .teal {fill:#087d80} .tint {fill:#f1f6fc}
+  @media (prefers-color-scheme:dark) {
+    .bg {fill:#0d1117} .ink {fill:#edf2f8} .sub {fill:#adbacb} .line {fill:#2b3643}
+    .gray {fill:#adb5c2} .blue {fill:#60a5ff} .teal {fill:#4ed2cc} .tint {fill:#182435}
+  }
+</style>
+<rect class="bg" x="0" y="0" width="964" height="458" rx="12"/>
+<rect class="tint" x="10" y="360" width="944" height="55" rx="7"/>
+<text x="177" y="36" class="blue" font-size="24" font-weight="700" text-anchor="start">Lossy</text>
+<rect class="blue" x="412" y="23" width="13" height="13" rx="2"/>
+<text x="431" y="35" class="ink" font-size="16" font-weight="400" text-anchor="start">QuickWebP</text>
+<rect class="gray" x="526" y="23" width="13" height="13" rx="2"/>
+<text x="545" y="35" class="ink" font-size="16" font-weight="400" text-anchor="start">libwebp</text>
+<rect class="blue" x="177" y="52" width="420" height="2" rx="0"/>
+<text x="177" y="86" class="sub" font-size="17" font-weight="400" text-anchor="start">0–2,500 MP/s</text>
+<text x="635" y="36" class="teal" font-size="24" font-weight="700" text-anchor="start">Lossless</text>
+<rect class="teal" x="758" y="23" width="13" height="13" rx="2"/>
+<text x="777" y="35" class="ink" font-size="16" font-weight="400" text-anchor="start">QuickWebP</text>
+<rect class="gray" x="872" y="23" width="13" height="13" rx="2"/>
+<text x="891" y="35" class="ink" font-size="16" font-weight="400" text-anchor="start">libwebp</text>
+<rect class="teal" x="635" y="52" width="308" height="2" rx="0"/>
+<text x="635" y="86" class="sub" font-size="17" font-weight="400" text-anchor="start">0–1,000 MP/s</text>
+<text x="21" y="86" class="sub" font-size="17" font-weight="400" text-anchor="start">Image type</text>
+<text x="419" y="86" class="sub" font-size="17" font-weight="400" text-anchor="end">Encode</text>
+<text x="505" y="86" class="sub" font-size="17" font-weight="400" text-anchor="end">Decode</text>
+<text x="597" y="86" class="sub" font-size="17" font-weight="400" text-anchor="end">File size</text>
+<text x="860" y="86" class="sub" font-size="17" font-weight="400" text-anchor="end">Encode</text>
+<text x="943" y="86" class="sub" font-size="17" font-weight="400" text-anchor="end">File size</text>
+<rect class="line" x="616" y="17" width="1" height="388" rx="0"/>
+<rect class="line" x="21" y="100" width="922" height="1" rx="0"/>
+<text x="21" y="132" class="ink" font-size="18" font-weight="400" text-anchor="start">Photos</text>
+<rect class="blue" x="177" y="114" width="58.283" height="10" rx="2"/>
+<rect class="gray" x="177" y="128" width="1.564" height="10" rx="0"/>
+<text x="419" y="132" class="blue" font-size="19" font-weight="700" text-anchor="end">37.3×</text>
+<rect class="teal" x="635" y="114" width="106.974" height="10" rx="2"/>
+<rect class="gray" x="635" y="128" width="0.52" height="10" rx="0"/>
+<text x="860" y="132" class="teal" font-size="19" font-weight="700" text-anchor="end">205.6×</text>
+<text x="505" y="132" class="ink" font-size="18" font-weight="400" text-anchor="end">2.1×</text>
+<text x="597" y="132" class="ink" font-size="18" font-weight="400" text-anchor="end">−1.4%</text>
+<text x="943" y="132" class="ink" font-size="18" font-weight="400" text-anchor="end">−1.1%</text>
+<rect class="line" x="21" y="152" width="922" height="1" rx="0"/>
+<text x="21" y="184" class="ink" font-size="18" font-weight="400" text-anchor="start">Web pages</text>
+<rect class="blue" x="177" y="166" width="153.476" height="10" rx="2"/>
+<rect class="gray" x="177" y="180" width="2.763" height="10" rx="0"/>
+<text x="419" y="184" class="blue" font-size="19" font-weight="700" text-anchor="end">55.5×</text>
+<rect class="teal" x="635" y="166" width="68.81" height="10" rx="2"/>
+<rect class="gray" x="635" y="180" width="1.122" height="10" rx="0"/>
+<text x="860" y="184" class="teal" font-size="19" font-weight="700" text-anchor="end">61.3×</text>
+<text x="505" y="184" class="ink" font-size="18" font-weight="400" text-anchor="end">2.0×</text>
+<text x="597" y="184" class="ink" font-size="18" font-weight="400" text-anchor="end">+6.5%</text>
+<text x="943" y="184" class="ink" font-size="18" font-weight="400" text-anchor="end">+3.3%</text>
+<rect class="line" x="21" y="204" width="922" height="1" rx="0"/>
+<text x="21" y="236" class="ink" font-size="18" font-weight="400" text-anchor="start">Game captures</text>
+<rect class="blue" x="177" y="218" width="90.459" height="10" rx="2"/>
+<rect class="gray" x="177" y="232" width="2.291" height="10" rx="0"/>
+<text x="419" y="236" class="blue" font-size="19" font-weight="700" text-anchor="end">39.5×</text>
+<rect class="teal" x="635" y="218" width="53.979" height="10" rx="2"/>
+<rect class="gray" x="635" y="232" width="0.78" height="10" rx="0"/>
+<text x="860" y="236" class="teal" font-size="19" font-weight="700" text-anchor="end">69.2×</text>
+<text x="505" y="236" class="ink" font-size="18" font-weight="400" text-anchor="end">1.7×</text>
+<text x="597" y="236" class="ink" font-size="18" font-weight="400" text-anchor="end">+4.6%</text>
+<text x="943" y="236" class="ink" font-size="18" font-weight="400" text-anchor="end">+0.1%</text>
+<rect class="line" x="21" y="256" width="922" height="1" rx="0"/>
+<text x="21" y="288" class="ink" font-size="18" font-weight="400" text-anchor="start">Cutouts</text>
+<rect class="blue" x="177" y="270" width="95.81" height="10" rx="2"/>
+<rect class="gray" x="177" y="284" width="2.173" height="10" rx="0"/>
+<text x="419" y="288" class="blue" font-size="19" font-weight="700" text-anchor="end">44.1×</text>
+<rect class="teal" x="635" y="270" width="150.792" height="10" rx="2"/>
+<rect class="gray" x="635" y="284" width="0.953" height="10" rx="0"/>
+<text x="860" y="288" class="teal" font-size="19" font-weight="700" text-anchor="end">158.2×</text>
+<text x="505" y="288" class="ink" font-size="18" font-weight="400" text-anchor="end">2.4×</text>
+<text x="597" y="288" class="ink" font-size="18" font-weight="400" text-anchor="end">+1.6%</text>
+<text x="943" y="288" class="ink" font-size="18" font-weight="400" text-anchor="end">−2.5%</text>
+<rect class="line" x="21" y="308" width="922" height="1" rx="0"/>
+<text x="21" y="340" class="ink" font-size="18" font-weight="400" text-anchor="start">Icons</text>
+<rect class="blue" x="177" y="322" width="46.769" height="10" rx="2"/>
+<rect class="gray" x="177" y="336" width="1.05" height="10" rx="0"/>
+<text x="419" y="340" class="blue" font-size="19" font-weight="700" text-anchor="end">44.6×</text>
+<rect class="teal" x="635" y="322" width="13.387" height="10" rx="2"/>
+<rect class="gray" x="635" y="336" width="0.774" height="10" rx="0"/>
+<text x="860" y="340" class="teal" font-size="19" font-weight="700" text-anchor="end">17.3×</text>
+<text x="505" y="340" class="ink" font-size="18" font-weight="400" text-anchor="end">3.6×</text>
+<text x="597" y="340" class="ink" font-size="18" font-weight="400" text-anchor="end">+3.5%</text>
+<text x="943" y="340" class="ink" font-size="18" font-weight="400" text-anchor="end">+5.4%</text>
+<text x="21" y="393" class="ink" font-size="18" font-weight="700" text-anchor="start">All images</text>
+<rect class="blue" x="177" y="375" width="104.172" height="10" rx="2"/>
+<rect class="gray" x="177" y="389" width="2.236" height="10" rx="0"/>
+<text x="419" y="393" class="blue" font-size="19" font-weight="700" text-anchor="end">46.6×</text>
+<rect class="teal" x="635" y="375" width="71.457" height="10" rx="2"/>
+<rect class="gray" x="635" y="389" width="0.955" height="10" rx="0"/>
+<text x="860" y="393" class="teal" font-size="19" font-weight="700" text-anchor="end">74.8×</text>
+<text x="505" y="393" class="ink" font-size="18" font-weight="700" text-anchor="end">2.2×</text>
+<text x="597" y="393" class="ink" font-size="18" font-weight="700" text-anchor="end">+3.4%</text>
+<text x="943" y="393" class="ink" font-size="18" font-weight="700" text-anchor="end">−0.8%</text>
+<text x="21" y="444" class="sub" font-size="16" font-weight="400" text-anchor="start">QuickWebP 0.7.0 (auto, effort 1)   ·   libwebp 1.6.0 (threaded, method 4)</text>
+<text x="943" y="444" class="sub" font-size="16" font-weight="400" text-anchor="end">129 images   ·   Apple M6   ·   Quality 75</text>
+</svg>

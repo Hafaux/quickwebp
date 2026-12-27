@@ -18,10 +18,10 @@ The downloads include PNG and JPEG support. For user uploads, [isolate the decod
 
 ## QuickWebP vs. libwebp
 
-![QuickWebP vs. libwebp across 129 images. Lossy encoding was 16× as fast with 3.4% larger files, and decoding was 1.6× as fast. Lossless encoding was 26× as fast with 0.8% smaller files.](benchmarks/comparison.svg)
+![With threading enabled across 129 images, QuickWebP encoded lossy WebP 46.6× as fast as libwebp and decoded it 2.2× as fast. Lossy files were 3.4% larger overall. Lossless encoding was 74.8× as fast with 0.8% smaller files.](benchmarks/comparison-threaded.svg)
 
-QuickWebP used effort 1 and libwebp used method 4. Both used quality 75 for
-lossy encoding. [See speeds, file sizes and test settings](benchmarks/README.md).
+QuickWebP used automatic threading and libwebp ran with threading enabled.
+[Single-threaded results and test settings](benchmarks/README.md)
 
 ## Documentation
 
