@@ -8,7 +8,7 @@ from threading import current_thread
 from typing import NamedTuple
 from weakref import finalize
 
-__version__ = "0.6.2"
+__version__ = "0.7.0"
 DEFAULT_EFFORT = 1
 DEFAULT_MAX_PIXELS = 32_000_000
 DEFAULT_MAX_INPUT_BYTES = 256 << 20

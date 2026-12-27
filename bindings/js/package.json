@@ -1,6 +1,6 @@
 {
   "name": "quickwebp",
-  "version": "0.6.2",
+  "version": "0.7.0",
   "description": "Native WebP encoding and decoding for Node.js and Bun",
   "license": "Apache-2.0",
   "repository": {
