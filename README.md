@@ -4,8 +4,8 @@ QuickWebP is a C11 encoder and decoder for still WebP images. It implements
 the [libwebp 1.6 codec API](docs/libwebp.md) and comes with a command-line
 tool and bindings for Node.js, Bun, Python and Rust.
 
-The decoder is experimental. Use it with [trusted images](SECURITY.md).
-For animation, keep using libwebp.
+Use QuickWebP with trusted still images. For user uploads, follow the
+[decoder isolation guidelines](SECURITY.md). For animation, use libwebp.
 
 [**Download 0.6.2**](https://github.com/Hafaux/quickwebp/releases/tag/v0.6.2) · [Build from source](docs/build.md) · [Benchmarks](benchmarks/README.md)
 
