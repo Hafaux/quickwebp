@@ -31,8 +31,8 @@ function expectShort(fn, size) {
 }
 
 for (const opts of [
-  { lossless: true }, { lossless: true, effort: 1 }, { lossless: true, effort: 2 },
-  { quality: 81 }, { quality: 81, effort: 1 }, { quality: 100 },
+  { lossless: true, effort: 0 }, { lossless: true, effort: 1 }, { lossless: true, effort: 2 },
+  { quality: 81, effort: 0 }, { quality: 81, effort: 1 }, { quality: 100 },
 ]) {
   const encoded = q.encode(pixels, w, h, opts);
   expectBytes(encoded);
@@ -66,8 +66,8 @@ for (const opts of [
 assert.deepEqual(input, original);
 
 const file = codec.encode(pixels.buffer, w, h, { lossless: true });
-assert.deepEqual(q.encode(pixels, w, h), q.encode(pixels, w, h, { lossless: false, quality: 75, effort: 0 }));
-assert.deepEqual(codec.encode(pixels, w, h, { lossless: true, quality: 100 }), file);
+assert.deepEqual(q.encode(pixels, w, h), q.encode(pixels, w, h, { lossless: false, quality: 75, effort: 1 }));
+assert.deepEqual(codec.encode(pixels, w, h, { lossless: true, quality: 100, effort: 1 }), file);
 assert.notDeepEqual(Buffer.from(q.decode(q.encode(pixels, w, h, { quality: 100 })).rgba), tight);
 const output = new ArrayBuffer(pixels.length);
 q.decodeInto(Uint8Array.from(file).buffer, output);
@@ -139,7 +139,9 @@ assert.throws(() => codec.encode(pixels, w, h), { code: "ERR_QUICKWEBP_CLOSED" }
   const result = q.decodeAnimation(encoded);
   assert.deepEqual(result, { width: w, height: h, loopCount: 7, bgcolor: 0xff102030,
     frames: frames.map(({ rgba, duration }) => ({ rgba: Uint8Array.from(rgba), duration })) });
-  const lossy = q.decodeAnimation(q.encodeAnimation(frames, w, h));
+  const animation = q.encodeAnimation(frames, w, h);
+  assert.deepEqual(animation, q.encodeAnimation(frames, w, h, { effort: 1 }));
+  const lossy = q.decodeAnimation(animation);
   assert.equal(lossy.frames.length, 3);
   assert.equal(lossy.frames[1].rgba[27], 0);
   assert.throws(() => q.decodeAnimation(encoded, { maxFrames: 2 }));

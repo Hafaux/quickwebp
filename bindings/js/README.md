@@ -12,7 +12,7 @@ const { width, height, rgba } = decode(webp);
 
 Pass straight RGBA8 as a `Buffer`, `Uint8Array`, `Uint8ClampedArray` or `ArrayBuffer`.
 The default is lossy quality 75. Even quality 100 is lossy. Use `lossless: true` for exact RGBA.
-`effort` accepts 0 (default), 1 or 2 (lossless only).
+`effort` accepts 0, 1 (default) or 2 (lossless only).
 
 ## Animation
 
@@ -37,7 +37,7 @@ const codec = new Codec({ threads: 1 });
 try {
   const output = new Uint8Array(4096);
   const pixels = new Uint8Array(64 * 64 * 4).fill(255);
-  const n = codec.encodeInto(pixels, 64, 64, output, { quality: 85, effort: 1 });
+  const n = codec.encodeInto(pixels, 64, 64, output, { quality: 85 });
   const image = output.subarray(0, n);
   const { width, height } = codec.info(image);
   codec.decodeInto(image, pixels, { stride: width * 4 });

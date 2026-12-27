@@ -59,7 +59,7 @@ pub struct qw_encode_options {
 pub const QW_ENCODE_OPTIONS_INIT: qw_encode_options = qw_encode_options {
     lossless: 0,
     quality: 75,
-    effort: 0,
+    effort: 1,
 };
 
 impl Default for qw_encode_options {
@@ -128,7 +128,7 @@ extern "C" {
     /// Copies a table of 256 bytes that maps lossy alpha. Null is exact.
     pub fn qw_encoder_set_alpha_lut(enc: *mut qw_encoder, table: *const u8) -> qw_status;
 
-    /// Encodes into a new buffer. Null options select lossy quality 75 and effort 0.
+    /// Encodes into a new buffer. Null options select lossy quality 75 and effort 1.
     pub fn qw_encoder_encode(
         enc: *mut qw_encoder,
         rgba: *const u8,

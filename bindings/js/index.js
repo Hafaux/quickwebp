@@ -4,6 +4,7 @@
 const target = `${process.platform}-${process.arch}`;
 const native = require(`./prebuilds/${target}/quickwebp.node`);
 
+const defaultEffort = 1;
 const codecOptions = new Set(["threads", "maxPixels", "maxInputBytes", "maxWorkspaceBytes", "cacheLimit"]);
 const encodeOptions = new Set(["lossless", "quality", "effort", "stride", "alphaLevels", "alphaLut"]);
 const animationLimits = new Set(["maxFrames", "maxTotalPixels"]);
@@ -25,7 +26,7 @@ function options(value, allowed) {
 
 function write(handle, rgba, width, height, output, settings) {
   const {
-    lossless = false, quality = 75, effort = 0, stride = width * 4, alphaLevels, alphaLut,
+    lossless = false, quality = 75, effort = defaultEffort, stride = width * 4, alphaLevels, alphaLut,
   } = options(settings, encodeOptions);
   if (alphaLevels === 0) throw new RangeError("alphaLevels must be between 2 and 256");
   return native.encode(handle, rgba, width, height, stride, lossless, quality,
@@ -54,7 +55,7 @@ class Codec {
 
   encodeAnimation(frames, width, height, settings) {
     const {
-      loopCount = 0, bgcolor = 0, lossless = false, quality = 75, effort = 0,
+      loopCount = 0, bgcolor = 0, lossless = false, quality = 75, effort = defaultEffort,
       keyInterval = 64, maxFrames = 10_000, maxTotalPixels = 256_000_000,
     } = options(settings, animationOptions);
     return native.encodeAnimation(this.#handle, frames, width, height, loopCount, bgcolor,

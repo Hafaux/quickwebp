@@ -189,10 +189,11 @@ class CliTest(unittest.TestCase):
         def encode(*args):
             return run("encode", *args, *sizes, stdin=data).stdout
 
-        self.assertEqual(encode(), encode("-q", 75, "-e", 0, "-t", 0))
+        self.assertEqual(encode(), encode("-q", 75, "-e", 1, "-t", 0))
         self.assertIn(b"VP8 ", encode("-q", 100))
         self.assertIn(b"VP8L", encode("-l"))
         lossless = run("encode", "-l", *sizes, stdin=data)
+        self.assertEqual(lossless.stdout, encode("-l", "-e", 1))
         self.assertEqual(lossless.stderr, b"")
         for flags in (("--lossless", "-q", 100), ("--quality=75", "-l")):
             result = run("encode", *flags, *sizes, stdin=data)
@@ -744,7 +745,9 @@ class CliTest(unittest.TestCase):
         first = self.write("first.rgba", a)
         second = self.write("second.rgba", b)
         args = ["animate", "-l", "-r", "19x17", "--loop", 3, "--duration"]
-        file = run(*args, "10,20,50", first, second, second, "-").stdout
+        inputs = (*args, "10,20,50", first, second, second, "-")
+        file = run(*inputs).stdout
+        self.assertEqual(file, run(*inputs, "-e1").stdout)
         summary = run("info", "-", stdin=file).stdout
         self.assertIn(b"3 frames, 80 ms, loop count 3", summary)
         self.assertIn(b"50 ms", summary)

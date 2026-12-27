@@ -4,7 +4,7 @@ Extract the complete ZIP. Use [trusted images](../../SECURITY.md). Run these com
 
 ```powershell
 .\bin\quickwebp.exe --version
-.\bin\quickwebp.exe encode -q 85 -e 1 picture.png image.webp
+.\bin\quickwebp.exe encode -q 85 picture.png image.webp
 .\bin\quickwebp.exe decode image.webp result.png
 ```
 

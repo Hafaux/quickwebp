@@ -28,6 +28,14 @@ class Buffers(unittest.TestCase):
                 inspect.signature(getattr(qw, name)), method.replace(parameters=params)
             )
 
+    def test_default_effort(self):
+        for lossless in (False, True):
+            expected = qw.encode(RGBA, W, H, lossless=lossless, effort=1)
+            self.assertEqual(self.codec.encode(RGBA, W, H, lossless=lossless), expected)
+            output = bytearray(len(expected))
+            self.codec.encode_into(RGBA, W, H, output, lossless=lossless)
+            self.assertEqual(output, expected)
+
     def test_one_shot(self):
         image = memoryview(RGBA).cast("B", [H, W, 4])
         for encode in (qw.encode, self.codec.encode):
@@ -66,7 +74,7 @@ class Buffers(unittest.TestCase):
         self.assertEqual(qw.decode_animation(data), result)
         self.assertEqual(
             qw.encode_animation(
-                frames, W, H, lossless=True, loop_count=7, bgcolor=0xFF223344
+                frames, W, H, lossless=True, effort=1, loop_count=7, bgcolor=0xFF223344
             ),
             data,
         )

@@ -21,7 +21,7 @@ For batches, create the output directory first. Duplicate output names stop the 
 | Option | Meaning |
 | --- | --- |
 | `-l`, `--lossless` | Preserve all RGBA bytes, including RGB under zero alpha |
-| `-e`, `--effort` | 0 (default), 1 or 2 (lossless only) |
+| `-e`, `--effort` | 0, 1 (default) or 2 (lossless only) |
 | `-q`, `--quality` | Lossy color quality 0–100, default 75. Even 100 stays lossy without `--lossless` |
 | `-r`, `--raw WxH` | Read exactly `4 × W × H` bytes of straight RGBA |
 | `-o`, `--format` | Decode to `png`, `pam`, `ppm` or `rgba`. Defaults to the output extension |
@@ -40,7 +40,7 @@ Encode accepts 8-bit binary PAM, PPM and PGM, raw RGBA, PNG and 8-bit grayscale 
 Use `-` for stdin or stdout. Supply `--format` when decoding to stdout.
 
 ```sh
-quickwebp decode picture.webp - --format pam | quickwebp encode --lossless -e 1 - smaller.webp
+quickwebp decode picture.webp - --format pam | quickwebp encode --lossless - smaller.webp
 ```
 
 The CLI reads the entire file into memory. See [decoder limits](../SECURITY.md#input-and-memory-model).

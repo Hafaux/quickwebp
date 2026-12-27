@@ -176,7 +176,7 @@ static void test_output(void)
 int main(void)
 {
     qw_encode_options options = QW_ENCODE_OPTIONS_INIT;
-    CHECK(!options.lossless && options.quality == 75 && !options.effort);
+    CHECK(!options.lossless && options.quality == 75 && options.effort == 1);
     test_uncached();
     test_reuse();
     test_budget();

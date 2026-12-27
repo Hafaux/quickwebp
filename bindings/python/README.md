@@ -25,7 +25,7 @@ To view decoded pixels as an array, use `np.frombuffer(pixels, np.uint8).reshape
 
 Animation frames are pairs of packed RGBA and duration in milliseconds. The result also includes `width`, `height`, `loop_count` and `bgcolor`. Use `max_frames` and `max_total_pixels` to limit the result.
 
-For photos, try `quality=85, effort=1`. Use `lossless=True` for exact RGBA.
+For photos, try `quality=85`. Effort defaults to 1. Use `lossless=True` for exact RGBA.
 For repeated calls, reuse one `qw.Codec()` per thread. To reuse buffers, call `encode_into` and `decode_into`.
 `qw.WebPError` is a `ValueError` with the native status in `code`.
 If `encode_into` raises `OutputTooSmall`, the exception’s `required` attribute gives the size in bytes.

@@ -103,7 +103,7 @@ static void print_help(void) {
 #ifndef QUICKWEBP_NO_LOSSY
       "  -q, --quality N       lossy color quality, 0 to 100 (default %d)\n"
 #endif
-      "  -e, --effort N        0 (default), 1"
+      "  -e, --effort N        0, 1 (default)"
 #ifndef QUICKWEBP_NO_LOSSLESS
       ", 2 lossless only"
 #endif

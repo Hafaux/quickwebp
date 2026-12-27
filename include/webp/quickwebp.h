@@ -40,7 +40,7 @@ typedef struct qw_encode_options {
   int effort;   /* 0 or 1 for lossy. Lossless also accepts 2. */
 } qw_encode_options;
 
-#define QW_ENCODE_OPTIONS_INIT { 0, 75, 0 }
+#define QW_ENCODE_OPTIONS_INIT { 0, 75, 1 }
 
 /* Operations and setters are synchronous. Use one handle per concurrent
  * caller. Free handles with their respective free functions and allocated

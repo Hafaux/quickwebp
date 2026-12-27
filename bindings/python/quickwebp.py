@@ -9,6 +9,7 @@ from typing import NamedTuple
 from weakref import finalize
 
 __version__ = "0.6.2"
+DEFAULT_EFFORT = 1
 DEFAULT_MAX_PIXELS = 32_000_000
 DEFAULT_MAX_INPUT_BYTES = 256 << 20
 DEFAULT_MAX_WORKSPACE_BYTES = 512 << 20
@@ -332,7 +333,7 @@ class Codec:
         *,
         lossless: bool = False,
         quality: int = 75,
-        effort: int = 0,
+        effort: int = DEFAULT_EFFORT,
         alpha_lut=None,
         alpha_levels=None,
     ) -> bytes:
@@ -342,7 +343,7 @@ class Codec:
         Keep the source unchanged until this call returns.
 
         Quality controls lossy color from 0 to 100. Set lossless=True to
-        preserve every RGBA byte. Effort accepts 0 or 1, plus 2 for lossless.
+        preserve every RGBA byte. Effort defaults to 1. Use 0 or 1, plus 2 for lossless.
         Map lossy alpha for this call with a 256-byte alpha_lut or with
         alpha_levels from 2 to 256. Both options apply even at quality 100.
         """
@@ -378,7 +379,7 @@ class Codec:
         *,
         lossless: bool = False,
         quality: int = 75,
-        effort: int = 0,
+        effort: int = DEFAULT_EFFORT,
         alpha_lut=None,
         alpha_levels=None,
     ) -> int:
@@ -523,7 +524,7 @@ class Codec:
         *,
         lossless=False,
         quality=75,
-        effort=0,
+        effort=DEFAULT_EFFORT,
         loop_count=0,
         bgcolor=0,
         key_interval=64,
@@ -611,7 +612,7 @@ def encode(
     *,
     lossless: bool = False,
     quality: int = 75,
-    effort: int = 0,
+    effort: int = DEFAULT_EFFORT,
     alpha_lut=None,
     alpha_levels=None,
 ) -> bytes:
@@ -642,7 +643,7 @@ def encode_animation(
     *,
     lossless=False,
     quality=75,
-    effort=0,
+    effort=DEFAULT_EFFORT,
     loop_count=0,
     bgcolor=0,
     key_interval=64,

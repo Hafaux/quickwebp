@@ -11,7 +11,7 @@ pub struct EncodeOptions {
     pub lossless: bool,
     /// Lossy color quality from 0 to 100. Ignored for lossless output.
     pub quality: u8,
-    /// 0 or 1 for lossy. Lossless also accepts 2.
+    /// 0 or 1 (default) for lossy. Lossless also accepts 2.
     pub effort: u8,
 }
 
@@ -20,7 +20,7 @@ impl Default for EncodeOptions {
         Self {
             lossless: false,
             quality: QW_ENCODE_OPTIONS_INIT.quality as u8,
-            effort: 0,
+            effort: QW_ENCODE_OPTIONS_INIT.effort as u8,
         }
     }
 }

@@ -69,6 +69,7 @@ fn invalid_input_preserves_output() {
 fn one_shot_encode() {
     let rgba = [16, 77, 42, 0, 98, 74, 30, 255];
     let opts = EncodeOptions::default();
+    assert_eq!(opts.effort, 1);
     let mut expected = Vec::new();
     Encoder::new()
         .unwrap()
