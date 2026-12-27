@@ -17,7 +17,7 @@ extern "C" {
 #define QW_DEFAULT_MAX_PIXELS ((size_t)32000000)
 #define QW_DEFAULT_MAX_INPUT_BYTES ((size_t)256 * 1024 * 1024)
 #define QW_DEFAULT_MAX_WORKSPACE_BYTES ((size_t)512 * 1024 * 1024)
-#define QW_DEFAULT_CACHE_LIMIT ((size_t)256 * 1024 * 1024)
+#define QW_DEFAULT_CACHE_LIMIT ((size_t)64 * 1024 * 1024)
 
 typedef enum qw_status {
   QW_OK = 0,
@@ -37,7 +37,7 @@ typedef struct qw_decoder qw_decoder;
 typedef struct qw_encode_options {
   int lossless; /* 1 preserves all RGBA bytes, even RGB under zero alpha. */
   int quality;  /* Lossy color quality, 0 to 100. Even 100 is lossy. */
-  int effort;   /* 0 fast, 1 extra compression, 2 deeper lossless search only. */
+  int effort;   /* 0 or 1 for lossy. Lossless also accepts 2. */
 } qw_encode_options;
 
 #define QW_ENCODE_OPTIONS_INIT { 0, 75, 0 }

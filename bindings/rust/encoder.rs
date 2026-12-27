@@ -11,7 +11,7 @@ pub struct EncodeOptions {
     pub lossless: bool,
     /// Lossy color quality from 0 to 100. Ignored for lossless output.
     pub quality: u8,
-    /// 0 is fastest, 1 spends more time compressing. Lossless also accepts 2.
+    /// 0 or 1 for lossy. Lossless also accepts 2.
     pub effort: u8,
 }
 

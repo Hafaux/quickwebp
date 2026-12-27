@@ -12,7 +12,7 @@ const { width, height, rgba } = decode(webp);
 
 Pass straight RGBA8 as a `Buffer`, `Uint8Array`, `Uint8ClampedArray` or `ArrayBuffer`.
 The default is lossy quality 75. Even quality 100 is lossy. Use `lossless: true` for exact RGBA.
-Set `effort` to 0 for speed, 1 for smaller files or 2 for extra lossless compression.
+`effort` accepts 0 (default), 1 or 2 (lossless only).
 
 ## Reuse buffers
 

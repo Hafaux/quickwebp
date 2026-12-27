@@ -9,23 +9,11 @@ endif()
 get_filename_component(root "../.." ABSOLUTE)
 install(FILES quickwebp.py DESTINATION .)
 
-# An LLVM-MinGW release build supplies the DLLs for all three x86 levels.
-# Keep this path explicit so a source build never picks up stale binaries.
-set(QUICKWEBP_WINDOWS_BUNDLE "" CACHE PATH "Extracted Windows x64 release directory")
 if(QUICKWEBP_WINDOWS_BUNDLE)
-  if(NOT "$ENV{SKBUILD_WHEEL_TAGS}" STREQUAL "py3-none-win_amd64" AND NOT WIN32)
-    message(FATAL_ERROR "Set SKBUILD_WHEEL_TAGS=py3-none-win_amd64 when packaging Windows binaries")
-  endif()
-  foreach(folder . ssse3 avx2)
-    install(FILES "${QUICKWEBP_WINDOWS_BUNDLE}/${folder}/quickwebp.dll"
-            DESTINATION "_quickwebp/${folder}")
-  endforeach()
-  install(FILES "${QUICKWEBP_WINDOWS_BUNDLE}/_qw_cpu.dll" DESTINATION _quickwebp)
-  file(GLOB licenses "${QUICKWEBP_WINDOWS_BUNDLE}/SIMDe-LICENSE.txt"
-                     "${QUICKWEBP_WINDOWS_BUNDLE}/LLVM-LICENSE.txt"
-                     "${QUICKWEBP_WINDOWS_BUNDLE}/COPYING*")
-  install(FILES ${licenses} DESTINATION _quickwebp/licenses)
-  return()
+  message(FATAL_ERROR "Build the wheel directly with packaging/windows/llvm-mingw.cmake instead of a release ZIP")
+endif()
+if("$ENV{SKBUILD_WHEEL_TAGS}" MATCHES "win_amd64" AND NOT WIN32)
+  message(FATAL_ERROR "A Windows wheel requires a Windows toolchain")
 endif()
 
 set(BUILD_SHARED_LIBS ON)
@@ -58,4 +46,9 @@ if(simde)
   else()
     message(FATAL_ERROR "Use a SIMDE_ROOT checkout with a COPYING file when building a Python package")
   endif()
+endif()
+if(MINGW AND DEFINED ENV{MINGW_ROOT})
+  file(TO_CMAKE_PATH "$ENV{MINGW_ROOT}" mingw)
+  file(GLOB notices "${mingw}/x86_64-w64-mingw32/share/mingw32/COPYING*")
+  install(FILES "${mingw}/LICENSE.TXT" ${notices} DESTINATION _quickwebp/licenses)
 endif()

@@ -55,11 +55,12 @@ python3 -m auditwheel show dist/*linux_x86_64.whl
 python3 -m auditwheel repair --plat manylinux_2_34_x86_64 dist/*linux_x86_64.whl
 ```
 
-For Windows, extract the matching ZIP and pass its directory to the build.
+To cross-compile the Windows wheel, set `MINGW_ROOT` and `SIMDE_ROOT` as in the
+[Windows guide](windows/README.md#rebuild-from-source).
 
 ```sh
 SKBUILD_WHEEL_TAGS=py3-none-win_amd64 python3 -m build --wheel \
-  -Ccmake.define.QUICKWEBP_WINDOWS_BUNDLE="$PWD/QuickWebP-Windows-x64"
+  -Ccmake.define.CMAKE_TOOLCHAIN_FILE="$PWD/packaging/windows/llvm-mingw.cmake"
 ```
 
 Install in a clean environment and [test the bindings](../tests/README.md#bindings).

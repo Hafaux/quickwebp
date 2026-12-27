@@ -25,7 +25,7 @@ foreach(_variant "x86-64-v2 ssse3" "x86-64-v3 avx2")
       COMPONENT runtime NAMELINK_COMPONENT development)
   endif()
 endforeach()
-# The same probe as the Windows package, for loaders that use full paths.
+# Python loads by absolute path, bypassing the glibc library search.
 add_library(quickwebp_cpu MODULE "${QuickWebP_SOURCE_DIR}/src/platform/x86/probe.c")
 target_compile_options(quickwebp_cpu PRIVATE -march=x86-64)
 set_target_properties(quickwebp_cpu PROPERTIES PREFIX "" OUTPUT_NAME _qw_cpu)

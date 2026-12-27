@@ -9,7 +9,6 @@ ROOT = Path(__file__).resolve().parents[1]
 def write_guides(root: Path, *, windows: bool) -> None:
     destinations = {
         "quickwebp.h": "include/webp/quickwebp.h",
-        "embedding.c": "embedding.c" if windows else "tests/native/embedding.c",
         "SECURITY.md": "SECURITY.md",
         "codec.md": "CODEC.md",
     }

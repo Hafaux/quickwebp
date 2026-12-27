@@ -11,7 +11,7 @@ __version__ = "0.6.2"
 DEFAULT_MAX_PIXELS = 32_000_000
 DEFAULT_MAX_INPUT_BYTES = 256 << 20
 DEFAULT_MAX_WORKSPACE_BYTES = 512 << 20
-DEFAULT_CACHE_LIMIT = 256 << 20
+DEFAULT_CACHE_LIMIT = 64 << 20
 
 
 _ROOT = Path(__file__).resolve().parent
@@ -34,8 +34,7 @@ def _library_path():
         raise OSError("QuickWebP supports macOS, Linux and Windows x64")
     if C.sizeof(C.c_void_p) != 8:
         raise OSError("QuickWebP needs 64-bit x86 Python on Windows")
-    root = bundled if (bundled / "quickwebp.dll").is_file() else _ROOT
-    return _select_x86(root, "quickwebp.dll", "_qw_cpu.dll", "avx2", "ssse3")
+    return bundled / "quickwebp.dll"
 
 
 def _select_x86(root, name, probe, avx2, ssse3):
@@ -299,8 +298,7 @@ class Codec:
         Keep the source unchanged until this call returns.
 
         Quality controls lossy color from 0 to 100. Set lossless=True to
-        preserve every RGBA byte. Effort 0 is fastest, 1 spends more time
-        compressing and 2 enables extra search for lossless images.
+        preserve every RGBA byte. Effort accepts 0 or 1, plus 2 for lossless.
         Map lossy alpha for this call with a 256-byte alpha_lut or with
         alpha_levels from 2 to 256. Both options apply even at quality 100.
         """

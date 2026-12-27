@@ -190,7 +190,12 @@ class CliTest(unittest.TestCase):
         self.assertEqual(encode(), encode("-q", 75, "-e", 0, "-t", 0))
         self.assertIn(b"VP8 ", encode("-q", 100))
         self.assertIn(b"VP8L", encode("-l"))
-        self.assertEqual(encode("-l"), encode("--lossless", "-q", 100))
+        lossless = run("encode", "-l", *sizes, stdin=data)
+        self.assertEqual(lossless.stderr, b"")
+        for flags in (("--lossless", "-q", 100), ("--quality=75", "-l")):
+            result = run("encode", *flags, *sizes, stdin=data)
+            self.assertEqual(result.stdout, lossless.stdout)
+            self.assertIn(b"--quality is ignored with --lossless", result.stderr)
         for effort in LOSSY:
             self.assertEqual(encode("-e", effort), encode("-e", effort, "-q", 75))
             self.assertNotEqual(encode("-e", effort), encode("-e", effort, "-q", 76))

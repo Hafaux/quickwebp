@@ -47,7 +47,7 @@ typedef struct {
   uint64_t max_pixels;
   int raw_width, raw_height; /* 0 unless the input is raw RGBA */
   Format format;
-  int force, verbose, help;
+  int force, verbose, help, quality_set;
   char** files; /* the arguments that are not options, moved to the front */
   int file_count;
 } Options;
@@ -87,7 +87,7 @@ static void print_help(void) {
 #ifndef QUICKWEBP_NO_LOSSY
       "  -q, --quality N       lossy color quality, 0 to 100 (default %d)\n"
 #endif
-      "  -e, --effort N        0 fastest (default), 1 smaller files"
+      "  -e, --effort N        0 (default), 1"
 #ifndef QUICKWEBP_NO_LOSSLESS
       ", 2 lossless only"
 #endif
@@ -140,6 +140,7 @@ static int set_option(Options* options, char letter, const char* value) {
       if (!parse_number(value, length, 100, &number))
         return log_error("--quality must be a whole number from 0 to 100");
       options->encoding.quality = (int)number;
+      options->quality_set = 1;
       return 1;
     case 'r':
       if (!parse_size(value, &options->raw_width, &options->raw_height))
@@ -222,6 +223,8 @@ static int check_options(Options* options) {
     if (options->encoding.lossless)
       return log_error("lossless support disabled in this build");
 #endif
+    if (options->encoding.lossless && options->quality_set)
+      log_note("--quality is ignored with --lossless");
     if (!options->encoding.lossless && options->encoding.effort > 1)
       return log_error("--effort 2 requires --lossless");
     return 1;

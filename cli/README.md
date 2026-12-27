@@ -12,7 +12,7 @@ quickwebp info *.webp
 | Option | Meaning |
 | --- | --- |
 | `-l`, `--lossless` | Preserve all RGBA bytes, including RGB under zero alpha |
-| `-e`, `--effort` | 0 fastest (default), 1 more compression, 2 extra lossless search |
+| `-e`, `--effort` | 0 (default), 1 or 2 (lossless only) |
 | `-q`, `--quality` | Lossy color quality 0–100, default 75. Even 100 stays lossy without `--lossless` |
 | `-r`, `--raw WxH` | Read exactly `4 × W × H` bytes of straight RGBA |
 | `-o`, `--format` | Decode to `png`, `pam`, `ppm` or `rgba`. Defaults to the output extension |

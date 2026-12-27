@@ -48,6 +48,7 @@ if(_family STREQUAL "x86" AND NOT QUICKWEBP_CPU AND NOT QUICKWEBP_X86_HWCAPS)
 endif()
 option(QUICKWEBP_X86_DISPATCH
   "Include SSE2, SSE4.1 and AVX2 pixel kernels in a single x86-64 library" ${_dispatch_default})
+mark_as_advanced(QUICKWEBP_X86_DISPATCH QUICKWEBP_X86_HWCAPS QUICKWEBP_SIMDE_PORTABLE)
 if(QUICKWEBP_X86_DISPATCH AND
     (NOT _family STREQUAL "x86" OR QUICKWEBP_CPU OR QUICKWEBP_X86_HWCAPS))
   message(FATAL_ERROR "Use runtime dispatch with a baseline x86-64 build. Disable QUICKWEBP_X86_DISPATCH for a fixed CPU or glibc-hwcaps.")

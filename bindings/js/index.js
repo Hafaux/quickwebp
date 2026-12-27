@@ -34,7 +34,7 @@ class Codec {
   constructor(settings) {
     const {
       threads = 0, maxPixels = 32_000_000, maxInputBytes = 256 << 20,
-      maxWorkspaceBytes = 512 << 20, cacheLimit = 256 << 20,
+      maxWorkspaceBytes = 512 << 20, cacheLimit = 64 << 20,
     } = options(settings, codecOptions);
     this.#handle = native.create(threads, maxPixels, maxInputBytes, maxWorkspaceBytes, cacheLimit);
   }

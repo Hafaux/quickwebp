@@ -12,7 +12,6 @@ from guides import ROOT, write_guides
 
 PLATFORMS = {
     "Mac-arm64": "Apple Silicon, M1 instruction set, macOS 11 or later",
-    "Mac-M6": "Apple M6, macOS 27.2 or later",
     "Linux-arm64": "Linux AArch64, glibc 2.34 or later",
     "Linux-x64": "Linux x86-64, glibc 2.34 or later",
 }
@@ -36,13 +35,18 @@ def package(prefix: Path, png: Path, platform: str, dest: Path) -> Path:
         "share/doc/QuickWebP/NOTICE",
         "share/doc/QuickWebP/LICENSE",
     ]
+    if (prefix / "include/webp/mux.h").is_file():
+        expected.append("include/webp/mux_types.h")
+        for name in ("mux", "demux"):
+            expected.extend(
+                [
+                    f"include/webp/{name}.h",
+                    f"lib/libwebp{name}.{suffix}",
+                    f"lib/pkgconfig/libwebp{name}.pc",
+                ]
+            )
     if platform == "Linux-x64":
         expected.append("share/doc/QuickWebP/SIMDe-LICENSE.txt")
-        if (prefix / "lib/_qw_cpu.so").is_file():
-            expected.append("lib/_qw_cpu.so")
-            for level in ("v2", "v3"):
-                expected.append(f"lib/glibc-hwcaps/x86-64-{level}/libwebp.so")
-
     dest.mkdir(parents=True, exist_ok=True)
     name = f"QuickWebP-{platform}"
     target = dest / f"{name}.tar.gz"
@@ -69,14 +73,7 @@ def package(prefix: Path, png: Path, platform: str, dest: Path) -> Path:
             shutil.copyfile(
                 png / "licenses" / notice, root / "share/doc/QuickWebP" / notice
             )
-        for file in (
-            "SECURITY.md",
-            "tests/consumer/main.c",
-            "tests/native/embedding.c",
-            "cli/tests/check_cli.py",
-        ):
-            (root / file).parent.mkdir(exist_ok=True, parents=True)
-            shutil.copyfile(ROOT / file, root / file)
+        shutil.copyfile(ROOT / "SECURITY.md", root / "SECURITY.md")
         write_guides(root, windows=False)
         (root / "README.md").write_text(
             f"""# QuickWebP for {PLATFORMS[platform]}
@@ -98,7 +95,7 @@ See [command options](CLI.md) for formats, quality, effort and limits.
 
 Point `CMAKE_PREFIX_PATH` at this directory and use
 `find_package(WebP CONFIG REQUIRED)`. Link `WebP::webp`.
-See [the example](tests/consumer/main.c) and [headers](include/webp).
+The [public headers](include/webp) are included.
 Use a separate prefix to avoid overwriting a system libwebp.
 
 See the [C API guide](CODEC.md) for examples and compatibility notes.

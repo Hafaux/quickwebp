@@ -27,7 +27,7 @@ pub const QW_LOSSY_MAX_DIMENSION: c_int = 16383;
 pub const QW_DEFAULT_MAX_PIXELS: usize = 32_000_000;
 pub const QW_DEFAULT_MAX_INPUT_BYTES: usize = 256 << 20;
 pub const QW_DEFAULT_MAX_WORKSPACE_BYTES: usize = 512 << 20;
-pub const QW_DEFAULT_CACHE_LIMIT: usize = 256 << 20;
+pub const QW_DEFAULT_CACHE_LIMIT: usize = 64 << 20;
 
 /// Result of a call. [`qw_status_str`] describes each value.
 pub type qw_status = c_int;
