@@ -5,8 +5,9 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <webp/quickwebp.h>
 
-/* Functions that can fail return 1 on success. On failure they return 0
+/* Unless noted, functions that can fail return 1 on success. On failure they return 0
  * after printing one message to stderr. */
 
 #if defined(__GNUC__)
@@ -35,11 +36,25 @@ typedef struct {
   int width, height;
 } Image;
 
+const char* describe(qw_status status);
+int is_webp(const Buffer* file);
+int run_info(char** files, int count, int json);
+
+/* paths.c */
+typedef enum { UNKNOWN_INPUT, IMAGE_INPUT, WEBP_INPUT } InputKind;
+InputKind input_kind(const char* path);
+char* output_name(const char* input, const char* directory, const char* suffix);
+int unique_outputs(char** outputs, size_t count);
+
+typedef enum { CREATE_ONLY, REPLACE, REPLACE_GENERATED, CREATE_IMAGE } WriteMode;
+int is_directory(const char* path);
+
 /* files.c: "-" stands for stdin or stdout. */
-int read_input(const char* path, size_t limit, Buffer* out);
+/* NULL on success, otherwise a short error code for info --json. */
+const char* read_input(const char* path, size_t limit, Buffer* out);
 /* Writes `head`, then `body`. Existing files are only replaced with `force`,
- * and then only once all the bytes are on disk. */
-int write_output(const char* path, int force, const void* head,
+ * using a temporary file for regular output paths. */
+int write_output(const char* path, WriteMode force, const void* head,
                  size_t head_size, const void* body, size_t body_size);
 
 /* images.c */
@@ -60,7 +75,13 @@ typedef enum { FORMAT_NONE, FORMAT_PNG, FORMAT_PAM, FORMAT_PPM, FORMAT_RGBA } Fo
 /* FORMAT_NONE if the name is not known. */
 Format format_from_name(const char* name);
 /* PPM output overwrites the pixels of `image`. */
-int write_image(const char* path, int force, Format format, Image* image);
+int write_image(const char* path, WriteMode force, Format format, Image* image);
+
+/* jpeg.c */
+int jpeg_available(void);
+int is_jpeg(const Buffer* file);
+int read_jpeg(const char* path, const Buffer* file, uint64_t max_pixels,
+              Image* image);
 
 /* png.c */
 int png_available(void);

@@ -7,6 +7,8 @@
 #include <stdio.h>
 #include <string.h>
 #include <webp/decode.h>
+#include <webp/demux.h>
+#include <webp/mux.h>
 #include <webp/encode.h>
 #include <webp/quickwebp.h>
 
@@ -148,6 +150,66 @@ static int step(int variant, Record *r) {
   }
   WebPIDelete(d);
   return !status;
+}
+
+static int animation(int variant, Record *r) {
+  WebPData data = {0};
+  int ok = 0;
+  if (!variant) {
+    qw_anim_encoder *encoder = NULL;
+    qw_animation *player = NULL;
+    const qw_encode_options options = {1, 75, 0};
+    uint8_t *output = NULL;
+    size_t size;
+    ok = !qw_anim_encoder_new(W, H, 3, 0, NULL, &encoder) &&
+         !qw_anim_encoder_set_chunk(encoder, "EXIF", (const uint8_t *)"abc", 3) &&
+         !qw_anim_encoder_add(encoder, images[SHAPES], 4 * W, 10, &options) &&
+         !qw_anim_encoder_add(encoder, images[SOFT_ALPHA], 4 * W, 20, &options) &&
+         !qw_anim_encoder_assemble(encoder, &output, &size) &&
+         !qw_animation_open(output, size, NULL, &player);
+    for (int i = 0; ok && i < 2; i++) {
+      const uint8_t *pixels;
+      ok = !qw_animation_next(player, &pixels, NULL);
+      if (ok) record(r, pixels, 4 * W * H);
+    }
+    qw_animation_free(player);
+    qw_free(output);
+    qw_anim_encoder_free(encoder);
+  } else {
+    WebPAnimEncoder *encoder = WebPAnimEncoderNew(W, H, NULL);
+    WebPPicture pic;
+    WebPConfig config;
+    assert(WebPPictureInit(&pic) && WebPConfigInit(&config));
+    pic.width = W;
+    pic.height = H;
+    pic.use_argb = 1;
+    config.lossless = variant == 1;
+    ok = encoder && WebPPictureImportRGBA(&pic, images[SHAPES], 4 * W) &&
+         WebPAnimEncoderAdd(encoder, &pic, 0, &config) &&
+         WebPPictureImportRGBA(&pic, images[SOFT_ALPHA], 4 * W) &&
+         WebPAnimEncoderAdd(encoder, &pic, 10, &config) &&
+         WebPAnimEncoderAdd(encoder, NULL, 30, NULL) &&
+         WebPAnimEncoderAssemble(encoder, &data);
+    WebPPictureFree(&pic);
+    WebPAnimEncoderDelete(encoder);
+    WebPMux *mux = ok ? WebPMuxCreate(&data, 1) : NULL;
+    WebPDataClear(&data);
+    WebPData tag = {(const uint8_t *)"abc", 3};
+    ok = mux && WebPMuxSetChunk(mux, "EXIF", &tag, 1) == WEBP_MUX_OK &&
+         WebPMuxAssemble(mux, &data) == WEBP_MUX_OK;
+    WebPMuxDelete(mux);
+    WebPAnimDecoder *decoder = ok ? WebPAnimDecoderNew(&data, NULL) : NULL;
+    ok = decoder != NULL;
+    for (int i = 0; ok && i < 2; i++) {
+      uint8_t *pixels;
+      int timestamp;
+      ok = WebPAnimDecoderGetNext(decoder, &pixels, &timestamp);
+      if (ok) record(r, pixels, 4 * W * H);
+    }
+    WebPAnimDecoderDelete(decoder);
+    WebPDataClear(&data);
+  }
+  return ok;
 }
 
 static int picture(int variant, Record *r) {
@@ -309,6 +371,7 @@ int main(void) {
   sweep("encode", encode, 24);
   sweep("decode", decode, 18);
   sweep("incremental", step, 3);
+  sweep("animation", animation, 3);
   sweep("picture", picture, 4);
   for (size_t size = 12; size <= 60; size += 2) {
     damaged_giant(files[0].mem + 20, size, 0, 1);

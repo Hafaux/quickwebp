@@ -6,6 +6,10 @@ const native = require(`./prebuilds/${target}/quickwebp.node`);
 
 const codecOptions = new Set(["threads", "maxPixels", "maxInputBytes", "maxWorkspaceBytes", "cacheLimit"]);
 const encodeOptions = new Set(["lossless", "quality", "effort", "stride", "alphaLevels", "alphaLut"]);
+const animationLimits = new Set(["maxFrames", "maxTotalPixels"]);
+const animationOptions = new Set([
+  ...animationLimits, "loopCount", "bgcolor", "keyInterval", "quality", "lossless", "effort",
+]);
 const decodeOptions = new Set(["stride"]);
 
 function options(value, allowed) {
@@ -48,6 +52,20 @@ class Codec {
     return write(this.#handle, rgba, width, height, output, settings);
   }
 
+  encodeAnimation(frames, width, height, settings) {
+    const {
+      loopCount = 0, bgcolor = 0, lossless = false, quality = 75, effort = 0,
+      keyInterval = 64, maxFrames = 10_000, maxTotalPixels = 256_000_000,
+    } = options(settings, animationOptions);
+    return native.encodeAnimation(this.#handle, frames, width, height, loopCount, bgcolor,
+      lossless, quality, effort, keyInterval, maxFrames, maxTotalPixels);
+  }
+
+  decodeAnimation(data, settings) {
+    const { maxFrames = 10_000, maxTotalPixels = 256_000_000 } = options(settings, animationLimits);
+    return native.decodeAnimation(this.#handle, data, maxFrames, maxTotalPixels);
+  }
+
   info(data) {
     return native.decode(this.#handle, data, 0, undefined, undefined);
   }
@@ -74,3 +92,5 @@ exports.encodeInto = once.encodeInto.bind(once);
 exports.info = once.info.bind(once);
 exports.decode = once.decode.bind(once);
 exports.decodeInto = once.decodeInto.bind(once);
+exports.encodeAnimation = once.encodeAnimation.bind(once);
+exports.decodeAnimation = once.decodeAnimation.bind(once);

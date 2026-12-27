@@ -17,7 +17,7 @@ tests/all.sh fuzz     # Runs libFuzzer in Docker
 
 To compare with a local libwebp on Unix, configure CMake with
 `-DWEBP_COMPAT_REFERENCE_HEADERS=/path/to/libwebp-1.6.0/src` and
-`-DWEBP_COMPAT_REFERENCE=/path/to/libwebp.so`.
+`-DWEBP_COMPAT_REFERENCE=/path/to/libwebp.so`. Build libwebpmux and libwebpdemux in the same directory to compare frame metadata, timestamps and pixels in both directions.
 
 To review changes in compression or quality, compare
 `webp_efficiency tests/libwebp/images --print` with the [baselines](libwebp/efficiency.inc).

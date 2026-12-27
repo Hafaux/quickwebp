@@ -26,6 +26,7 @@ build="$PWD/.work/build-$platform"
 python3 packaging/png_deps.py --prefix "$png"
 cmake -S . -B "$build" -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_BUILD_TYPE=Release \
   -DQUICKWEBP_CPU="$cpu" -DQUICKWEBP_CLI_PNG=ON \
+  -DQUICKWEBP_CLI_JPEG=ON -Dlibjpeg-turbo_DIR="$png/lib/cmake/libjpeg-turbo" \
   -DPNG_PNG_INCLUDE_DIR="$png/include" -DPNG_LIBRARY="$png/lib/libpng16.a" \
   -DZLIB_INCLUDE_DIR="$png/include" -DZLIB_LIBRARY="$png/lib/libz.a" \
   -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_INSTALL_PREFIX="$prefix"
@@ -35,7 +36,7 @@ cmake --install "$build"
 python3 packaging/package_unix.py --prefix "$prefix" --png-root "$png" --platform "$platform"
 ```
 
-For Linux, omit the deployment target. Set `platform=Linux-arm64` and `cpu=generic` on Arm. On x86-64 set `platform=Linux-x64`, leave `cpu` empty and set `SIMDE_ROOT`. The default build selects SSE2, SSE4.1 or AVX2 at runtime in one library. Build against the oldest glibc you intend to support.
+Install NASM for x86-64 JPEG SIMD. For Linux, omit the deployment target. Set `platform=Linux-arm64` and `cpu=generic` on Arm. On x86-64 set `platform=Linux-x64`, leave `cpu` empty and set `SIMDE_ROOT`. The default build selects SSE2, SSE4.1 or AVX2 at runtime in one library. Build against the oldest glibc you intend to support.
 
 For Windows, see [the cross-build guide](windows/README.md#rebuild-from-source).
 

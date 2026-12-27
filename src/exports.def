@@ -30,3 +30,20 @@ EXPORTS
     qw_release_image
     qw_session_encoder
     qw_set_limits
+    qw_animation_open
+    qw_animation_free
+    qw_animation_info
+    qw_animation_frame
+    qw_animation_chunk
+    qw_animation_extract
+    qw_animation_set_threads
+    qw_animation_next
+    qw_animation_reset
+    qw_anim_encoder_new
+    qw_anim_encoder_free
+    qw_anim_encoder_set_threads
+    qw_anim_encoder_set_key_interval
+    qw_anim_encoder_set_chunk
+    qw_anim_encoder_add
+    qw_anim_encoder_push
+    qw_anim_encoder_assemble

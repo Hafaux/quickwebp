@@ -4,7 +4,8 @@ This library is a separate implementation on top of QuickWebP. It does not
 include source files of the libwebp encoder, decoder or utilities. It is not a
 clean-room implementation.
 
-The declarations in webp/encode.h, webp/decode.h and webp/types.h
+The declarations in webp/encode.h, webp/decode.h, webp/types.h, webp/mux.h,
+webp/mux_types.h and webp/demux.h
 (names, types, constants, structure layouts and short inline functions)
 reproduce the interface
 of libwebp 1.6.0, so that existing programs compile and link unchanged. Their

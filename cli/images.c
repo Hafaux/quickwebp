@@ -6,7 +6,6 @@
 #include <string.h>
 
 #include "cli.h"
-#include <webp/quickwebp.h>
 
 int parse_number(const char* text, size_t length, uint64_t max,
                  uint64_t* value) {
@@ -211,7 +210,7 @@ Format format_from_name(const char* name) {
   return FORMAT_NONE;
 }
 
-int write_image(const char* path, int force, Format format, Image* image) {
+int write_image(const char* path, WriteMode force, Format format, Image* image) {
   const size_t pixels = (size_t)image->width * (size_t)image->height;
   char header[128];
   int length = 0;

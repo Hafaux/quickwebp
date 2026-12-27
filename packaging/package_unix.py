@@ -68,7 +68,7 @@ def package(prefix: Path, png: Path, platform: str, dest: Path) -> Path:
                 (folder / path.name).symlink_to(link)
                 path = path.with_name(link.name)
             shutil.copy2(path, folder / path.name)
-        for dependency in ("libpng", "zlib"):
+        for dependency in ("libpng", "zlib", "libjpeg-turbo"):
             notice = dependency + "-LICENSE.txt"
             shutil.copyfile(
                 png / "licenses" / notice, root / "share/doc/QuickWebP" / notice

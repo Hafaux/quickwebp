@@ -43,6 +43,8 @@ def build(root, build_dir, png):
             "-DCMAKE_INSTALL_LIBDIR=lib",
             "-DQUICKWEBP_BUILD_TESTS=OFF",
             "-DQUICKWEBP_CLI_PNG=ON",
+            "-DQUICKWEBP_CLI_JPEG=ON",
+            f"-Dlibjpeg-turbo_DIR={png / 'lib/cmake/libjpeg-turbo'}",
             f"-DPNG_PNG_INCLUDE_DIR={png / 'include'}",
             f"-DPNG_LIBRARY={png / 'lib/libpng16.a'}",
             f"-DZLIB_INCLUDE_DIR={png / 'include'}",
@@ -59,7 +61,7 @@ def build(root, build_dir, png):
     shutil.copyfile(mingw / "LICENSE.TXT", docs / "LLVM-LICENSE.txt")
     for path in (mingw / "x86_64-w64-mingw32/share/mingw32").glob("COPYING*"):
         shutil.copyfile(path, docs / path.name)
-    for name in ("libpng-LICENSE.txt", "zlib-LICENSE.txt"):
+    for name in ("libpng-LICENSE.txt", "zlib-LICENSE.txt", "libjpeg-turbo-LICENSE.txt"):
         shutil.copyfile(png / "licenses" / name, docs / name)
     (docs / "SECURITY.md").replace(root / "SECURITY.md")
     write_guides(root, windows=True)
@@ -69,7 +71,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dest", type=Path, default=PROJECT / ".work/windows/release")
     parser.add_argument(
-        "--png-root", type=Path, required=True, help="PNG prefix from png_deps.py"
+        "--png-root",
+        type=Path,
+        required=True,
+        help="CLI dependency prefix from png_deps.py",
     )
     opts = parser.parse_args()
     if not os.environ.get("MINGW_ROOT"):

@@ -26,6 +26,11 @@ if(CMAKE_CXX_COMPILER)
 endif()
 
 if(BUILD_SHARED_LIBS AND CMAKE_NM AND NOT WIN32)
+  foreach(name mux demux)
+    add_test(NAME webp${name}_symbols COMMAND "${CMAKE_COMMAND}" "-DLIBRARY=$<TARGET_FILE:webp${name}>"
+      "-DNM=${CMAKE_NM}" "-DAPPLE=${APPLE}" "-DSYMBOLS=${QuickWebP_SOURCE_DIR}/src/animation/${name}.txt"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/compare.cmake")
+  endforeach()
   add_test(NAME webp_symbols COMMAND "${CMAKE_COMMAND}" "-DLIBRARY=$<TARGET_FILE:webp>"
     "-DNM=${CMAKE_NM}" "-DAPPLE=${APPLE}" "-DSYMBOLS=${_webp_dir}/symbols.txt"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/compare.cmake")
@@ -77,7 +82,8 @@ if(NOT MSVC)
   # The library's sources with other names for malloc and free.
   file(STRINGS "${QuickWebP_SOURCE_DIR}/src/sources.txt" _sources)
   list(TRANSFORM _sources PREPEND "${QuickWebP_SOURCE_DIR}/")
-  file(GLOB _interface CONFIGURE_DEPENDS "${_webp_dir}/*.c")
+  file(GLOB _interface CONFIGURE_DEPENDS "${_webp_dir}/*.c"
+    "${QuickWebP_SOURCE_DIR}/src/animation/*.c")
   add_executable(webp_allocations allocations.c ${_sources} ${_interface} ${_codec_platform})
   target_link_libraries(webp_allocations PRIVATE quickwebp_codec_flags $<$<BOOL:${UNIX}>:m>)
   target_compile_options(webp_allocations PRIVATE -UNDEBUG -Wno-unused-function
@@ -91,4 +97,32 @@ if(APPLE AND NOT QUICKWEBP_NO_THREADS)
   target_compile_options(webp_fork PRIVATE -UNDEBUG)
   add_test(NAME webp_fork COMMAND webp_fork)
   set_tests_properties(webp_fork PROPERTIES TIMEOUT 30)
+endif()
+
+add_executable(webp_animation animation.c)
+target_compile_options(webp_animation PRIVATE -UNDEBUG)
+target_compile_definitions(webp_animation PRIVATE QUICKWEBP_NATIVE=1)
+target_link_libraries(webp_animation PRIVATE webpmux webpdemux)
+add_test(NAME webp_animation COMMAND webp_animation)
+if(WEBP_COMPAT_REFERENCE_HEADERS)
+  add_executable(webp_animation_headers animation.c)
+  target_include_directories(webp_animation_headers BEFORE PRIVATE "${WEBP_COMPAT_REFERENCE_HEADERS}")
+  target_compile_options(webp_animation_headers PRIVATE -UNDEBUG)
+  target_link_libraries(webp_animation_headers PRIVATE webpmux webpdemux)
+  add_test(NAME webp_animation_headers COMMAND webp_animation_headers)
+  if(UNIX AND WEBP_COMPAT_REFERENCE)
+    get_filename_component(_refdir "${WEBP_COMPAT_REFERENCE}" DIRECTORY)
+    find_library(_refmux webpmux PATHS "${_refdir}" NO_DEFAULT_PATH NO_CACHE)
+    find_library(_refdemux webpdemux PATHS "${_refdir}" NO_DEFAULT_PATH NO_CACHE)
+    if(_refmux AND _refdemux)
+      add_executable(animation_reference animation.c)
+      target_include_directories(animation_reference PRIVATE "${WEBP_COMPAT_REFERENCE_HEADERS}")
+      target_compile_options(animation_reference PRIVATE -UNDEBUG)
+      target_link_libraries(animation_reference PRIVATE "${_refmux}" "${_refdemux}" "${WEBP_COMPAT_REFERENCE}")
+      set_target_properties(animation_reference PROPERTIES BUILD_RPATH "${_refdir}")
+      add_test(NAME compare_animation COMMAND "${CMAKE_COMMAND}"
+        "-Down=$<TARGET_FILE:webp_animation>" "-Dref=$<TARGET_FILE:animation_reference>"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/animation.cmake")
+    endif()
+  endif()
 endif()

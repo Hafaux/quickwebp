@@ -79,6 +79,8 @@ fn c_type(rust: &str) -> String {
         "c_char" => "char",
         "c_void" => "void",
         "u8" => "uint8_t",
+        "u32" => "uint32_t",
+        "u64" => "uint64_t",
         ty => ty,
     };
     let prefix = if pointers.contains(&"*const") {

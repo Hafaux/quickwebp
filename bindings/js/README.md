@@ -14,6 +14,20 @@ Pass straight RGBA8 as a `Buffer`, `Uint8Array`, `Uint8ClampedArray` or `ArrayBu
 The default is lossy quality 75. Even quality 100 is lossy. Use `lossless: true` for exact RGBA.
 `effort` accepts 0 (default), 1 or 2 (lossless only).
 
+## Animation
+
+```js
+import { encodeAnimation, decodeAnimation } from "quickwebp";
+
+const clip = encodeAnimation([
+  { rgba: new Uint8Array([255, 0, 0, 255]), duration: 80 },
+  { rgba: new Uint8Array([0, 0, 255, 0]), duration: 120 },
+], 1, 1, { lossless: true, loopCount: 3 });
+const { frames, loopCount, bgcolor } = decodeAnimation(clip);
+```
+
+Frames hold full canvases and durations in milliseconds. Use `maxFrames` and `maxTotalPixels` to limit the result. Both functions are also available on `Codec`.
+
 ## Reuse buffers
 
 ```js
@@ -36,6 +50,23 @@ try {
 
 Calls are synchronous. On a server, reuse one `Codec` per worker with `threads: 1`.
 [Isolate decoding](https://github.com/Hafaux/quickwebp/blob/main/SECURITY.md) for user uploads.
+
+For example, send one image at a time to a Node worker running `encode.mjs`.
+
+```js
+import { parentPort } from "node:worker_threads";
+import { Codec } from "quickwebp";
+
+const codec = new Codec({ threads: 1 });
+parentPort.on("message", ({ rgba, width, height, options }) => {
+  try {
+    parentPort.postMessage({ webp: codec.encode(rgba, width, height, options) });
+  } catch (error) {
+    parentPort.postMessage({ error: error.message, code: error.code });
+  }
+});
+parentPort.on("close", () => codec.close());
+```
 
 ## Build locally
 

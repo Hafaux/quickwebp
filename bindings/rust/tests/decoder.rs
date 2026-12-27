@@ -124,3 +124,15 @@ fn a_damaged_file_does_not_reserve_its_claimed_size() {
     assert!(dec.decode_into(&file, &mut rgba).is_err());
     assert_eq!(rgba.capacity(), 0);
 }
+
+#[test]
+fn one_shot_decode() {
+    let (_, bytes) = sample();
+    let mut expected = Vec::new();
+    Decoder::new()
+        .unwrap()
+        .decode_into(&bytes, &mut expected)
+        .unwrap();
+    assert_eq!(decode(&bytes).unwrap(), (W, H, expected));
+    assert!(decode(b"bad").is_err());
+}

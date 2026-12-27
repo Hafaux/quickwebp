@@ -1,6 +1,7 @@
 """Check the buffer contract, options and decoder limits without image files."""
 
 import array
+import inspect
 import tracemalloc
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -18,6 +19,72 @@ class Buffers(unittest.TestCase):
         self.codec = qw.Codec()
         self.addCleanup(self.codec.close)
         self.data = self.codec.encode(RGBA, W, H, lossless=True)
+
+    def test_one_shot_signatures(self):
+        for name in ("encode", "decode", "encode_animation", "decode_animation"):
+            method = inspect.signature(getattr(qw.Codec, name))
+            params = list(method.parameters.values())[1:]
+            self.assertEqual(
+                inspect.signature(getattr(qw, name)), method.replace(parameters=params)
+            )
+
+    def test_one_shot(self):
+        image = memoryview(RGBA).cast("B", [H, W, 4])
+        for encode in (qw.encode, self.codec.encode):
+            self.assertEqual(encode(image, lossless=True), self.data)
+            self.assertEqual(encode(RGBA, W, H, lossless=True), self.data)
+            with self.assertRaises(TypeError):
+                encode(RGBA, W)
+            for bad in (
+                RGBA,
+                image[::2],
+                memoryview(RGBA).cast("b", [H, W, 4]),
+                memoryview(bytes(6)).cast("B", [1, 2, 3]),
+            ):
+                with self.assertRaises(ValueError):
+                    encode(bad)
+        with ThreadPoolExecutor(2) as pool:
+            self.assertEqual(
+                list(pool.map(qw.decode, [self.data] * 4)), [(W, H, RGBA)] * 4
+            )
+        with self.assertRaises(qw.WebPError) as error:
+            qw.decode(b"invalid")
+        self.assertEqual(error.exception.code, 3)
+        with self.assertRaises(qw.WebPError) as error:
+            qw.decode(self.data, max_pixels=N - 1)
+        self.assertEqual(error.exception.code, 5)
+
+    def test_animation(self):
+        changed = bytearray(RGBA)
+        changed[41:44] = b"\x80\x01\x00"
+        frames = [(RGBA, 0), (changed, 21), (changed, 131)]
+        data = self.codec.encode_animation(
+            iter(frames), W, H, lossless=True, loop_count=7, bgcolor=0xFF223344
+        )
+        result = self.codec.decode_animation(memoryview(data))
+        self.assertEqual(result, (W, H, 7, 0xFF223344, frames))
+        self.assertEqual(qw.decode_animation(data), result)
+        self.assertEqual(
+            qw.encode_animation(
+                frames, W, H, lossless=True, loop_count=7, bgcolor=0xFF223344
+            ),
+            data,
+        )
+        lossy = self.codec.decode_animation(self.codec.encode_animation(frames, W, H))
+        for (rgba, duration), (original, ms) in zip(lossy.frames, frames, strict=True):
+            self.assertEqual((rgba[3::4], duration), (original[3::4], ms))
+        for settings in (
+            dict(max_frames=2),
+            dict(max_total_pixels=3 * N - 1),
+            dict(max_pixels=N - 1),
+        ):
+            with self.assertRaises(ValueError):
+                self.codec.decode_animation(data, **settings)
+        for bad in ([], [(RGBA, -1)], [(RGBA, 1 << 24)], [(RGBA[:-1], 1)]):
+            with self.assertRaises(ValueError):
+                self.codec.encode_animation(bad, W, H)
+        with self.assertRaises(ValueError):
+            self.codec.decode_animation(data[:-1])
 
     def test_encode_into(self):
         for lossless, effort in SETTINGS:
@@ -174,8 +241,9 @@ class Buffers(unittest.TestCase):
         file = bytes.fromhex("5249464614000000574542505650384c080000002f87d3e104ffffff")
         tracemalloc.start()
         try:
-            with self.assertRaisesRegex(ValueError, "Decoding failed"):
+            with self.assertRaises(qw.WebPError) as error:
                 self.codec.decode(file)
+            self.assertEqual(error.exception.code, 3)
             self.assertLess(tracemalloc.get_traced_memory()[1], 1 << 20)
         finally:
             tracemalloc.stop()
@@ -202,10 +270,13 @@ class Buffers(unittest.TestCase):
         with qw.Codec(max_workspace_bytes=1) as c:
             for lossless, effort in SETTINGS:
                 data = c.encode(RGBA, W, H, lossless=lossless, effort=effort)
-                with self.assertRaisesRegex(ValueError, "resource limits"):
-                    c.decode(data)
-                with self.assertRaisesRegex(ValueError, "resource limits"):
-                    c.decode_into(data, bytearray(len(RGBA)))
+                for method, args in [
+                    (c.decode, ()),
+                    (c.decode_into, (bytearray(len(RGBA)),)),
+                ]:
+                    with self.assertRaises(qw.WebPError) as error:
+                        method(data, *args)
+                    self.assertEqual(error.exception.code, 5)
 
     def test_alpha_under_tight_budgets(self):
         # The optional VP8 lookup table and parallel ring can each fit by

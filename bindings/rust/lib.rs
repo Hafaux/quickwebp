@@ -220,7 +220,7 @@ extern crate alloc;
 #[cfg(feature = "alloc")]
 mod encoder;
 #[cfg(feature = "alloc")]
-pub use encoder::{EncodeOptions, Encoder};
+pub use encoder::{encode, EncodeOptions, Encoder};
 #[cfg(feature = "alloc")]
 mod error;
 #[cfg(feature = "alloc")]
@@ -228,4 +228,147 @@ pub use error::WebpError;
 #[cfg(all(feature = "alloc", feature = "decode"))]
 mod decoder;
 #[cfg(all(feature = "alloc", feature = "decode"))]
-pub use decoder::Decoder;
+pub use decoder::{decode, Decoder};
+
+pub const QW_DEFAULT_MAX_FRAMES: usize = 10000;
+pub const QW_DEFAULT_MAX_TOTAL_PIXELS: usize = 256_000_000;
+
+#[repr(C)]
+pub struct qw_animation {
+    _data: [u8; 0],
+    _marker: PhantomData<(*mut u8, PhantomPinned)>,
+}
+#[repr(C)]
+pub struct qw_anim_encoder {
+    _data: [u8; 0],
+    _marker: PhantomData<(*mut u8, PhantomPinned)>,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct qw_anim_limits {
+    pub pixels: usize,
+    pub input_bytes: usize,
+    pub workspace_bytes: usize,
+    pub frames: usize,
+    pub total_pixels: usize,
+}
+pub const QW_ANIM_LIMITS_INIT: qw_anim_limits = qw_anim_limits {
+    pixels: QW_DEFAULT_MAX_PIXELS,
+    input_bytes: QW_DEFAULT_MAX_INPUT_BYTES,
+    workspace_bytes: QW_DEFAULT_MAX_WORKSPACE_BYTES,
+    frames: QW_DEFAULT_MAX_FRAMES,
+    total_pixels: QW_DEFAULT_MAX_TOTAL_PIXELS,
+};
+impl Default for qw_anim_limits {
+    fn default() -> Self {
+        QW_ANIM_LIMITS_INIT
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct qw_anim_info {
+    pub width: c_int,
+    pub height: c_int,
+    pub loop_count: c_int,
+    pub bgcolor: u32,
+    pub frame_count: usize,
+    pub duration_ms: u64,
+    pub animated: c_int,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct qw_anim_frame {
+    pub x: c_int,
+    pub y: c_int,
+    pub width: c_int,
+    pub height: c_int,
+    pub duration_ms: c_int,
+    pub dispose: c_int,
+    pub replace: c_int,
+    pub lossless: c_int,
+    pub has_alpha: c_int,
+    pub fragment: *const u8,
+    pub size: usize,
+}
+
+extern "C" {
+    pub fn qw_animation_open(
+        data: *const u8,
+        size: usize,
+        limits: *const qw_anim_limits,
+        out: *mut *mut qw_animation,
+    ) -> qw_status;
+    pub fn qw_animation_free(a: *mut qw_animation);
+    pub fn qw_animation_info(a: *const qw_animation) -> *const qw_anim_info;
+    pub fn qw_animation_frame(a: *const qw_animation, index: usize) -> *const qw_anim_frame;
+    pub fn qw_animation_chunk(
+        a: *const qw_animation,
+        tag: *const c_char,
+        size: *mut usize,
+    ) -> *const u8;
+    pub fn qw_animation_extract(
+        a: *const qw_animation,
+        index: usize,
+        out: *mut *mut u8,
+        size: *mut usize,
+    ) -> qw_status;
+    #[cfg(feature = "decode")]
+    pub fn qw_animation_set_threads(a: *mut qw_animation, threads: c_int) -> qw_status;
+    #[cfg(feature = "decode")]
+    pub fn qw_animation_next(
+        a: *mut qw_animation,
+        rgba: *mut *const u8,
+        end_ms: *mut u64,
+    ) -> qw_status;
+    #[cfg(feature = "decode")]
+    pub fn qw_animation_reset(a: *mut qw_animation);
+    pub fn qw_anim_encoder_new(
+        width: c_int,
+        height: c_int,
+        loops: c_int,
+        bgcolor: u32,
+        limits: *const qw_anim_limits,
+        out: *mut *mut qw_anim_encoder,
+    ) -> qw_status;
+    pub fn qw_anim_encoder_free(e: *mut qw_anim_encoder);
+    pub fn qw_anim_encoder_set_threads(e: *mut qw_anim_encoder, threads: c_int) -> qw_status;
+    pub fn qw_anim_encoder_set_key_interval(
+        e: *mut qw_anim_encoder,
+        key_interval: usize,
+    ) -> qw_status;
+    pub fn qw_anim_encoder_set_chunk(
+        e: *mut qw_anim_encoder,
+        tag: *const c_char,
+        data: *const u8,
+        size: usize,
+    ) -> qw_status;
+    pub fn qw_anim_encoder_add(
+        e: *mut qw_anim_encoder,
+        rgba: *const u8,
+        stride: usize,
+        duration_ms: c_int,
+        options: *const qw_encode_options,
+    ) -> qw_status;
+    pub fn qw_anim_encoder_push(
+        e: *mut qw_anim_encoder,
+        data: *const u8,
+        size: usize,
+        x: c_int,
+        y: c_int,
+        duration_ms: c_int,
+        dispose: c_int,
+        replace: c_int,
+    ) -> qw_status;
+    pub fn qw_anim_encoder_assemble(
+        e: *const qw_anim_encoder,
+        out: *mut *mut u8,
+        size: *mut usize,
+    ) -> qw_status;
+}
+#[cfg(feature = "alloc")]
+mod animation;
+#[cfg(feature = "alloc")]
+pub use animation::{Animation, AnimationEncoder, Frame, Placement};

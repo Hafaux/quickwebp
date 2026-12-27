@@ -64,3 +64,16 @@ fn invalid_input_preserves_output() {
     assert!(!err.to_string().is_empty());
     assert_eq!(out, [0x34, 0xab]);
 }
+
+#[test]
+fn one_shot_encode() {
+    let rgba = [16, 77, 42, 0, 98, 74, 30, 255];
+    let opts = EncodeOptions::default();
+    let mut expected = Vec::new();
+    Encoder::new()
+        .unwrap()
+        .encode_into(&rgba, 2, 1, opts, &mut expected)
+        .unwrap();
+    assert_eq!(encode(&rgba, 2, 1, opts).unwrap(), expected);
+    assert!(encode(&rgba, 2, 2, opts).is_err());
+}

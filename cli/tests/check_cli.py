@@ -4,6 +4,8 @@ Uses only the Python standard library. PNG files are built and read here with
 zlib, so the results do not depend on the libpng inside the tool.
 """
 
+import base64
+import json
 import os
 import random
 import struct
@@ -322,6 +324,137 @@ class CliTest(unittest.TestCase):
 
     # Files
 
+    def test_jpeg(self):
+        # Six distinct grayscale samples, 3x2.
+        jpeg = base64.b64decode(
+            b"/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB"
+            b"AQEBAQEBAQICAQECAQEBAgICAgICAgICAQICAgICAgICAgL/wAALCAACAAMBAREA/8QAFAAB"
+            b"AAAAAAAAAAAAAAAAAAAACv/EABwQAAICAwEBAAAAAAAAAAAAAAEEAwgCBxEGAP/aAAgBAQAA"
+            b"PwBFNUaUU0frpqNx6pNZHG2PJLSMNN6F1WwzPIWWuyTTzeUOUuZ4OnIk/f/Z"
+        )
+        src = self.write("photo.JpEg", jpeg)
+        if b"JPEG enabled" not in run("--version").stdout:
+            self.assertIn(b"no JPEG support", run(src, code=1).stderr)
+            return
+        run("encode", "--out-dir", self.dir, src)
+        image = src.with_suffix(".webp")
+        self.assertIn(b"3x2", run("info", image).stdout)
+        run("animate", src, src, "-")
+        run("-f", "-p5", src, code=1)
+        run("encode", "-", "-", stdin=jpeg[:-10], code=1)
+        if b"--lossless" not in run("--help").stdout:
+            return
+
+        def marker(n, payload):
+            return b"\xff" + bytes([n]) + struct.pack(">H", len(payload) + 2) + payload
+
+        profile = marker(0xE2, b"ICC_PROFILE\0\1\1test")
+        note = run("encode", "-", "-", stdin=jpeg[:2] + profile + jpeg[2:])
+        self.assertIn(b"profile", note.stderr)
+        reference = self.to_rgba(jpeg)
+        self.assertEqual(reference[3::4], b"\xff" * 6)
+        orderings = [
+            "012345",
+            "210543",
+            "543210",
+            "345012",
+            "031425",
+            "304152",
+            "524130",
+            "251403",
+        ]
+        for orientation, order in enumerate(orderings, 1):
+            endian, tag = ("<", b"II") if orientation % 2 else (">", b"MM")
+            tiff = tag + struct.pack(
+                endian + "HIHHHIHHI", 42, 8, 1, 274, 3, 1, orientation, 0, 0
+            )
+            exif = marker(0xE1, b"Exif\0\0" + tiff)
+            src.write_bytes(jpeg[:2] + exif + jpeg[2:])
+            run("-l", "-f", src)
+            expected_size = b"2x3" if orientation >= 5 else b"3x2"
+            self.assertIn(expected_size, run("info", image).stdout)
+            result = run("decode", "-o", "rgba", image, "-").stdout
+            self.assertEqual(
+                result, b"".join(reference[i * 4 : i * 4 + 4] for i in map(int, order))
+            )
+
+    def test_json(self):
+        path = self.dir / ("é.webp" if os.name == "nt" else 'é"\n\\.webp')
+        run("encode", "-r1x1", "-", path, stdin=b"rgb\0")
+        bad = self.write("bad.webp", b"broken")
+        missing = self.dir / "missing.webp"
+        result = run("info", "--json", bad, path, missing, code=1)
+        records = json.loads(result.stdout)
+        self.assertEqual(
+            [x["path"] for x in records], list(map(str, (bad, path, missing)))
+        )
+        self.assertEqual(records[0]["error"], "invalid_data")
+        self.assertEqual(records[2]["error"], "io")
+        still = records[1]
+        self.assertTrue(still["alpha"])
+        self.assertFalse(still["animated"])
+        self.assertEqual(still["bytes"], path.stat().st_size)
+        self.assertEqual((still["width"], still["height"]), (1, 1))
+        self.assertEqual(json.loads(run("info", "--json", path).stdout), [still])
+        if os.name != "nt":
+            raw = os.fsdecode(b"\xff.webp")
+            result = run("info", "--json", raw, code=1)
+            self.assertEqual(json.loads(result.stdout)[0]["path"], "\ufffd.webp")
+
+    def test_shortcuts(self):
+        image = b"P5\n2 1\n255\n\x12\x34"
+        src = self.write(".my.photo.PgM", image)
+        webp = src.with_suffix(".webp")
+        run("-q85", src)
+        self.assertEqual(webp.read_bytes(), run("encode", "-q", 85, src, "-").stdout)
+        run("encode", "-f", "--", src)
+        run("decode", webp, "-opam")
+        self.assertTrue(src.with_suffix(".pam").read_bytes().startswith(b"P7"))
+        if b"PNG enabled" in run("--version").stdout:
+            run(webp)
+            self.assertEqual(read_png(src.with_suffix(".png").read_bytes())[:2], (2, 1))
+        else:
+            self.assertIn(b"pam", run(webp, code=2).stderr)
+        for args in [
+            (src, webp),
+            ("-q85", webp),
+            (".png",),
+            ("encode", "-r1x1", src),
+            ("decode", "-o", "rgba", webp),
+            ("-lf", src),
+        ]:
+            run(*args, code=2)
+        self.assertIn(b"last", run("encode", src, "-o", webp, code=2).stderr)
+
+    def test_batch(self):
+        image = b"P5\n1 1\n255\nX"
+        a = self.write("a.pgm", image)
+        b = self.write("цвет.PGM", image)
+        out = self.dir / "out"
+        out.mkdir()
+        batch = ("encode", "--out-dir", out)
+        for arg in ["A.ppm", "-", "clip.webp", "raw.rgba"]:
+            run(*batch, "-f", a, b, arg, code=2)
+            self.assertEqual(list(out.iterdir()), [])
+        run("encode", "--out-dir", out / "missing", a, code=2)
+        run("animate", "--out-dir", out, a, b, code=2)
+        run("--out-dir", out, a, code=2)
+        for cmd in ["encode", "animate"]:
+            self.assertIn(b".webp", run(cmd, "-f", a, b, code=1).stderr)
+            self.assertEqual(b.read_bytes(), image)
+        old = self.write("out/a.webp", b"keep")
+        run(*batch, a, "missing.pgm", b, code=1)
+        self.assertEqual(old.read_bytes(), b"keep")
+        self.assertTrue((out / "цвет.webp").read_bytes().startswith(b"RIFF"))
+        run(*batch, "-f", a)
+        self.assertTrue(old.read_bytes().startswith(b"RIFF"))
+        if os.name != "nt":
+            old.unlink()
+            old.symlink_to(b)
+            run(*batch, "-f", a, code=1)
+            self.assertTrue(old.is_symlink())
+            self.assertEqual(b.read_bytes(), image)
+
     def test_existing_files_need_force(self):
         data = pixels(5, 3)
         source = self.write("a.rgba", data)
@@ -585,7 +718,54 @@ class CliTest(unittest.TestCase):
             path = self.dir / "a.pam"
             run("decode", "-", path, stdin=case, code=1)
             self.assertFalse(path.exists())
-        self.assertIn(b"Animations", run("info", "-", stdin=animated, code=1).stderr)
+        self.assertTrue(run("info", "-", stdin=animated, code=1).stderr)
+
+    def test_mixed_animation_json(self):
+        def chunk(name, body):
+            return name + struct.pack("<I", len(body)) + body + bytes(len(body) % 2)
+
+        # The first frame is opaque and lossy. Only the second has alpha.
+        frames = []
+        for flags, rgba in [((), b"rgb\xff"), (("-l",), b"rgb\0")]:
+            still = run("encode", *flags, "-r1x1", "-", "-", stdin=rgba).stdout
+            header = bytes(12) + bytes([10, 0, 0, 2])
+            frames.append(chunk(b"ANMF", header + still[12:]))
+        vp8x = chunk(b"VP8X", b"\x12" + bytes(9))
+        anim = chunk(b"ANIM", bytes(6))
+        clip = chunk(b"RIFF", b"WEBP" + vp8x + anim + b"".join(frames))
+        (record,) = json.loads(run("info", "--json", "-", stdin=clip).stdout)
+        self.assertEqual(record["compression"], "mixed")
+        self.assertTrue(record["alpha"])
+        self.assertEqual(record["duration_ms"], 20)
+
+    def test_animation(self):
+        a = pixels(19, 17)
+        b = a[:-4] + bytes([16, 32, 48, 0])
+        first = self.write("first.rgba", a)
+        second = self.write("second.rgba", b)
+        args = ["animate", "-l", "-r", "19x17", "--loop", 3, "--duration"]
+        file = run(*args, "10,20,50", first, second, second, "-").stdout
+        summary = run("info", "-", stdin=file).stdout
+        self.assertIn(b"3 frames, 80 ms, loop count 3", summary)
+        self.assertIn(b"50 ms", summary)
+        (record,) = json.loads(run("info", "--json", "-", stdin=file).stdout)
+        self.assertTrue(record["animated"] and record["alpha"])
+        self.assertEqual(record["compression"], "lossless")
+        self.assertEqual(record["frame_count"], 3)
+        self.assertEqual(record["loop_count"], 3)
+        self.assertEqual(record["duration_ms"], 80)
+        for n, expected in enumerate((a, b, b), 1):
+            decoded = run("decode", "--frame", n, "-o", "rgba", "-", "-", stdin=file)
+            self.assertEqual(decoded.stdout, expected)
+        run("decode", "--frame", 4, "-o", "rgba", "-", "-", stdin=file, code=1)
+        run(*args, "10,20,30", first, second, "-", code=2)
+        run(*args, "0", first, second, "--loop", 65536, "-", code=2)
+        still = self.dir / "still.webp"
+        run("encode", "-l", "-r", "19x17", first, still)
+        clip = run("animate", "-l", "-q", 80, still, still, "-")
+        self.assertIn(b"ignored", clip.stderr)
+        decoded = run("decode", "-n", 2, "-o", "rgba", "-", "-", stdin=clip.stdout)
+        self.assertEqual(decoded.stdout, a)
 
     def test_info(self):
         data = pixels(131, 67)

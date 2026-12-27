@@ -129,3 +129,23 @@ assert.throws(() => codec.encode(pixels, w, h), { code: "ERR_QUICKWEBP_CLOSED" }
   assert.deepEqual(Buffer.from(decode(encode(pixels, w, h, { lossless: true })).rgba), tight);
   console.log("Passed encoding settings, alpha, buffers, limits, lifecycle, CommonJS and ESM", process.versions.bun || process.version);
 })().catch(error => { console.error(error); process.exitCode = 1; });
+
+{
+  const changed = Uint8Array.from(tight);
+  changed.set([255, 0, 7, 0], 24);
+  const frames = [{ rgba: tight, duration: 0 }, { rgba: changed, duration: 11 },
+    { rgba: changed, duration: 123 }];
+  const encoded = q.encodeAnimation(frames, w, h, { loopCount: 7, bgcolor: 0xff102030, lossless: true });
+  const result = q.decodeAnimation(encoded);
+  assert.deepEqual(result, { width: w, height: h, loopCount: 7, bgcolor: 0xff102030,
+    frames: frames.map(({ rgba, duration }) => ({ rgba: Uint8Array.from(rgba), duration })) });
+  const lossy = q.decodeAnimation(q.encodeAnimation(frames, w, h));
+  assert.equal(lossy.frames.length, 3);
+  assert.equal(lossy.frames[1].rgba[27], 0);
+  assert.throws(() => q.decodeAnimation(encoded, { maxFrames: 2 }));
+  assert.throws(() => q.decodeAnimation(encoded, { maxTotalPixels: 3 * w * h - 1 }));
+  assert.throws(() => q.decodeAnimation(encoded.subarray(0, -1)));
+  assert.throws(() => q.encodeAnimation([], w, h));
+  assert.throws(() => q.encodeAnimation([{ rgba: tight, duration: -1 }], w, h));
+  assert.throws(() => q.encodeAnimation([{ rgba: tight.subarray(1), duration: 1 }], w, h));
+}

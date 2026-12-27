@@ -1,6 +1,6 @@
 include(CMakePackageConfigHelpers)
 
-install(TARGETS webp EXPORT WebPTargets
+install(TARGETS webp webpmux webpdemux EXPORT WebPTargets
   RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT runtime
   LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}" COMPONENT runtime
     NAMELINK_COMPONENT development
@@ -40,9 +40,15 @@ foreach(_dir LIBDIR INCLUDEDIR)
     set(_pc_${_dir} "\${prefix}/${CMAKE_INSTALL_${_dir}}")
   endif()
 endforeach()
-configure_file(cmake/libwebp.pc.in libwebp.pc @ONLY)
-install(FILES "${CMAKE_CURRENT_BINARY_DIR}/libwebp.pc"
-  DESTINATION "${CMAKE_INSTALL_LIBDIR}/pkgconfig" COMPONENT development)
+foreach(_lib webp webpmux webpdemux)
+  if(NOT _lib STREQUAL "webp")
+    set(_requires "Requires.private: libwebp >= 1.6.0")
+    set(_private_libs "")
+  endif()
+  configure_file(cmake/libwebp.pc.in lib${_lib}.pc @ONLY)
+  install(FILES "${CMAKE_CURRENT_BINARY_DIR}/lib${_lib}.pc"
+    DESTINATION "${CMAKE_INSTALL_LIBDIR}/pkgconfig" COMPONENT development)
+endforeach()
 
 # Binary distributions need to include these.
 install(FILES LICENSE NOTICE

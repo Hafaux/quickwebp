@@ -8,3 +8,4 @@ src/vp8/read.c
 src/vp8/write.c
 src/vp8l/read.c
 src/vp8l/write.c
+src/core/animation.c

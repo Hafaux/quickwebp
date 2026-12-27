@@ -1,4 +1,4 @@
-"""Build the two optional static libraries used by the release CLI."""
+"""Build the optional static image libraries used by the release CLI."""
 
 import argparse
 import hashlib
@@ -10,8 +10,12 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
-# Upstream release checksums from zlib.net and libpng.org/pub/png/libpng.html.
+# Upstream release checksums from zlib.net, libpng.org and the libjpeg-turbo release assets.
 SOURCES = {
+    "libjpeg-turbo": (
+        "https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/3.2.2/libjpeg-turbo-3.2.2.tar.gz",
+        "6d47c2b56790451c118a7a5d6a905c7a0f0ca51ba7adeaf5321f576d95ed385a",
+    ),
     "zlib": (
         "https://zlib.net/zlib-1.4.tar.gz",
         "02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584",
@@ -79,11 +83,16 @@ def main() -> None:
         work = Path(temp)
         zlib = prefix / "lib" / ("libzs.a" if args.windows else "libz.a")
         for name, options in [
+            (
+                "libjpeg-turbo",
+                ["-DENABLE_SHARED=OFF", "-DWITH_TOOLS=OFF", "-DWITH_TESTS=OFF"],
+            ),
             ("zlib", ["-DZLIB_BUILD_TESTING=OFF", "-DZLIB_BUILD_SHARED=OFF"]),
             (
                 "libpng",
                 [
                     "-DPNG_SHARED=OFF",
+                    "-DPNG_FRAMEWORK=OFF",
                     "-DPNG_STATIC=ON",
                     "-DPNG_TESTS=OFF",
                     "-DPNG_TOOLS=OFF",
@@ -100,11 +109,12 @@ def main() -> None:
             subprocess.run(
                 ["cmake", "--build", build, "--target", "install"], check=True
             )
-            shutil.copyfile(src / "LICENSE", notices / f"{name}-LICENSE.txt")
-        for library in (zlib, prefix / "lib/libpng16.a"):
+            license_file = "LICENSE.md" if name == "libjpeg-turbo" else "LICENSE"
+            shutil.copyfile(src / license_file, notices / f"{name}-LICENSE.txt")
+        for library in (zlib, prefix / "lib/libpng16.a", prefix / "lib/libturbojpeg.a"):
             if not library.is_file():
                 raise FileNotFoundError(library)
-    print(f"Built PNG dependencies in {prefix}")
+    print(f"Built CLI dependencies in {prefix}")
 
 
 if __name__ == "__main__":

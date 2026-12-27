@@ -6,11 +6,14 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <stdio.h>
+#include <string.h>
 
 typedef struct {
   qw_encoder *enc;
   qw_decoder *dec;
-  size_t max_pixels, max_input;
+  size_t max_pixels, max_input, workspace;
+  int threads;
 } Codec;
 
 typedef struct {
@@ -139,7 +142,7 @@ static napi_value create(napi_env env, napi_callback_info info) {
   CHECK(napi_type_tag_object(env, handle, &codec_tag));
   Codec *c = malloc(sizeof(*c));
   if (!c) return codec_error(env, QW_ERR_OUT_OF_MEMORY);
-  *c = (Codec){qw_encoder_new(), qw_decoder_new(), pixels, input};
+  *c = (Codec){qw_encoder_new(), qw_decoder_new(), pixels, input, workspace, (int)threads};
   if (!c->enc || !c->dec) {
     finalize(env, c, NULL);
     return codec_error(env, QW_ERR_OUT_OF_MEMORY);
@@ -313,13 +316,137 @@ static napi_value decode(napi_env env, napi_callback_info info) {
   return result;
 }
 
+static bool animation_limits(napi_env env, Codec *c, napi_value frames, napi_value pixels,
+                             qw_anim_limits *limits) {
+  *limits = (qw_anim_limits){
+      .pixels = c->max_pixels, .input_bytes = c->max_input, .workspace_bytes = c->workspace};
+  return number(env, frames, 1, UINT32_MAX, &limits->frames) &&
+         number(env, pixels, 1, 9007199254740991ULL, &limits->total_pixels);
+}
+
+/* Read duration before borrowing the byte view. Getting an array element can
+ * run JS that changes or detaches an earlier ArrayBuffer. */
+static napi_value encode_animation(napi_env env, napi_callback_info info) {
+  napi_value args[12], result = NULL;
+  Codec *c = arguments(env, info, 12, args);
+  if (!c) return NULL;
+  qw_anim_limits limits;
+  size_t w, h, loops, bg, quality, effort, interval;
+  uint32_t count;
+  bool lossless;
+  if (napi_get_array_length(env, args[1], &count) != napi_ok || !count)
+    return invalid(env, "Expected a non-empty frame array");
+  if (!number(env, args[2], 1, QW_MAX_DIMENSION, &w) ||
+      !number(env, args[3], 1, QW_MAX_DIMENSION, &h) ||
+      !number(env, args[4], 0, 65535, &loops) || !number(env, args[5], 0, UINT32_MAX, &bg) ||
+      napi_get_value_bool(env, args[6], &lossless) != napi_ok ||
+      !number(env, args[7], 0, 100, &quality) ||
+      !number(env, args[8], 0, lossless ? 2 : 1, &effort) ||
+      !number(env, args[9], 0, UINT32_MAX, &interval) ||
+      !animation_limits(env, c, args[10], args[11], &limits))
+    return range(env, "Invalid animation options");
+  if (count > limits.frames || w * h > limits.total_pixels / count)
+    return codec_error(env, QW_ERR_LIMIT);
+  qw_anim_encoder *encoder = NULL;
+  qw_status s =
+      qw_anim_encoder_new((int)w, (int)h, (int)loops, (uint32_t)bg, &limits, &encoder);
+  if (s) return codec_error(env, s);
+  qw_anim_encoder_set_threads(encoder, c->threads);
+  qw_anim_encoder_set_key_interval(encoder, interval);
+  const qw_encode_options options = {lossless, (int)quality, (int)effort};
+  for (uint32_t i = 0; i < count; i++) {
+    napi_value frame, duration, rgba;
+    size_t ms;
+    Span src;
+    if (napi_get_element(env, args[1], i, &frame) != napi_ok ||
+        napi_get_named_property(env, frame, "duration", &duration) != napi_ok ||
+        !number(env, duration, 0, 0xffffff, &ms) ||
+        napi_get_named_property(env, frame, "rgba", &rgba) != napi_ok ||
+        !bytes(env, rgba, &src) || src.size != 4 * w * h) {
+      qw_anim_encoder_free(encoder);
+      return invalid(env, "Expected packed RGBA and a 24-bit duration in milliseconds");
+    }
+    s = qw_anim_encoder_add(encoder, src.data, 4 * w, (int)ms, &options);
+    if (s) break;
+  }
+  uint8_t *out = NULL;
+  size_t size;
+  if (!s) s = qw_anim_encoder_assemble(encoder, &out, &size);
+  qw_anim_encoder_free(encoder);
+  if (s) return codec_error(env, s);
+  void *dest;
+  napi_status status = allocate_bytes(env, size, &dest, &result);
+  if (status == napi_ok) memcpy(dest, out, size);
+  qw_free(out);
+  return status == napi_ok ? result : failure(env);
+}
+
+static napi_status field(napi_env env, napi_value object, const char *name,
+                         napi_value value) {
+  const napi_property_descriptor property = {
+      .utf8name = name, .value = value, .attributes = napi_default_jsproperty};
+  return napi_define_properties(env, object, 1, &property);
+}
+static napi_value animation_result(napi_env env, qw_animation *a) {
+  const qw_anim_info *info = qw_animation_info(a);
+  napi_value result, frames, value;
+  CHECK(napi_create_object(env, &result));
+  CHECK(napi_create_uint32(env, info->width, &value));
+  CHECK(field(env, result, "width", value));
+  CHECK(napi_create_uint32(env, info->height, &value));
+  CHECK(field(env, result, "height", value));
+  CHECK(napi_create_uint32(env, info->loop_count, &value));
+  CHECK(field(env, result, "loopCount", value));
+  CHECK(napi_create_uint32(env, info->bgcolor, &value));
+  CHECK(field(env, result, "bgcolor", value));
+  CHECK(napi_create_array_with_length(env, info->frame_count, &frames));
+  size_t size = 4 * (size_t)info->width * info->height;
+  for (size_t i = 0; i < info->frame_count; i++) {
+    const uint8_t *pixels;
+    qw_status s = qw_animation_next(a, &pixels, NULL);
+    if (s) return codec_error(env, s);
+    napi_value frame, rgba;
+    void *ptr;
+    CHECK(allocate_bytes(env, size, &ptr, &rgba));
+    memcpy(ptr, pixels, size);
+    CHECK(napi_create_object(env, &frame));
+    CHECK(field(env, frame, "rgba", rgba));
+    CHECK(napi_create_uint32(env, qw_animation_frame(a, i)->duration_ms, &value));
+    CHECK(field(env, frame, "duration", value));
+    char index[24];
+    snprintf(index, sizeof(index), "%zu", i);
+    CHECK(field(env, frames, index, frame));
+  }
+  CHECK(field(env, result, "frames", frames));
+  return result;
+}
+static napi_value decode_animation(napi_env env, napi_callback_info info) {
+  napi_value args[4];
+  Codec *c = arguments(env, info, 4, args);
+  if (!c) return NULL;
+  qw_anim_limits limits;
+  if (!animation_limits(env, c, args[2], args[3], &limits))
+    return range(env, "Invalid animation limits");
+  Span input;
+  if (!bytes(env, args[1], &input)) return invalid(env, "Expected WebP bytes");
+  qw_animation *a = NULL;
+  qw_status s = qw_animation_open(input.data, input.size, &limits, &a);
+  if (s) return codec_error(env, s);
+  qw_animation_set_threads(a, c->threads);
+  napi_value result = animation_result(env, a);
+  qw_animation_free(a);
+  return result;
+}
+
 NAPI_MODULE_INIT() {
   const napi_property_descriptor methods[] = {
+    {.utf8name = "encodeAnimation", .method = encode_animation},
+    {.utf8name = "decodeAnimation", .method = decode_animation},
     {.utf8name = "create", .method = create},
     {.utf8name = "close", .method = close_codec},
     {.utf8name = "encode", .method = encode},
     {.utf8name = "decode", .method = decode},
   };
-  CHECK(napi_define_properties(env, exports, 4, methods));
+  CHECK(napi_define_properties(env, exports, sizeof(methods) / sizeof(methods[0]), methods));
   return exports;
 }

@@ -1,6 +1,6 @@
 # Build QuickWebP
 
-Use CMake 3.21+ and Clang or GCC on Arm64 or x86-64. For PNG support in the CLI, install libpng 1.6+ and zlib and add `-DQUICKWEBP_CLI_PNG=ON` to the first command.
+Use CMake 3.21+ and Clang or GCC on Arm64 or x86-64. For PNG support in the CLI, install libpng 1.6+ and zlib and add `-DQUICKWEBP_CLI_PNG=ON` to the first command. For JPEG input, install libjpeg-turbo 3 with the TurboJPEG API and add `-DQUICKWEBP_CLI_JPEG=ON`. Both formats are detected automatically by default.
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DQUICKWEBP_FETCH_SIMDE=ON

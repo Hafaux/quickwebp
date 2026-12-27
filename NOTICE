@@ -19,6 +19,9 @@ built with SIMDe include its license. PNG support in the optional CLI
 uses libpng and zlib. Packages bundling these libraries include their
 respective license notices.
 
-The standard C declarations in include/webp/encode.h, decode.h and
-types.h reproduce the libwebp 1.6 interface. See src/libwebp/NOTICE
+The standard C declarations in include/webp/encode.h, decode.h, types.h,
+mux.h, mux_types.h and demux.h reproduce the libwebp 1.6 interface. See src/libwebp/NOTICE
 in the source tree or libwebp-NOTICE in installations with these headers.
+
+The CLI can link with libjpeg-turbo. This software is based in part on the work
+of the Independent JPEG Group.

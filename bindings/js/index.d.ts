@@ -30,6 +30,32 @@ export interface Image extends Dimensions {
   rgba: Uint8Array;
 }
 
+export interface AnimationLimits {
+  maxFrames?: number;
+  /** Sum of the displayed canvas areas, including unchanged pixels. */
+  maxTotalPixels?: number;
+}
+
+export type AnimationOptions = AnimationLimits & {
+  loopCount?: number;
+  /** Packed 0xAARRGGBB. */
+  bgcolor?: number;
+  keyInterval?: number;
+  quality?: number;
+} & ({ lossless: true; effort?: 0 | 1 | 2 } | { lossless?: false; effort?: 0 | 1 });
+
+export interface AnimationFrame<T extends Bytes = Uint8Array> {
+  rgba: T;
+  /** Display time in milliseconds. */
+  duration: number;
+}
+
+export interface Animation extends Dimensions {
+  loopCount: number;
+  bgcolor: number;
+  frames: AnimationFrame[];
+}
+
 export class Codec {
   constructor(options?: CodecOptions);
   encode(rgba: Bytes, width: number, height: number, options?: EncodeOptions): Uint8Array;
@@ -39,6 +65,9 @@ export class Codec {
   info(data: Bytes): Dimensions;
   decode(data: Bytes): Image;
   decodeInto(data: Bytes, output: Bytes, options?: { stride?: number }): Dimensions;
+  encodeAnimation(frames: readonly AnimationFrame<Bytes>[], width: number, height: number,
+                  options?: AnimationOptions): Uint8Array;
+  decodeAnimation(data: Bytes, options?: AnimationLimits): Animation;
   close(): void;
 }
 
@@ -47,3 +76,5 @@ export const encodeInto: Codec["encodeInto"];
 export const info: Codec["info"];
 export const decode: Codec["decode"];
 export const decodeInto: Codec["decodeInto"];
+export const encodeAnimation: Codec["encodeAnimation"];
+export const decodeAnimation: Codec["decodeAnimation"];

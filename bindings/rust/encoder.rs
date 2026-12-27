@@ -141,3 +141,15 @@ unsafe extern "C" fn reserve(context: *mut c_void, bytes: usize) -> *mut u8 {
     }
     out.spare_capacity_mut().as_mut_ptr().cast()
 }
+
+/// Encode packed RGBA into a new WebP buffer. Reuse an [`Encoder`] for multiple images.
+pub fn encode(
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+    options: EncodeOptions,
+) -> Result<Vec<u8>, WebpError> {
+    let mut file = Vec::new();
+    Encoder::new()?.encode_into(rgba, width, height, options, &mut file)?;
+    Ok(file)
+}

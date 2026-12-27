@@ -9,7 +9,11 @@ include("${CMAKE_CURRENT_LIST_DIR}/WebPTargets.cmake")
 # The variables that the package of libwebp sets.
 set(WebP_INCLUDE_DIRS "@PACKAGE_CMAKE_INSTALL_INCLUDEDIR@")
 set(WEBP_INCLUDE_DIRS "${WebP_INCLUDE_DIRS}")
-set(WebP_LIBRARIES WebP::webp)
+if(NOT TARGET WebP::libwebpmux)
+  add_library(WebP::libwebpmux ALIAS WebP::webpmux)
+endif()
+set(WebP_INCLUDE_DIR "${WebP_INCLUDE_DIRS}")
+set(WebP_LIBRARIES WebP::webpmux WebP::webpdemux WebP::webp)
 set(WEBP_LIBRARIES "${WebP_LIBRARIES}")
 
 foreach(_component IN LISTS WebP_FIND_COMPONENTS)

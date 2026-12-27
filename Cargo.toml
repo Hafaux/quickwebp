@@ -3,7 +3,7 @@ name = "quickwebp-sys"
 version = "0.6.2"
 edition = "2021"
 rust-version = "1.81"
-description = "QuickWebP still-image codec with C bindings and safe Rust buffer APIs"
+description = "QuickWebP codec with C bindings and safe Rust buffer APIs"
 license = "Apache-2.0"
 repository = "https://github.com/Hafaux/quickwebp"
 readme = "bindings/rust/README.md"
@@ -74,3 +74,8 @@ path = "bindings/rust/tests/header.rs"
 name = "decoder"
 path = "bindings/rust/tests/decoder.rs"
 required-features = ["alloc", "decode"]
+
+[[test]]
+name = "animation"
+path = "bindings/rust/tests/animation.rs"
+required-features = ["alloc", "decode", "lossless", "lossy"]

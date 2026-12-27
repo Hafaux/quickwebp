@@ -164,3 +164,10 @@ impl Drop for Decoder {
         unsafe { qw_decoder_free(self.handle.as_ptr()) }
     }
 }
+
+/// Decode a still WebP into its width, height and packed RGBA pixels.
+pub fn decode(data: &[u8]) -> Result<(u32, u32, Vec<u8>), WebpError> {
+    let mut pixels = Vec::new();
+    let (width, height) = Decoder::new()?.decode_into(data, &mut pixels)?;
+    Ok((width, height, pixels))
+}

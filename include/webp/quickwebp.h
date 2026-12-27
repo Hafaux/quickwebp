@@ -115,6 +115,69 @@ qw_status qw_decoder_decode_alloc(qw_decoder *d, const uint8_t *data, size_t siz
                                   uint8_t **out, int *width, int *height);
 #endif
 
+/* Animation uses milliseconds, zero-based frame indices and packed 0xAARRGGBB
+ * background color. Zero loops means infinite playback. */
+#define QW_DEFAULT_MAX_FRAMES 10000
+#define QW_DEFAULT_MAX_TOTAL_PIXELS ((size_t)256000000)
+typedef struct qw_animation qw_animation;
+typedef struct qw_anim_encoder qw_anim_encoder;
+typedef struct qw_anim_limits {
+  size_t pixels, input_bytes, workspace_bytes, frames, total_pixels;
+} qw_anim_limits;
+#define QW_ANIM_LIMITS_INIT { QW_DEFAULT_MAX_PIXELS, QW_DEFAULT_MAX_INPUT_BYTES, \
+  QW_DEFAULT_MAX_WORKSPACE_BYTES, QW_DEFAULT_MAX_FRAMES, QW_DEFAULT_MAX_TOTAL_PIXELS }
+
+typedef struct qw_anim_info {
+  int width, height, loop_count;
+  uint32_t bgcolor;
+  size_t frame_count;
+  uint64_t duration_ms;
+  int animated;
+} qw_anim_info;
+
+typedef struct qw_anim_frame {
+  int x, y, width, height, duration_ms;
+  int dispose, replace; /* clear after display, overwrite instead of blending */
+  int lossless, has_alpha;
+  const uint8_t *fragment; /* borrowed image chunks, directly decodable */
+  size_t size;
+} qw_anim_frame;
+
+/* Keep data unchanged and alive until free. Still files count as one frame.
+ * NULL limits select defaults. Total pixels counts full displayed canvases.
+ * Metadata is borrowed. Extract returns a standalone rectangle to qw_free. */
+qw_status qw_animation_open(const uint8_t *data, size_t size, const qw_anim_limits *limits,
+                            qw_animation **out);
+void qw_animation_free(qw_animation *a);
+const qw_anim_info *qw_animation_info(const qw_animation *a);
+const qw_anim_frame *qw_animation_frame(const qw_animation *a, size_t index);
+const uint8_t *qw_animation_chunk(const qw_animation *a, const char *tag, size_t *size);
+qw_status qw_animation_extract(const qw_animation *a, size_t index, uint8_t **out, size_t *size);
+#ifndef QUICKWEBP_NO_DECODE
+qw_status qw_animation_set_threads(qw_animation *a, int threads);
+/* Call frame_count times. The packed RGBA canvas is valid until next/reset/free.
+ * The initial canvas and disposed regions are transparent black. */
+qw_status qw_animation_next(qw_animation *a, const uint8_t **rgba, uint64_t *end_ms);
+void qw_animation_reset(qw_animation *a);
+#endif
+
+/* Add full RGBA canvases or push encoded still rectangles. Frames and metadata
+ * are copied. Offsets must be even. NULL limits select defaults. input_bytes
+ * limits the assembled file. As for still encoding, scratch space is unbounded.
+ * key_interval = 0 disables periodic full frames, 1 forces them. */
+qw_status qw_anim_encoder_new(int width, int height, int loops, uint32_t bgcolor,
+                              const qw_anim_limits *limits, qw_anim_encoder **out);
+void qw_anim_encoder_free(qw_anim_encoder *e);
+qw_status qw_anim_encoder_set_threads(qw_anim_encoder *e, int threads);
+qw_status qw_anim_encoder_set_key_interval(qw_anim_encoder *e, size_t key_interval);
+qw_status qw_anim_encoder_set_chunk(qw_anim_encoder *e, const char *tag,
+                                    const uint8_t *data, size_t size);
+qw_status qw_anim_encoder_add(qw_anim_encoder *e, const uint8_t *rgba, size_t stride,
+                              int duration_ms, const qw_encode_options *options);
+qw_status qw_anim_encoder_push(qw_anim_encoder *e, const uint8_t *data, size_t size,
+                               int x, int y, int duration_ms, int dispose, int replace);
+qw_status qw_anim_encoder_assemble(const qw_anim_encoder *e, uint8_t **out, size_t *size);
+
 #ifdef __cplusplus
 }
 #endif

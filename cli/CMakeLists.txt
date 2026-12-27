@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# libpng is a dependency of this executable only.
+# Optional image libraries are linked only into this executable.
 
 set(QUICKWEBP_CLI_PNG AUTO CACHE STRING
     "PNG support in the command-line tool: AUTO (if libpng is found), ON or OFF")
@@ -8,7 +8,7 @@ if(NOT QUICKWEBP_CLI_PNG MATCHES "^(AUTO|ON|OFF)$")
   message(FATAL_ERROR "QUICKWEBP_CLI_PNG must be AUTO, ON or OFF")
 endif()
 
-add_executable(quickwebp_cli main.c files.c images.c png.c)
+add_executable(quickwebp_cli main.c info.c files.c paths.c images.c png.c jpeg.c)
 set_target_properties(quickwebp_cli PROPERTIES
   OUTPUT_NAME quickwebp
   C_STANDARD 11
@@ -39,6 +39,30 @@ if(QUICKWEBP_CLI_PNG AND PNG_FOUND)
   message(STATUS "quickwebp command-line tool: PNG enabled")
 else()
   message(STATUS "quickwebp command-line tool: PNG disabled")
+endif()
+
+set(QUICKWEBP_CLI_JPEG AUTO CACHE STRING "JPEG input in the CLI: AUTO, ON or OFF")
+set_property(CACHE QUICKWEBP_CLI_JPEG PROPERTY STRINGS AUTO ON OFF)
+if(QUICKWEBP_CLI_JPEG STREQUAL "AUTO")
+  find_package(libjpeg-turbo 3 CONFIG QUIET)
+elseif(QUICKWEBP_CLI_JPEG STREQUAL "ON")
+  find_package(libjpeg-turbo 3 CONFIG REQUIRED)
+elseif(NOT QUICKWEBP_CLI_JPEG STREQUAL "OFF")
+  message(FATAL_ERROR "QUICKWEBP_CLI_JPEG must be AUTO, ON or OFF")
+endif()
+if(QUICKWEBP_CLI_JPEG AND (TARGET libjpeg-turbo::turbojpeg OR
+                           TARGET libjpeg-turbo::turbojpeg-static))
+  if(TARGET libjpeg-turbo::turbojpeg-static)
+    target_link_libraries(quickwebp_cli PRIVATE libjpeg-turbo::turbojpeg-static)
+  else()
+    target_link_libraries(quickwebp_cli PRIVATE libjpeg-turbo::turbojpeg)
+  endif()
+  target_compile_definitions(quickwebp_cli PRIVATE QUICKWEBP_CLI_JPEG)
+  message(STATUS "quickwebp command-line tool: JPEG enabled")
+elseif(QUICKWEBP_CLI_JPEG STREQUAL "ON")
+  message(FATAL_ERROR "JPEG input requires the TurboJPEG API")
+else()
+  message(STATUS "quickwebp command-line tool: JPEG disabled")
 endif()
 
 if(QUICKWEBP_INSTALL)
@@ -72,6 +96,9 @@ if(QUICKWEBP_BUILD_TESTS)
       set(_cli_tests CliTest.test_lossless_efforts_keep_every_byte CliTest.test_help
         CliTest.test_available_formats CliTest.test_netpbm_input CliTest.test_netpbm_output
         CliTest.test_bad_images CliTest.test_bad_webp CliTest.test_png_round_trip)
+    endif()
+    if(_cli_tests)
+      list(APPEND _cli_tests CliTest.test_shortcuts CliTest.test_batch CliTest.test_json CliTest.test_jpeg)
     endif()
     add_test(NAME quickwebp_cli
       COMMAND "${Python3_EXECUTABLE}"

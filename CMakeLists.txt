@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21...4.0)
 project(QuickWebP VERSION 0.6.2 LANGUAGES C
-  DESCRIPTION "Lossy and lossless still WebP codec")
+  DESCRIPTION "Lossy and lossless WebP codec")
 
 include(GNUInstallDirs)
 
@@ -80,6 +80,10 @@ if(QUICKWEBP_CORE_ONLY)
   add_library(QuickWebP::quickwebp ALIAS quickwebp)
 else()
   add_library(WebP::webp ALIAS webp)
+  _quickwebp_animation(mux 3.1.2 3 5.2.0 5.0.0 src/animation/encoder.c)
+  _quickwebp_animation(demux 2.0.17 2 3.17.0 3.0.0)
+  add_library(libwebpmux ALIAS webpmux)
+  add_library(WebP::libwebpmux ALIAS webpmux)
 endif()
 
 if(QUICKWEBP_X86_HWCAPS)

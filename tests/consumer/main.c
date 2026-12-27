@@ -4,11 +4,14 @@
 #include <string.h>
 #include <webp/encode.h>
 #include <webp/decode.h>
+#include <webp/mux.h>
+#include <webp/demux.h>
 #include <webp/quickwebp.h>
 
 enum { WIDTH = 640, HEIGHT = 480, BYTES = WIDTH * HEIGHT * 4 };
 
 int main(void) {
+  if (WebPGetMuxVersion() != 0x010600 || WebPGetDemuxVersion() != 0x010600) return 7;
   uint8_t* rgba = malloc(BYTES);
   uint8_t* pixels = malloc(BYTES);
   if (!rgba || !pixels) return 1;

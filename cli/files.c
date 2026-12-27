@@ -53,6 +53,19 @@ typedef char PathChar;
 
 #include "cli.h"
 
+int is_directory(const char* path) {
+#ifdef _WIN32
+  wchar_t* name = wide_path(path);
+  if (!name) return 0;
+  DWORD attributes = GetFileAttributesW(name);
+  free(name);
+  return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY);
+#else
+  struct stat info;
+  return !stat(path, &info) && S_ISDIR(info.st_mode);
+#endif
+}
+
 int buffer_append(Buffer* buffer, const void* data, size_t size) {
   if (size > buffer->capacity - buffer->size) {
     size_t capacity = buffer->capacity ? buffer->capacity : 65536;
@@ -80,26 +93,34 @@ static void use_binary(FILE* file) {
 #endif
 }
 
-int read_input(const char* path, size_t limit, Buffer* out) {
+const char* read_input(const char* path, size_t limit, Buffer* out) {
   const int standard = is_stdio(path);
   FILE* file = stdin;
   if (standard) {
-    if (isatty(fileno(stdin)))
-      return log_error("stdin is a terminal. Pipe an image into it");
+    if (isatty(fileno(stdin))) {
+      log_error("stdin is a terminal. Pipe an image into it");
+      return "io";
+    }
     use_binary(stdin);
   } else {
 #ifdef _WIN32
     wchar_t* wide = wide_path(path);
-    if (!wide) return log_error("%s: %s", path, strerror(errno));
+    if (!wide) {
+      log_error("%s: %s", path, strerror(errno));
+      return "io";
+    }
     file = open_path(wide, "rb");
     free(wide);
 #else
     file = open_path(path, "rb");
 #endif
-    if (!file) return log_error("%s: %s", path, strerror(errno));
+    if (!file) {
+      log_error("%s: %s", path, strerror(errno));
+      return "io";
+    }
   }
 
-  int ok = 0;
+  const char* error = "memory";
   uint8_t* chunk = malloc(1 << 18);
   if (!chunk) {
     log_error("%s: out of memory", path);
@@ -109,6 +130,7 @@ int read_input(const char* path, size_t limit, Buffer* out) {
     errno = 0;
     const size_t n = fread(chunk, 1, 1 << 18, file);
     if (n > limit - out->size) {
+      error = "limit";
       log_error("%s: file is too large for the current --max-pixels limit",
                 path);
       goto done;
@@ -119,19 +141,18 @@ int read_input(const char* path, size_t limit, Buffer* out) {
     }
     if (n == 1 << 18) continue;
     if (ferror(file)) {
+      error = "io";
       log_error("%s: %s", path, errno ? strerror(errno) : "read error");
       goto done;
     }
     break;
   }
-  if (out->size)
-    ok = 1;
-  else
-    log_error("%s: file is empty", path);
+  error = out->size ? NULL : "invalid_data";
+  if (error) log_error("%s: file is empty", path);
 done:
   free(chunk);
   if (!standard) fclose(file);
-  return ok;
+  return error;
 }
 
 /* Returns 0 or an errno value. Always closes files other than stdout. */
@@ -158,16 +179,23 @@ static int replace_file(const PathChar* temporary, const PathChar* path) {
 
 /* Writes a sibling of `path`, then renames it, so that a failure leaves the
  * previous file intact. Devices and pipes are written directly. */
-static int overwrite(const PathChar* path, const void* head, size_t head_size,
+static int overwrite(const PathChar* path, int generated,
+                     const void* head, size_t head_size,
                      const void* body, size_t body_size) {
 #ifdef _WIN32
+  if (generated) {
+    DWORD attributes = GetFileAttributesW(path);
+    if (attributes != INVALID_FILE_ATTRIBUTES &&
+        (attributes & FILE_ATTRIBUTE_REPARSE_POINT)) return EACCES;
+  }
   struct _stat64 info;
   const int exists = _wstat64(path, &info) == 0;
 #else
   struct stat info;
-  const int exists = stat(path, &info) == 0;
+  const int exists = (generated ? lstat(path, &info) : stat(path, &info)) == 0;
 #endif
   if (exists && (info.st_mode & S_IFMT) != S_IFREG) {
+    if (generated) return EACCES;
     FILE* file = open_path(path, "wb");
     return file ? write_parts(file, head, head_size, body, body_size) : errno;
   }
@@ -175,7 +203,7 @@ static int overwrite(const PathChar* path, const void* head, size_t head_size,
   PathChar* resolved = NULL;
 #ifndef _WIN32
   /* Keep a symbolic link and replace the file it points to. */
-  if (exists) {
+  if (exists && !generated) {
     resolved = realpath(path, NULL);
     if (!resolved) return errno;
     path = resolved;
@@ -212,7 +240,7 @@ static int overwrite(const PathChar* path, const void* head, size_t head_size,
   return error;
 }
 
-int write_output(const char* path, int force, const void* head,
+int write_output(const char* path, WriteMode force, const void* head,
                  size_t head_size, const void* body, size_t body_size) {
   int error;
   if (is_stdio(path)) {
@@ -230,8 +258,8 @@ int write_output(const char* path, int force, const void* head,
 #else
   const char* name = path;
 #endif
-  if (force) {
-    error = overwrite(name, head, head_size, body, body_size);
+  if (force == REPLACE || force == REPLACE_GENERATED) {
+    error = overwrite(name, force == REPLACE_GENERATED, head, head_size, body, body_size);
   } else {
     /* Exclusive creation avoids replacing an existing file. */
     FILE* file = open_path(name, "wbx");
@@ -241,6 +269,9 @@ int write_output(const char* path, int force, const void* head,
 #ifdef _WIN32
   free(name);
 #endif
+  if (force == CREATE_IMAGE && error == EEXIST)
+    return log_error("%s: refusing to replace an input image. Use a .webp output "
+                     "or encode --out-dir DIR for multiple files", path);
   if (!force && error == EEXIST)
     return log_error("%s: already exists. Use --force to replace it", path);
   return error ? log_error("%s: %s", path, strerror(error)) : 1;

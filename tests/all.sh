@@ -134,8 +134,14 @@ run() {
       # libFuzzer itself leaks a little when it forks.
       echo leak:fuzzer::FuzzWithFork > leaks.txt
       export LSAN_OPTIONS=suppressions=$dir/leaks.txt
-      for target in decode options roundtrip; do
+      for target in decode options animation roundtrip; do
         seeds=$work/corpus
+        if [ $target = animation ]; then
+          seeds=$work/corpus-animation
+          mkdir -p "$seeds"
+          generator="$(find "$dir" -name webp_animation -type f)"
+          for mode in 0 1 2 3; do "$generator" "$mode" write "$seeds/$mode.webp"; done
+        fi
         if [ $target = roundtrip ]; then # Its input is a recipe for an image, not a file.
           seeds=$work/corpus-recipes
           mkdir -p "$seeds"
