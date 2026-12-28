@@ -171,11 +171,116 @@ static uint32_t filter_tile(const uint8_t *rgba, size_t stride, int width, int x
   return vget_lane_u32(b, 0) | vget_lane_u32(b, 1);
 }
 
+#if defined(SIMDE_X86_AVX2_NATIVE)
+/* Process a complete interior tile row (eight RGBA pixels). These predictors
+ * have the same byte arithmetic and per-pixel ties as predict(). */
+static inline __m256i avg8_wide(__m256i a, __m256i b) {
+  const __m256i odd = _mm256_and_si256(_mm256_xor_si256(a, b), _mm256_set1_epi8(1));
+  return _mm256_sub_epi8(_mm256_avg_epu8(a, b), odd);
+}
+
+static inline __m256i sad4_wide(__m256i a, __m256i b) {
+  __m256i diff = _mm256_sub_epi8(_mm256_max_epu8(a, b), _mm256_min_epu8(a, b));
+  return _mm256_madd_epi16(_mm256_maddubs_epi16(diff, _mm256_set1_epi8(1)),
+                           _mm256_set1_epi16(1));
+}
+
+static inline __m256i gradient_wide(__m256i a, __m256i b, __m256i c, int half) {
+  const __m256i zero = _mm256_setzero_si256();
+  if (half) a = b = avg8_wide(a, b);
+  __m256i lo = _mm256_sub_epi16(_mm256_unpacklo_epi8(a, zero),
+                                 _mm256_unpacklo_epi8(c, zero));
+  __m256i hi = _mm256_sub_epi16(_mm256_unpackhi_epi8(a, zero),
+                                 _mm256_unpackhi_epi8(c, zero));
+  if (half) {
+    lo = _mm256_srai_epi16(_mm256_sub_epi16(lo, _mm256_srai_epi16(lo, 15)), 1);
+    hi = _mm256_srai_epi16(_mm256_sub_epi16(hi, _mm256_srai_epi16(hi, 15)), 1);
+  }
+  return _mm256_packus_epi16(_mm256_add_epi16(lo, _mm256_unpacklo_epi8(b, zero)),
+                             _mm256_add_epi16(hi, _mm256_unpackhi_epi8(b, zero)));
+}
+
+static inline __m256i predict_wide(int mode, __m256i l, __m256i t, __m256i d, __m256i r) {
+  switch (mode) {
+    case 1: return l;
+    case 2: return t;
+    case 3: return r;
+    case 4: return d;
+    case 5: return avg8_wide(avg8_wide(l, r), t);
+    case 6: return avg8_wide(l, d);
+    case 7: return avg8_wide(l, t);
+    case 8: return avg8_wide(d, t);
+    case 9: return avg8_wide(t, r);
+    case 10: return avg8_wide(avg8_wide(l, d), avg8_wide(t, r));
+    case 11: return _mm256_blendv_epi8(t, l, _mm256_cmpgt_epi32(sad4_wide(l, d),
+                                                              sad4_wide(t, d)));
+    case 12: return gradient_wide(l, t, d, 0);
+    default: return gradient_wide(l, t, d, 1);
+  }
+}
+
+static inline __m256i green_wide(__m256i residual) {
+  const __m128i mask = _mm_setr_epi8(1, -128, 1, -128, 5, -128, 5, -128,
+                                    9, -128, 9, -128, 13, -128, 13, -128);
+  return _mm256_sub_epi8(residual, _mm256_shuffle_epi8(residual, _mm256_broadcastsi128_si256(mask)));
+}
+
+static inline __m256i precision_wide(__m256i residual) {
+  const __m256i mag = _mm256_abs_epi8(residual);
+  const __m256i nibble = _mm256_set1_epi8(15);
+  const __m128i lut = _mm_setr_epi8(4, 3, 2, 2, 1, 1, 1, 1,
+                                   0, 0, 0, 0, 0, 0, 0, 0);
+  const __m256i table = _mm256_broadcastsi128_si256(lut);
+  const __m256i hi = _mm256_and_si256(_mm256_srli_epi16(mag, 4), nibble);
+  const __m256i lo = _mm256_and_si256(mag, nibble);
+  const __m256i high = _mm256_shuffle_epi8(table, hi);
+  const __m256i low = _mm256_add_epi8(_mm256_shuffle_epi8(table, lo), _mm256_set1_epi8(4));
+  return _mm256_blendv_epi8(high, low, _mm256_cmpeq_epi8(hi, _mm256_setzero_si256()));
+}
+
+WRITE_INLINE int interior_mode_wide(const uint8_t *src, size_t stride, int green,
+                                    Feature *feature, int full) {
+  static const int modes[] = {11, 1, 2, 7, 12, 13, 3, 4, 5, 6, 8, 9, 10};
+  __m256i wide[13] = {0};
+  for (int y = 0; y < 8; ++y) {
+    const uint8_t *a = src + y * stride;
+    const __m256i p = _mm256_loadu_si256((const __m256i *)a);
+    const __m256i l = _mm256_loadu_si256((const __m256i *)(a - 4));
+    const __m256i t = _mm256_loadu_si256((const __m256i *)(a - stride));
+    const __m256i d = _mm256_loadu_si256((const __m256i *)(a - stride - 4));
+    const __m256i r = _mm256_loadu_si256((const __m256i *)(a - stride + 4));
+    WRITE_UNROLL
+    for (int k = 0; k < (full ? 13 : 9); ++k) {
+      __m256i v = _mm256_sub_epi8(p, predict_wide(modes[k], l, t, d, r));
+      if (green) v = green_wide(v);
+      wide[k] = _mm256_add_epi8(wide[k], precision_wide(v));
+    }
+  }
+  int best = 0, index = 0;
+  uint8x16_t scores[13];
+  WRITE_UNROLL
+  for (int k = 0; k < (full ? 13 : 9); ++k) {
+    /* Exactly the same lane sums as the narrow path, at most 128 each. */
+    scores[k] = simde_uint8x16_from_m128i(_mm_add_epi8(_mm256_castsi256_si128(wide[k]),
+                                                       _mm256_extracti128_si256(wide[k], 1)));
+    int score = vaddlvq_u8(scores[k]);
+    if (score > best) index = k, best = score;
+  }
+  uint16x8_t sums = tally(vdupq_n_u16(0), scores[index]);
+  uint16x4_t sum = vadd_u16(vget_low_u16(sums), vget_high_u16(sums));
+  feature->red = 128 - (vget_lane_u16(sum, 0) >> 2);
+  feature->green = 128 - (vget_lane_u16(sum, 1) >> 2);
+  feature->blue = 128 - (vget_lane_u16(sum, 2) >> 2);
+  feature->alpha = 128 - (vget_lane_u16(sum, 3) >> 2);
+  return modes[index];
+}
+#endif
+
 /* The interior of an 8x8 prediction block has neither padding nor edge
  * predictors. Accumulate per-lane scores without widening: at most
  * 16 candidate vectors contribute eight leading zeros in any lane. */
-WRITE_INLINE int interior_mode(const uint8_t *src, size_t stride, int green, Feature *feature,
-                               int full) {
+WRITE_INLINE int interior_mode_narrow(const uint8_t *src, size_t stride, int green,
+                                      Feature *feature, int full) {
   static const int modes[] = {11, 1, 2, 7, 12, 13, 3, 4, 5, 6, 8, 9, 10};
   uint8x16_t scores[13] = {0};
   for (int y = 0; y < 8; y++) {
@@ -207,6 +312,15 @@ WRITE_INLINE int interior_mode(const uint8_t *src, size_t stride, int green, Fea
   feature->blue = 128 - (vget_lane_u16(sum, 2) >> 2);
   feature->alpha = 128 - (vget_lane_u16(sum, 3) >> 2);
   return modes[index];
+}
+
+WRITE_INLINE int interior_mode(const uint8_t *src, size_t stride, int green, Feature *feature,
+                               int full) {
+#if defined(SIMDE_X86_AVX2_NATIVE)
+  return interior_mode_wide(src, stride, green, feature, full);
+#else
+  return interior_mode_narrow(src, stride, green, feature, full);
+#endif
 }
 
 WRITE_INLINE uint8x16_t interior_residuals(const uint8_t *src, size_t stride, uint32_t *out,

@@ -158,6 +158,66 @@ static inline uint8x16_t mapped_alpha(uint8x16_t x, const uint8_t *map) {
 #endif
 }
 
+#if defined(SIMDE_X86_AVX2_NATIVE)
+/* Opaque images can gather linear-light values directly from a small L1
+ * table. The packed RGBA layout also avoids the emulated four-way deinterleave
+ * before luma computation. Keep the general weighted-alpha path unchanged. */
+static inline __m256i channel8(__m256i p, unsigned shift) {
+  return _mm256_and_si256(_mm256_srlv_epi32(p, _mm256_set1_epi32((int)shift)),
+                           _mm256_set1_epi32(255));
+}
+
+static inline __m256i luma8(__m256i r, __m256i g, __m256i b) {
+  __m256i y = _mm256_add_epi32(_mm256_mullo_epi32(r, _mm256_set1_epi32(16839)),
+                                _mm256_mullo_epi32(g, _mm256_set1_epi32(33059)));
+  y = _mm256_add_epi32(y, _mm256_mullo_epi32(b, _mm256_set1_epi32(6420)));
+  return _mm256_srli_epi32(_mm256_add_epi32(y, _mm256_set1_epi32(1081344)), 16);
+}
+
+static inline __m128i pack16_y(__m256i a, __m256i b) {
+  __m128i x = _mm_packus_epi32(_mm256_castsi256_si128(a), _mm256_extracti128_si256(a, 1));
+  __m128i y = _mm_packus_epi32(_mm256_castsi256_si128(b), _mm256_extracti128_si256(b, 1));
+  return _mm_packus_epi16(x, y);
+}
+
+static inline __m128i sum_cells_wide(__m256i a, __m256i b) {
+  __m256i sums = _mm256_hadd_epi32(a, b);
+  sums = _mm256_permute4x64_epi64(sums, _MM_SHUFFLE(3, 1, 2, 0));
+  return _mm_packus_epi32(_mm256_castsi256_si128(sums), _mm256_extracti128_si256(sums, 1));
+}
+
+static inline int opaque_block_wide(const uint8_t *s0, const uint8_t *s1, uint8_t *y0,
+                                     uint8_t *y1, uint8_t *a0, uint8_t *a1, int keep,
+                                     Sums sums, int at) {
+  __m256i p[2][2] = {
+      {_mm256_loadu_si256((const __m256i *)s0), _mm256_loadu_si256((const __m256i *)(s0 + 32))},
+      {_mm256_loadu_si256((const __m256i *)s1), _mm256_loadu_si256((const __m256i *)(s1 + 32))}};
+  __m256i both = _mm256_and_si256(_mm256_and_si256(p[0][0], p[0][1]),
+                                   _mm256_and_si256(p[1][0], p[1][1]));
+  if ((unsigned)_mm256_movemask_epi8(_mm256_cmpeq_epi32(_mm256_srli_epi32(both, 24),
+                                                         _mm256_set1_epi32(255))) != UINT32_MAX)
+    return 0;
+  __m256i linear_sum[2][3], y[2][2];
+  for (int row = 0; row < 2; ++row) {
+    for (int i = 0; i < 2; ++i) {
+      __m256i r = channel8(p[row][i], 0), g = channel8(p[row][i], 8), b = channel8(p[row][i], 16);
+      y[row][i] = luma8(r, g, b);
+      __m256i channels[3] = {r, g, b};
+      for (int k = 0; k < 3; ++k) {
+        __m256i v = _mm256_i32gather_epi32(qw_linear_gather, channels[k], 4);
+        linear_sum[i][k] = row ? _mm256_add_epi32(linear_sum[i][k], v) : v;
+      }
+    }
+  }
+  _mm_storeu_si128((__m128i *)y0, pack16_y(y[0][0], y[0][1]));
+  _mm_storeu_si128((__m128i *)y1, pack16_y(y[1][0], y[1][1]));
+  if (keep) { memset(a0, 255, 16); memset(a1, 255, 16); }
+  for (int k = 0; k < 3; ++k)
+    _mm_storeu_si128((__m128i *)(sums[k] + at), sum_cells_wide(linear_sum[0][k], linear_sum[1][k]));
+  return 1;
+}
+#endif
+
 /* Converts one block. Returns whether any alpha was below 255; alpha is
  * written then, or when it was already needed. */
 static inline __attribute__((always_inline)) int block(const Curve *c, const uint8_t *s0,
@@ -165,6 +225,9 @@ static inline __attribute__((always_inline)) int block(const Curve *c, const uin
                                                        uint8_t *y1, uint8_t *a0, uint8_t *a1,
                                                        int keep, Sums sums, int at,
                                                        const uint8_t *map) {
+#if defined(SIMDE_X86_AVX2_NATIVE)
+  if (!map && opaque_block_wide(s0, s1, y0, y1, a0, a1, keep, sums, at)) return 0;
+#endif
   uint8x16x4_t p[2] = {vld4q_u8(s0), vld4q_u8(s1)};
   if (__builtin_expect(map != NULL, 0)) {
     p[0].val[3] = mapped_alpha(p[0].val[3], map);

@@ -31,6 +31,9 @@ static int back(int sum) {
 
 static void curves(void) {
   for (int i = 0; i < 256; i++) forward[i] = (int)floor(4095 * pow(i / 255., .8) + .5);
+#if defined(SIMDE_X86_AVX2_NATIVE)
+  for (int i = 0; i < 256; ++i) CHECK(qw_linear_gather[i] == forward[i]);
+#endif
   for (int i = 0; i <= 32; i++) knots[i] = (int)floor(255 * pow(128. * i / 4095, 1.25) + .5);
   const Curve c = load_curve();
   for (int x = 0; x < 256; x += 16) {
@@ -167,7 +170,43 @@ static void saturating_add(void) {
   }
 }
 
+static void leading_zeros(void) {
+  for (int base = 0; base < 256; base += 16) {
+    uint8_t input[16], result[16];
+    for (int i = 0; i < 16; ++i) input[i] = (uint8_t)(base + i);
+    vst1q_u8(result, vclzq_u8(vld1q_u8(input)));
+    for (int i = 0; i < 16; ++i) {
+      int count = 0;
+      for (unsigned bit = 128; bit && !(input[i] & bit); bit >>= 1) ++count;
+      CHECK(result[i] == count);
+    }
+  }
+  for (unsigned base = 0; base < 65536; base += 8) {
+    uint16_t input[8], result[8];
+    for (int i = 0; i < 8; ++i) input[i] = (uint16_t)(base + i);
+    vst1q_u16(result, vclzq_u16(vld1q_u16(input)));
+    int16_t signed_result[8];
+    vst1q_s16(signed_result, vclzq_s16(vreinterpretq_s16_u16(vld1q_u16(input))));
+    for (int i = 0; i < 8; ++i) {
+      int count = 0;
+      for (unsigned bit = 32768; bit && !(input[i] & bit); bit >>= 1) ++count;
+      CHECK(result[i] == count && signed_result[i] == count);
+    }
+  }
+  for (int n = 0; n < 33; ++n) {
+    uint32_t input[4] = {n == 32 ? 0u : (UINT32_C(1) << n), 0, UINT32_MAX, draw()};
+    uint32_t result[4];
+    vst1q_u32(result, vclzq_u32(vld1q_u32(input)));
+    for (int i = 0; i < 4; ++i) {
+      int count = 0;
+      for (uint32_t bit = UINT32_C(1) << 31; bit && !(input[i] & bit); bit >>= 1) ++count;
+      CHECK(result[i] == (uint32_t)count);
+    }
+  }
+}
+
 int main(void) {
+  leading_zeros();
   saturating_add();
   curves();
   colors();

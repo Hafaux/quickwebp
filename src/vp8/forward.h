@@ -37,6 +37,27 @@ static inline void qw_flip(int16x8_t r[4]) {
 }
 
 /* p * a + q * b + bias in 32 bits, then the top bits. */
+#if defined(SIMDE_X86_SSE2_NATIVE)
+static inline int16x8_t rotate_x86(int16x8_t p, int a, int16x8_t q, int b, int bias, int shift) {
+  const __m128i x = simde_int16x8_to_m128i(p), y = simde_int16x8_to_m128i(q);
+  const uint32_t packed = (uint16_t)a | ((uint32_t)(uint16_t)b << 16);
+  const __m128i factors = _mm_set1_epi32((int32_t)packed), offset = _mm_set1_epi32(bias);
+  const __m128i count = _mm_cvtsi32_si128(shift);
+  __m128i lo = _mm_sra_epi32(_mm_add_epi32(_mm_madd_epi16(_mm_unpacklo_epi16(x, y), factors), offset), count);
+  __m128i hi = _mm_sra_epi32(_mm_add_epi32(_mm_madd_epi16(_mm_unpackhi_epi16(x, y), factors), offset), count);
+  /* Narrow with the original truncating semantics even outside the legal
+   * residual range; signed saturation would change out-of-range values. */
+#if defined(SIMDE_X86_SSE4_1_NATIVE)
+  const __m128i mask = _mm_set1_epi32(65535);
+  return simde_int16x8_from_m128i(_mm_packus_epi32(_mm_and_si128(lo, mask), _mm_and_si128(hi, mask)));
+#else
+  lo = _mm_srai_epi32(_mm_slli_epi32(lo, 16), 16);
+  hi = _mm_srai_epi32(_mm_slli_epi32(hi, 16), 16);
+  return simde_int16x8_from_m128i(_mm_packs_epi32(lo, hi));
+#endif
+}
+#define QW_ROTATE(p, a, q, b, bias, shift) rotate_x86((p), (a), (q), (b), (bias), (shift))
+#else
 #define QW_ROTATE(p, a, q, b, bias, shift)                                   \
   vcombine_s16(                                                              \
       vshrn_n_s32(vmlal_n_s16(vmlal_n_s16(vdupq_n_s32(bias),                 \
@@ -47,6 +68,7 @@ static inline void qw_flip(int16x8_t r[4]) {
                                           vget_high_s16(p), a),              \
                               vget_high_s16(q), b),                          \
                   shift))
+#endif
 
 /* Transform two 4x4 blocks in parallel. The first pass on the rows keeps
  * three extra bits. The rounding offsets

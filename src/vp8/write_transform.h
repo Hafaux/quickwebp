@@ -76,6 +76,16 @@ static inline Matrix differences(uint8x16_t src, uint8x16_t pred) {
 }
 
 static inline Matrix forward_matrix(uint8x16_t src, uint8x16_t pred) {
+#if defined(SIMDE_X86_SSE2_NATIVE)
+  /* Reuse the full-register pair transform for one block. The upper half
+   * is independent, so duplicating the input preserves the lower result. */
+  Matrix d = differences(src, pred);
+  int16x8_t rows[4] = {vcombine_s16(d.a, d.a), vcombine_s16(d.b, d.b),
+                        vcombine_s16(d.c, d.c), vcombine_s16(d.d, d.d)};
+  qw_forward_pair(rows);
+  return (Matrix){vget_low_s16(rows[0]), vget_low_s16(rows[1]),
+                  vget_low_s16(rows[2]), vget_low_s16(rows[3])};
+#else
   Matrix x = transpose4(differences(src, pred));
   int16x4_t a = vadd_s16(x.a, x.d), b = vadd_s16(x.b, x.c);
   int16x4_t t = vsub_s16(x.b, x.c), z = vsub_s16(x.a, x.d);
@@ -97,6 +107,7 @@ static inline Matrix forward_matrix(uint8x16_t src, uint8x16_t pred) {
   return (Matrix){vshr_n_s16(vadd_s16(a, b), 4), odd,
                    vshr_n_s16(vsub_s16(a, b), 4),
                    vshrn_n_s32(vaddq_s32(r, vdupq_n_s32(51000)), 16)};
+#endif
 }
 
 /* Load eight columns per row so the two transforms can share each
