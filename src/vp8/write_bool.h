@@ -6,6 +6,8 @@
 #define QUICKWEBP_WRITE_BOOL_H
 #if defined(__aarch64__)
 #include <arm_neon.h>
+#elif defined(__AVX2__)
+#include <immintrin.h>
 #endif
 #include <stdint.h>
 #include <stdlib.h>
@@ -116,6 +118,29 @@ static inline void slow_symbol(Interval *a, const Branches *b) {
 /* Vectorize over input ranges. The whole code path fits in a word if
  * the length gain is at most 12. A zero entry means use the decisions. */
 static void fill_transfers(Transfers *out, const Branches *b) {
+#if defined(__AVX2__)
+  const __m256i one = _mm256_set1_epi32(1), bias = _mm256_set1_epi32(134);
+  for (unsigned base = 0; base < 128; base += 8) {
+    __m256i w = _mm256_setr_epi32(128+base,129+base,130+base,131+base,
+                                  132+base,133+base,134+base,135+base);
+    __m256i l = _mm256_setzero_si256(), n = l;
+    for (unsigned k = 0; k < b->n; ++k) {
+      const __m256i p = _mm256_set1_epi32(b->op[k] >> 1);
+      const __m256i select = _mm256_set1_epi32(-(int)(b->op[k] & 1));
+      __m256i cut = _mm256_add_epi32(one, _mm256_srli_epi32(_mm256_mullo_epi32(_mm256_sub_epi32(w,one),p),8));
+      __m256i value = _mm256_blendv_epi8(cut,_mm256_sub_epi32(w,cut),select);
+      /* Every width is 1..255. Its float representation is exact, and
+       * the biased exponent gives the normalization distance directly. */
+      __m256i distance = _mm256_sub_epi32(bias,_mm256_srli_epi32(_mm256_castps_si256(_mm256_cvtepi32_ps(value)),23));
+      l = _mm256_sllv_epi32(_mm256_add_epi32(l,_mm256_and_si256(cut,select)),distance);
+      n = _mm256_add_epi32(n,distance);
+      w = _mm256_sllv_epi32(value,distance);
+    }
+    __m256i x = _mm256_or_si256(_mm256_or_si256(_mm256_slli_epi32(l,12),_mm256_slli_epi32(n,8)),w);
+    x = _mm256_and_si256(x, _mm256_cmpgt_epi32(_mm256_set1_epi32(13),n));
+    _mm256_storeu_si256((__m256i *)(void *)(out->step+base),x);
+  }
+#else
   for (unsigned base = 0; base < 128; base += 8) {
     typedef uint32_t four __attribute__((vector_size(16)));
     four l[2] = {{0}, {0}}, n[2] = {{0}, {0}};
@@ -143,6 +168,7 @@ static void fill_transfers(Transfers *out, const Branches *b) {
       memcpy(out->step + base + 4 * j, &x, 16);
     }
   }
+#endif
 }
 
 static inline void advance(Interval *a, uint32_t x) {

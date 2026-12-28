@@ -13,6 +13,9 @@
 #include "vp8/analyze.h"
 #include "vp8/tables.h"
 #include "vp8/write_bool.h"
+#if defined(__SSE2__) || defined(_M_X64)
+#include <emmintrin.h>
+#endif
 #include "vp8/write_types.h"
 #include "core/parallel.h"
 
@@ -162,9 +165,15 @@ static void init_writer(void) {
 }
 
 /* Coefficients are in scan order. Find the last nonzero 16-bit lane
- * by testing four little-endian words, including unaligned blocks. */
+ * using a vector mask or the existing little-endian word scan. */
 static inline int last_level(const int16_t *v) {
-#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+#if defined(__SSE2__) || defined(_M_X64)
+  const __m128i z = _mm_setzero_si128();
+  __m128i a = _mm_cmpeq_epi16(_mm_loadu_si128((const __m128i *)(const void *)v),z);
+  __m128i b = _mm_cmpeq_epi16(_mm_loadu_si128((const __m128i *)(const void *)(v+8)),z);
+  unsigned mask = (unsigned)_mm_movemask_epi8(_mm_packs_epi16(a,b)) ^ 65535u;
+  return 31 - __builtin_clz(mask | 1);
+#elif defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
   int last = 15;
   while (last && !v[last]) --last;
   return last;
@@ -180,12 +189,12 @@ static inline int last_level(const int16_t *v) {
 #endif
 }
 
-static __attribute__((noinline)) uint16_t *describe(uint16_t *dst, Census *hist,
+static __attribute__((noinline)) uint16_t *describe_values(uint16_t *dst, Census *hist,
                                                     const int16_t *v, int kind,
-                                                    int context, int has_values) {
+                                                    int context) {
   int i = kind == 0;
   unsigned index = 16 * (24 * kind + bands[i] + context);
-  if (has_values) {
+  {
     int last = last_level(v);
     for (; i <= last;) {
       const int coeff = v[i];
@@ -212,6 +221,15 @@ static __attribute__((noinline)) uint16_t *describe(uint16_t *dst, Census *hist,
     }
     if (i == 16) return dst;
   }
+  hist->count[index]++;
+  *dst++ = (uint16_t)index;
+  return dst;
+}
+
+static inline uint16_t *describe(uint16_t *dst, Census *hist, const int16_t *v,
+                                 int kind, int context, int has_values) {
+  if (has_values) return describe_values(dst,hist,v,kind,context);
+  const unsigned index = 16 * (24 * kind + bands[kind == 0] + context);
   hist->count[index]++;
   *dst++ = (uint16_t)index;
   return dst;

@@ -45,16 +45,10 @@ static inline int16x8_t rotate_x86(int16x8_t p, int a, int16x8_t q, int b, int b
   const __m128i count = _mm_cvtsi32_si128(shift);
   __m128i lo = _mm_sra_epi32(_mm_add_epi32(_mm_madd_epi16(_mm_unpacklo_epi16(x, y), factors), offset), count);
   __m128i hi = _mm_sra_epi32(_mm_add_epi32(_mm_madd_epi16(_mm_unpackhi_epi16(x, y), factors), offset), count);
-  /* Narrow with the original truncating semantics even outside the legal
-   * residual range; signed saturation would change out-of-range values. */
-#if defined(SIMDE_X86_SSE4_1_NATIVE)
-  const __m128i mask = _mm_set1_epi32(65535);
-  return simde_int16x8_from_m128i(_mm_packus_epi32(_mm_and_si128(lo, mask), _mm_and_si128(hi, mask)));
-#else
-  lo = _mm_srai_epi32(_mm_slli_epi32(lo, 16), 16);
-  hi = _mm_srai_epi32(_mm_slli_epi32(hi, 16), 16);
+  /* The transform operates on differences of unsigned 8-bit pixels.
+   * The first rotated values are bounded by 7600, including rounding;
+   * the second rotation is smaller than the first. Both fit int16. */
   return simde_int16x8_from_m128i(_mm_packs_epi32(lo, hi));
-#endif
 }
 #define QW_ROTATE(p, a, q, b, bias, shift) rotate_x86((p), (a), (q), (b), (bias), (shift))
 #else

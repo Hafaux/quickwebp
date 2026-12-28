@@ -39,6 +39,7 @@ _quickwebp_stage(workspace ${_mem})
 if(NOT QUICKWEBP_NO_LOSSY)
   _quickwebp_stage(analyze "${_root}/src/vp8/analyze.c" ${_mem})
   _quickwebp_stage(convert)
+  _quickwebp_stage(vp8_kernels)
   if(NOT QUICKWEBP_NO_DECODE)
     _quickwebp_stage(limits "${_root}/src/vp8/analyze.c" "${_root}/src/vp8/convert.c"
       "${_root}/src/vp8/read.c" "${_root}/src/core/frame.c" ${_mem})

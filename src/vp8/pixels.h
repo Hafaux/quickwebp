@@ -45,6 +45,22 @@ static inline Matrix walsh(Matrix m) {
 /* The cosine's fractional part has an odd numerator. Use full 16x16
  * products there. The sine product fits a doubling high multiply exactly. */
 static inline Matrix cosine(Matrix m) {
+#if defined(SIMDE_X86_SSE2_NATIVE)
+  const __m128i ac = simde_int16x8_to_m128i(vcombine_s16(m.a, m.c));
+  const __m128i bd = simde_int16x8_to_m128i(vcombine_s16(m.b, m.d));
+  const __m128i sum = _mm_add_epi16(ac, _mm_srli_si128(ac, 8));
+  const __m128i dif = _mm_sub_epi16(ac, _mm_srli_si128(ac, 8));
+  const __m128i cosine = _mm_add_epi16(bd, _mm_mulhi_epi16(bd, _mm_set1_epi16(20091)));
+  /* 35468 = 65536 - 30068, so a signed high multiply plus the input
+   * gives floor(x * 35468 / 65536) for every signed 16-bit x. */
+  const __m128i sine = _mm_add_epi16(bd, _mm_mulhi_epi16(bd, _mm_set1_epi16(-30068)));
+  const __m128i odd = _mm_add_epi16(cosine, _mm_srli_si128(sine, 8));
+  const __m128i alt = _mm_sub_epi16(sine, _mm_srli_si128(cosine, 8));
+  return (Matrix){vget_low_s16(simde_int16x8_from_m128i(_mm_add_epi16(sum, odd))),
+                  vget_low_s16(simde_int16x8_from_m128i(_mm_add_epi16(dif, alt))),
+                  vget_low_s16(simde_int16x8_from_m128i(_mm_sub_epi16(dif, alt))),
+                  vget_low_s16(simde_int16x8_from_m128i(_mm_sub_epi16(sum, odd)))};
+#else
   int16x4_t sum = vadd_s16(m.a, m.c), dif = vsub_s16(m.a, m.c);
   int16x4_t cb = vadd_s16(m.b, vshrn_n_s32(vmull_n_s16(m.b, 20091), 16));
   int16x4_t cd = vadd_s16(m.d, vshrn_n_s32(vmull_n_s16(m.d, 20091), 16));
@@ -52,6 +68,7 @@ static inline Matrix cosine(Matrix m) {
   int16x4_t alt = vsub_s16(vqdmulh_n_s16(m.b, 17734), cd);
   return (Matrix){vadd_s16(sum, odd), vadd_s16(dif, alt), vsub_s16(dif, alt),
                   vsub_s16(sum, odd)};
+#endif
 }
 
 static inline uint8x16_t add_delta(uint8x16_t p, int16x8_t lo, int16x8_t hi) {
@@ -63,6 +80,17 @@ static inline uint8x16_t add_delta(uint8x16_t p, int16x8_t lo, int16x8_t hi) {
 }
 
 static inline uint8x16_t correct(uint8x16_t p, const int16_t *coeff, int dc, int ac) {
+#if defined(SIMDE_X86_SSE2_NATIVE)
+  /* A DC-only block reconstructs the same constant offset as the
+   * complete inverse transform. Ignore the separately supplied DC lane. */
+  if (ac) {
+    __m128i a = _mm_loadu_si128((const __m128i *)(const void *)coeff);
+    __m128i b = _mm_loadu_si128((const __m128i *)(const void *)(coeff + 8));
+    a = _mm_and_si128(a, _mm_setr_epi16(0,-1,-1,-1,-1,-1,-1,-1));
+    ac = _mm_movemask_epi8(_mm_cmpeq_epi8(_mm_or_si128(a,b), _mm_setzero_si128())) != 0xffff;
+    dc = (int16_t)dc;
+  }
+#endif
   if (!ac) {
     int16x8_t v = vdupq_n_s16((dc + 4) >> 3);
     return add_delta(p, v, v);

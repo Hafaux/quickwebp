@@ -86,6 +86,7 @@ function(_quickwebp_kernels target)
   set(stages src/vp8l/write.c)
   if(NOT QUICKWEBP_NO_LOSSY)
     list(APPEND units src/vp8/convert.c src/vp8/analyze.c)
+    list(APPEND stages src/vp8/write.c)
     if(NOT QUICKWEBP_NO_DECODE)
       list(APPEND units src/vp8/read_rgba.c)
       list(APPEND stages src/vp8/read.c)
@@ -102,10 +103,6 @@ function(_quickwebp_kernels target)
   foreach(level base sse41 avx2)
     set(kernel "${target}_pixels_${level}")
     add_library(${kernel} OBJECT ${units})
-    if(NOT QUICKWEBP_NO_LOSSY AND NOT level STREQUAL "base")
-      target_sources(${kernel} PRIVATE src/vp8/write_block.c)
-      target_compile_definitions(${kernel} PRIVATE QW_BLOCK_KERNEL=qw_block_${level})
-    endif()
     set_target_properties(${kernel} PROPERTIES C_EXTENSIONS OFF
       POSITION_INDEPENDENT_CODE ON INTERPROCEDURAL_OPTIMIZATION OFF)
     target_link_libraries(${kernel} PRIVATE quickwebp_codec_flags)
@@ -120,7 +117,7 @@ function(_quickwebp_kernels target)
     endif()
     target_sources(${target} PRIVATE $<TARGET_OBJECTS:${kernel}>)
 
-    # The larger inline-heavy readers and VP8L writer also benefit from
+    # The larger inline-heavy readers and writers also benefit from
     # specializing a complete stage. Keep their symbols private and dispatch
     # once at the internal frame boundary, not inside the macroblock loops.
     set(stage "${target}_stages_${level}")
@@ -130,6 +127,8 @@ function(_quickwebp_kernels target)
     target_link_libraries(${stage} PRIVATE quickwebp_codec_flags)
     target_compile_definitions(${stage} PRIVATE QUICKWEBP_X86_DISPATCH=1
       qw_vp8_read=qw_vp8_read_${level} qw_vp8_check=qw_vp8_check_${level}
+      qw_vp8_write=qw_vp8_write_${level} qw_vp8_hide=qw_vp8_hide_${level}
+      qw_vp8_write_planes=qw_vp8_write_planes_${level}
       qw_vp8l_write=qw_vp8l_write_${level} qw_encode_mask=qw_encode_mask_${level}
       qw_vp8l_read=qw_vp8l_read_${level} qw_vp8l_check=qw_vp8l_check_${level}
       qw_vp8l_mask=qw_vp8l_mask_${level})

@@ -475,11 +475,7 @@ static void clear_tile(const Picture *pic, int x, int y, Border *side,
   }
 }
 
-#ifndef QW_BLOCK_KERNEL
-#define QW_BLOCK_KERNEL code_block
-static
-#endif
-void QW_BLOCK_KERNEL(const Picture *pic, int x, int y, Border *side,
+static void code_block(const Picture *pic, int x, int y, Border *side,
                      const Border *up, Border *down, Levels *l, int plan) {
   int id = y * pic->cols + x;
   qw_choice pick = pic->choice && plan != 2 ? pic->choice[id] : (qw_choice){0};

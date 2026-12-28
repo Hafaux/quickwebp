@@ -10,25 +10,9 @@
 #include "vp8/opacity.h"
 #include "vp8/hidden.h"
 #include "vp8/coverage.h"
-#ifdef QUICKWEBP_X86_DISPATCH
-#include "platform/x86/dispatch.h"
-#endif
 #include "vp8/write_blocks.h"
 #include "vp8/write_layout.h"
 #include "vp8/write_planes.h"
-
-typedef void BlockKernel(const Picture *, int, int, Border *, const Border *,
-                         Border *, Levels *, int);
-
-static inline BlockKernel *block_kernel(void) {
-#ifdef QUICKWEBP_X86_DISPATCH
-  extern BlockKernel qw_block_sse41, qw_block_avx2;
-  static BlockKernel *const kernels[] = {code_block, qw_block_sse41, qw_block_avx2};
-  return kernels[qw_x86_level()];
-#else
-  return code_block;
-#endif
-}
 
 typedef struct {
   atomic_int ready;
@@ -64,7 +48,6 @@ static int grow_log(RowLog *r, size_t *capacity) {
  * never has to publish partial progress to another thread. */
 static int serial_rows(const Picture *p, RowLog *rows, size_t capacity,
                        Census *stats, int plan) {
-  BlockKernel *block = block_kernel();
   const int w = p->cols;
   Levels levels;
   for (int y = 0; y < p->rows; ++y) {
@@ -77,7 +60,7 @@ static int serial_rows(const Picture *p, RowLog *rows, size_t capacity,
     uint16_t *dst = r->codes;
     size_t cap = capacity;
     for (int x = 0; x < w; ++x) {
-      block(p, x, y, &side, up + x, bottom + x, &levels, plan);
+      code_block(p, x, y, &side, up + x, bottom + x, &levels, plan);
       if ((size_t)(dst - r->codes) > cap - MAX_CODES) {
         r->used = (size_t)(dst - r->codes);
         if (!grow_log(r, &cap)) return 0;
@@ -101,7 +84,6 @@ static void sweep_rows(void *context, size_t worker) {
   Sweep *work = context;
   enum { CLAIM = 1 << 16 };
   const Picture *p = work->pic;
-  BlockKernel *block = block_kernel();
   const int w = p->cols;
   Census *stats = work->stats + worker;
   Levels l;
@@ -146,7 +128,7 @@ static void sweep_rows(void *context, size_t worker) {
       r->cap = work->capacity;
     }
     for (;;) {
-      block(p, x, y, side, up + x, bottom + x, &l, work->plan);
+      code_block(p, x, y, side, up + x, bottom + x, &l, work->plan);
       if (r->used + MAX_CODES > r->cap && !grow_log(r, &r->cap)) {
         atomic_store_explicit(&work->failed, 1, memory_order_relaxed);
         return;
