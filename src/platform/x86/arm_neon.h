@@ -18,4 +18,15 @@ static inline uint8x16_t qw_x86_average(uint8x16_t a, uint8x16_t b) {
 }
 #undef vhaddq_u8
 #define vhaddq_u8(a, b) qw_x86_average((a), (b))
+
+/* Shift the unsigned interval into [-128,127], use signed saturating
+ * addition, then undo the bias. SIMDe's generic mixed-signedness add
+ * widens or iterates each lane; SSE2 has a saturating byte add directly. */
+static inline uint8x16_t qw_x86_saturating_add(uint8x16_t a, int8x16_t b) {
+  const uint8x16_t bias = vdupq_n_u8(128);
+  const int8x16_t biased = vreinterpretq_s8_u8(veorq_u8(a, bias));
+  return veorq_u8(vreinterpretq_u8_s8(vqaddq_s8(biased, b)), bias);
+}
+#undef vsqaddq_u8
+#define vsqaddq_u8(a, b) qw_x86_saturating_add((a), (b))
 #endif

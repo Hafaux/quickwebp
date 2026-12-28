@@ -15,7 +15,8 @@ function(quickwebp_sources out)
   # VP8L is also the coding used by compressed ALPH chunks. In lossy-only
   # builds these units leave out their full-image paths.
   if(QUICKWEBP_X86_DISPATCH)
-    list(APPEND sources src/platform/x86/dispatch.c)
+    list(REMOVE_ITEM sources src/vp8/read.c src/vp8l/read.c src/vp8l/write.c)
+    list(APPEND sources src/platform/x86/dispatch.c src/platform/x86/codec.c)
   endif()
   list(TRANSFORM sources PREPEND "${QuickWebP_SOURCE_DIR}/")
   set(${out} "${sources}" PARENT_SCOPE)

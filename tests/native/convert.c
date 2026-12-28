@@ -153,7 +153,22 @@ static void colors(void) {
   free(s);
 }
 
+/* Verify every unsigned byte plus signed byte, including both saturation
+ * endpoints. This also covers the x86 mixed-signedness SIMD replacement. */
+static void saturating_add(void) {
+  for (int a = 0; a < 256; ++a) {
+    for (int b = -128; b < 128; b += 16) {
+      int8_t delta[16];
+      uint8_t result[16];
+      for (int i = 0; i < 16; ++i) delta[i] = (int8_t)(b + i);
+      vst1q_u8(result, vsqaddq_u8(vdupq_n_u8((uint8_t)a), vld1q_s8(delta)));
+      for (int i = 0; i < 16; ++i) CHECK(result[i] == qw_max(0, qw_min(255, a + b + i)));
+    }
+  }
+}
+
 int main(void) {
+  saturating_add();
   curves();
   colors();
   for (int w = 1; w <= 70; w++)

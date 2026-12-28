@@ -78,18 +78,22 @@ function(_quickwebp_library target)
   endif()
 endfunction()
 
-# Only the selected pixel kernels are compiled for multiple instruction sets.
-# Keep these objects out of LTO so ISA-specific instructions stay inside them.
+# Selected pixel kernels and the hot codec stages are compiled for multiple
+# instruction sets. Keep these objects out of LTO so ISA-specific instructions
+# stay inside them.
 function(_quickwebp_kernels target)
   set(units "")
+  set(stages src/vp8l/write.c)
   if(NOT QUICKWEBP_NO_LOSSY)
     list(APPEND units src/vp8/convert.c src/vp8/analyze.c)
     if(NOT QUICKWEBP_NO_DECODE)
       list(APPEND units src/vp8/read_rgba.c)
+      list(APPEND stages src/vp8/read.c)
     endif()
   endif()
   if(NOT QUICKWEBP_NO_DECODE)
     list(APPEND units src/vp8l/read_simd.c)
+    list(APPEND stages src/vp8l/read.c)
   endif()
   if(NOT QUICKWEBP_NO_LOSSLESS)
     list(APPEND units src/vp8l/write_simd.c)
@@ -115,6 +119,31 @@ function(_quickwebp_kernels target)
       target_compile_options(${kernel} PRIVATE ${_clang_option}-mavx2)
     endif()
     target_sources(${target} PRIVATE $<TARGET_OBJECTS:${kernel}>)
+
+    # The larger inline-heavy readers and VP8L writer also benefit from
+    # specializing a complete stage. Keep their symbols private and dispatch
+    # once at the internal frame boundary, not inside the macroblock loops.
+    set(stage "${target}_stages_${level}")
+    add_library(${stage} OBJECT ${stages})
+    set_target_properties(${stage} PROPERTIES C_EXTENSIONS OFF
+      POSITION_INDEPENDENT_CODE ON INTERPROCEDURAL_OPTIMIZATION OFF)
+    target_link_libraries(${stage} PRIVATE quickwebp_codec_flags)
+    target_compile_definitions(${stage} PRIVATE QUICKWEBP_X86_DISPATCH=1
+      qw_vp8_read=qw_vp8_read_${level} qw_vp8_check=qw_vp8_check_${level}
+      qw_vp8l_write=qw_vp8l_write_${level} qw_encode_mask=qw_encode_mask_${level}
+      qw_vp8l_read=qw_vp8l_read_${level} qw_vp8l_check=qw_vp8l_check_${level}
+      qw_vp8l_mask=qw_vp8l_mask_${level})
+    foreach(feature LOSSLESS LOSSY DECODE THREADS)
+      if(QUICKWEBP_NO_${feature})
+        target_compile_definitions(${stage} PRIVATE QUICKWEBP_NO_${feature}=1)
+      endif()
+    endforeach()
+    if(level STREQUAL "sse41")
+      target_compile_options(${stage} PRIVATE ${_clang_option}-msse4.1)
+    elseif(level STREQUAL "avx2")
+      target_compile_options(${stage} PRIVATE ${_clang_option}-mavx2)
+    endif()
+    target_sources(${target} PRIVATE $<TARGET_OBJECTS:${stage}>)
   endforeach()
 endfunction()
 

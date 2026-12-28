@@ -70,7 +70,7 @@ static void choose_modes(void *opaque, size_t task) {
         const int x = bx * block, x1 = qw_min(x + block, w);
         const int inside = x && y && x1 < w && y + block == y1;
         const uint8_t *src = ctx->rgba + y * ctx->stride + 4 * x;
-        uint32_t tile[64], best_tile[64];
+        uint32_t tile[64], best_tile[64] = {0};
         uint32_t *here = ctx->p + y * w + x;
         Feature unused;
         uint64_t least = UINT64_MAX;
