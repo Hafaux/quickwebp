@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21...4.0)
-project(QuickWebP VERSION 0.7.0 LANGUAGES C
+project(QuickWebP VERSION 0.7.1 LANGUAGES C
   DESCRIPTION "Lossy and lossless WebP codec")
 
 include(GNUInstallDirs)

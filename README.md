@@ -4,7 +4,7 @@ QuickWebP encodes and decodes still and animated WebP images in C11. It supports
 [libwebp 1.6 codec, mux and demux APIs](docs/codec.md#libwebp-compatibility) and includes
 a CLI and bindings for Node.js, Bun, Python and Rust.
 
-[**Download 0.7.0**](https://github.com/Hafaux/quickwebp/releases/tag/v0.7.0) · [Build from source](docs/build.md) · [Benchmarks](benchmarks/README.md)
+[**Download 0.7.1**](https://github.com/Hafaux/quickwebp/releases/tag/v0.7.1) · [Build from source](docs/build.md) · [Benchmarks](benchmarks/README.md)
 
 ```sh
 quickwebp -q85 photo.jpg
