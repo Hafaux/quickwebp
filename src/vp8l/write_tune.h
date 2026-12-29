@@ -163,11 +163,25 @@ static inline uint8x8_t short_loss(int8x8_t x) {
   return vmin_u8(vreinterpret_u8_s8(vabs_s8(x)), vdup_n_u8(8));
 }
 
+/* The first candidate is the identity. Its bias avoids spending bits on
+ * a correction that only makes a small difference. */
+static const int8_t green_coeff[] = {0, -32, -16, -8, 8, 16};
+static const int8_t red_coeff[] = {12, 32, -16, -32, 24};
+
+WRITE_INLINE int best_coefficient(const int *cost, int count) {
+  int index = 0, best = cost[0] - 7;
+  WRITE_UNROLL
+  for (int k = 1; k < count; ++k)
+    if (cost[k] < best) best = cost[k], index = k;
+  return index;
+}
+
 #if defined(SIMDE_X86_AVX2_NATIVE)
 /* Keep each of the eight signed colour residuals in its own 32-bit lane.
  * This avoids repeated four-way byte deinterleave and re-interleave on x86. */
 static inline __m256i signed_channel(__m256i p, unsigned shift) {
-  return _mm256_srai_epi32(_mm256_slli_epi32(_mm256_srlv_epi32(p, _mm256_set1_epi32((int)shift)), 24), 24);
+  return _mm256_srai_epi32(
+      _mm256_slli_epi32(_mm256_srlv_epi32(p, _mm256_set1_epi32((int)shift)), 24), 24);
 }
 
 static inline __m256i scale_wide(__m256i x, int coeff) {
@@ -188,83 +202,72 @@ static inline int sum8_wide(__m256i x) {
 }
 
 static uint32_t colour_tile_wide(uint32_t *p, int width) {
-  static const int8_t green[] = {0, -32, -16, -8, 8, 16};
-  static const int8_t red[] = {12, 32, -16, -32, 24};
   __m256i sr[6] = {0}, sb[11] = {0};
   for (int i = 0; i < 8; ++i) {
     const __m256i x = _mm256_loadu_si256((const __m256i *)(p + i * width));
-    const __m256i r = signed_channel(x, 0), g = signed_channel(x, 8), b = signed_channel(x, 16);
+    const __m256i r = signed_channel(x, 0), g = signed_channel(x, 8),
+                  b = signed_channel(x, 16);
     WRITE_UNROLL
     for (int k = 0; k < 6; ++k) {
-      __m256i d = scale_wide(g, green[k]);
+      __m256i d = scale_wide(g, green_coeff[k]);
       sr[k] = _mm256_add_epi32(sr[k], short_loss_wide(_mm256_sub_epi32(r, d)));
       sb[k] = _mm256_add_epi32(sb[k], short_loss_wide(_mm256_sub_epi32(b, d)));
     }
     WRITE_UNROLL
     for (int k = 0; k < 5; ++k)
-      sb[6+k] = _mm256_add_epi32(sb[6+k], short_loss_wide(_mm256_sub_epi32(b, scale_wide(r, red[k]))));
+      sb[6 + k] = _mm256_add_epi32(
+          sb[6 + k], short_loss_wide(_mm256_sub_epi32(b, scale_wide(r, red_coeff[k]))));
   }
-  int ir = 0, ib = 0, best_r = sum8_wide(sr[0]) - 7, best_b = sum8_wide(sb[0]) - 7;
+  int red_cost[6], blue_cost[11];
   WRITE_UNROLL
-  for (int k = 1; k < 6; ++k) {
-    int cost = sum8_wide(sr[k]);
-    if (cost < best_r) best_r = cost, ir = k;
-  }
+  for (int k = 0; k < 6; ++k) red_cost[k] = sum8_wide(sr[k]);
   WRITE_UNROLL
-  for (int k = 1; k < 11; ++k) {
-    int cost = sum8_wide(sb[k]);
-    if (cost < best_b) best_b = cost, ib = k;
-  }
+  for (int k = 0; k < 11; ++k) blue_cost[k] = sum8_wide(sb[k]);
+  const int ir = best_coefficient(red_cost, 6), ib = best_coefficient(blue_cost, 11);
   if (!(ir | ib)) return 0;
-  const int gr = green[ir], gb = ib < 6 ? green[ib] : 0, rb = ib < 6 ? 0 : red[ib-6];
+  const int gr = green_coeff[ir], gb = ib < 6 ? green_coeff[ib] : 0,
+            rb = ib < 6 ? 0 : red_coeff[ib - 6];
   for (int i = 0; i < 8; ++i) {
     __m256i x = _mm256_loadu_si256((const __m256i *)(p + i * width));
-    const __m256i r = signed_channel(x, 0), g = signed_channel(x, 8), b = signed_channel(x, 16);
+    const __m256i r = signed_channel(x, 0), g = signed_channel(x, 8),
+                  b = signed_channel(x, 16);
     const __m256i db = _mm256_add_epi32(scale_wide(g, gb), scale_wide(r, rb));
-    const __m256i nr = _mm256_and_si256(_mm256_sub_epi32(r, scale_wide(g, gr)), _mm256_set1_epi32(255));
+    const __m256i nr =
+        _mm256_and_si256(_mm256_sub_epi32(r, scale_wide(g, gr)), _mm256_set1_epi32(255));
     const __m256i nb = _mm256_and_si256(_mm256_sub_epi32(b, db), _mm256_set1_epi32(255));
     x = _mm256_or_si256(_mm256_and_si256(x, _mm256_set1_epi32((int32_t)0xff00ff00u)),
-                         _mm256_or_si256(nr, _mm256_slli_epi32(nb, 16)));
+                        _mm256_or_si256(nr, _mm256_slli_epi32(nb, 16)));
     _mm256_storeu_si256((__m256i *)(p + i * width), x);
   }
   return ((uint32_t)(uint8_t)gr << 16) | ((uint32_t)(uint8_t)gb << 8) | (uint8_t)rb;
 }
 #endif
 
-/* Test independent colour predictors for the red and blue residuals. The
- * clipped error limits the influence of a sharp edge on the rest of a
- * block. The all-zero tuple gets a small preference to keep the map cheap. */
 static inline uint32_t colour_tile_narrow(uint32_t *p, int width) {
-  static const int8_t green[] = {0, -32, -16, -8, 8, 16};
-  static const int8_t red[] = {12, 32, -16, -32, 24};
   uint8x8_t sr[6] = {0}, sb[11] = {0};
   for (int i = 0; i < 8; i++) {
     int8x8x4_t c = vld4_s8((const int8_t *)(p + i * width));
     WRITE_UNROLL
     for (int k = 0; k < 6; k++) {
-      int8x8_t d = scale8(c.val[1], green[k]);
+      int8x8_t d = scale8(c.val[1], green_coeff[k]);
       sr[k] = vadd_u8(sr[k], short_loss(vsub_s8(c.val[0], d)));
       sb[k] = vadd_u8(sb[k], short_loss(vsub_s8(c.val[2], d)));
     }
     WRITE_UNROLL
     for (int k = 0; k < 5; k++) {
-      int8x8_t d = scale8(c.val[0], red[k]);
+      int8x8_t d = scale8(c.val[0], red_coeff[k]);
       sb[6 + k] = vadd_u8(sb[6 + k], short_loss(vsub_s8(c.val[2], d)));
     }
   }
-  int ir = 0, ib = 0, best_r = vaddlv_u8(sr[0]) - 7, best_b = vaddlv_u8(sb[0]) - 7;
+  int red_cost[6], blue_cost[11];
   WRITE_UNROLL
-  for (int k = 1; k < 6; k++) {
-    int cost = vaddlv_u8(sr[k]);
-    if (cost < best_r) best_r = cost, ir = k;
-  }
+  for (int k = 0; k < 6; ++k) red_cost[k] = vaddlv_u8(sr[k]);
   WRITE_UNROLL
-  for (int k = 1; k < 11; k++) {
-    int cost = vaddlv_u8(sb[k]);
-    if (cost < best_b) best_b = cost, ib = k;
-  }
+  for (int k = 0; k < 11; ++k) blue_cost[k] = vaddlv_u8(sb[k]);
+  const int ir = best_coefficient(red_cost, 6), ib = best_coefficient(blue_cost, 11);
   if (!(ir | ib)) return 0;
-  int gr = green[ir], gb = ib < 6 ? green[ib] : 0, rb = ib < 6 ? 0 : red[ib - 6];
+  int gr = green_coeff[ir], gb = ib < 6 ? green_coeff[ib] : 0,
+      rb = ib < 6 ? 0 : red_coeff[ib - 6];
   for (int i = 0; i < 8; i++) {
     int8x8x4_t c = vld4_s8((const int8_t *)(p + i * width));
     int8x8_t db = vadd_s8(scale8(c.val[1], gb), scale8(c.val[0], rb));

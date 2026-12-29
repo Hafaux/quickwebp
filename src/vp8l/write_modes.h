@@ -59,7 +59,6 @@ static void choose_modes(void *opaque, size_t task) {
   const ModeWork *ctx = opaque;
   const Layout *fmt = ctx->fmt;
   const int w = fmt->pitch, block = 1 << fmt->tile_bits;
-  static const int order[] = {11, 1, 2, 7, 12, 13, 3, 4, 5, 6, 8, 9, 10};
   for (int s = (int)task; s < ctx->count; s += ctx->jobs) {
     Strip *st = ctx->strips + s;
     uint32_t seen = 0;
@@ -76,7 +75,7 @@ static void choose_modes(void *opaque, size_t task) {
         uint64_t least = UINT64_MAX;
         int best = modes[bx];
         for (int k = 0; k < ctx->tries; k++) {
-          const int mode = order[k];
+          const int mode = predictor_order[k];
           uint64_t cost = ctx->mode[mode] + (bx && modes[bx - 1] != mode ? 4096u : 0);
           if (inside) {
             interior(src, ctx->stride, tile, 8, mode, ctx->green, fmt->cross);
@@ -94,7 +93,7 @@ static void choose_modes(void *opaque, size_t task) {
         modes[bx] = (uint8_t)best;
         if (inside)
           for (int j = 0; j < 8; j++) memcpy(here + j * w, best_tile + 8 * j, 32);
-        else if (order[ctx->tries - 1] != best)
+        else if (predictor_order[ctx->tries - 1] != best)
           filter_tile(ctx->rgba, ctx->stride, w, x, x1, y, y1, ctx->p, best, ctx->green,
                       fmt->cross, &unused);
         for (int j = y; j < y1; j++)

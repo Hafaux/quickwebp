@@ -1,6 +1,6 @@
 include("${CMAKE_CURRENT_LIST_DIR}/QuickWebPSources.cmake")
 
-quickwebp_sources(_codec_sources)
+quickwebp_sources(_codec_sources _x86_sources)
 if(BUILD_SHARED_LIBS)
   quickwebp_write_exports(_exports)
   if(QUICKWEBP_CORE_ONLY AND NOT QUICKWEBP_NO_DECODE)
@@ -78,82 +78,46 @@ function(_quickwebp_library target)
   endif()
 endfunction()
 
-# Selected pixel kernels and the hot codec stages are compiled for multiple
-# instruction sets. Keep these objects out of LTO so ISA-specific instructions
-# stay inside them.
+# Give each tier its own complete codec stages. Calls within a tier go
+# directly to the matching implementation. Only dispatch.c selects a tier.
 function(_quickwebp_kernels target)
-  set(units "")
-  set(stages src/vp8l/write.c)
-  if(NOT QUICKWEBP_NO_LOSSY)
-    list(APPEND units src/vp8/convert.c src/vp8/analyze.c)
-    list(APPEND stages src/vp8/write.c)
-    if(NOT QUICKWEBP_NO_DECODE)
-      list(APPEND units src/vp8/read_rgba.c)
-      list(APPEND stages src/vp8/read.c)
-    endif()
-  endif()
-  if(NOT QUICKWEBP_NO_DECODE)
-    list(APPEND units src/vp8l/read_simd.c)
-    list(APPEND stages src/vp8l/read.c)
-  endif()
-  if(NOT QUICKWEBP_NO_LOSSLESS)
-    list(APPEND units src/vp8l/write_simd.c)
-  endif()
-  target_compile_definitions(${target} PRIVATE QUICKWEBP_X86_DISPATCH=1)
+  set(symbols qw_import qw_import_mapped qw_analyze qw_color_rows qw_read_pixels
+    qw_vp8_write qw_vp8_hide qw_vp8_write_planes qw_vp8_read qw_vp8_check
+    qw_vp8l_write qw_encode_mask qw_vp8l_read qw_vp8l_check qw_vp8l_mask)
   foreach(level base sse41 avx2)
-    set(kernel "${target}_pixels_${level}")
-    add_library(${kernel} OBJECT ${units})
+    set(kernel "${target}_${level}")
+    add_library(${kernel} OBJECT ${_x86_sources})
+    # Keep ISA-specific instructions inside these objects even in LTO builds.
     set_target_properties(${kernel} PROPERTIES C_EXTENSIONS OFF
       POSITION_INDEPENDENT_CODE ON INTERPROCEDURAL_OPTIMIZATION OFF)
     target_link_libraries(${kernel} PRIVATE quickwebp_codec_flags)
     target_compile_definitions(${kernel} PRIVATE QUICKWEBP_X86_DISPATCH=1
-      qw_import=qw_import_${level} qw_import_mapped=qw_import_mapped_${level}
-      qw_analyze=qw_analyze_${level} QW_COLOR_ROWS=qw_color_rows_${level}
-      QW_READ_PIXELS=qw_read_pixels_${level} QW_WRITE_PIXELS=qw_write_pixels_${level})
+      ${_codec_features})
+    foreach(symbol IN LISTS symbols)
+      target_compile_definitions(${kernel} PRIVATE "${symbol}=${symbol}_${level}")
+    endforeach()
+    if(NOT MSVC)
+      target_compile_options(${kernel} PRIVATE "-ffile-prefix-map=${QuickWebP_SOURCE_DIR}=.")
+    endif()
     if(level STREQUAL "sse41")
       target_compile_options(${kernel} PRIVATE ${_clang_option}-msse4.1)
     elseif(level STREQUAL "avx2")
       target_compile_options(${kernel} PRIVATE ${_clang_option}-mavx2)
     endif()
     target_sources(${target} PRIVATE $<TARGET_OBJECTS:${kernel}>)
-
-    # The larger inline-heavy readers and writers also benefit from
-    # specializing a complete stage. Keep their symbols private and dispatch
-    # once at the internal frame boundary, not inside the macroblock loops.
-    set(stage "${target}_stages_${level}")
-    add_library(${stage} OBJECT ${stages})
-    set_target_properties(${stage} PROPERTIES C_EXTENSIONS OFF
-      POSITION_INDEPENDENT_CODE ON INTERPROCEDURAL_OPTIMIZATION OFF)
-    target_link_libraries(${stage} PRIVATE quickwebp_codec_flags)
-    target_compile_definitions(${stage} PRIVATE QUICKWEBP_X86_DISPATCH=1
-      qw_vp8_read=qw_vp8_read_${level} qw_vp8_check=qw_vp8_check_${level}
-      qw_vp8_write=qw_vp8_write_${level} qw_vp8_hide=qw_vp8_hide_${level}
-      qw_vp8_write_planes=qw_vp8_write_planes_${level}
-      qw_vp8l_write=qw_vp8l_write_${level} qw_encode_mask=qw_encode_mask_${level}
-      qw_vp8l_read=qw_vp8l_read_${level} qw_vp8l_check=qw_vp8l_check_${level}
-      qw_vp8l_mask=qw_vp8l_mask_${level})
-    foreach(feature LOSSLESS LOSSY DECODE THREADS)
-      if(QUICKWEBP_NO_${feature})
-        target_compile_definitions(${stage} PRIVATE QUICKWEBP_NO_${feature}=1)
-      endif()
-    endforeach()
-    if(level STREQUAL "sse41")
-      target_compile_options(${stage} PRIVATE ${_clang_option}-msse4.1)
-    elseif(level STREQUAL "avx2")
-      target_compile_options(${stage} PRIVATE ${_clang_option}-mavx2)
-    endif()
-    target_sources(${target} PRIVATE $<TARGET_OBJECTS:${stage}>)
   endforeach()
 endfunction()
 
 function(_quickwebp_add_codec target)
   add_library(${target} ${_codec_sources} ${_codec_platform})
   target_link_libraries(${target} PRIVATE $<BUILD_INTERFACE:quickwebp_codec_flags>)
+  set(_codec_features "")
   foreach(feature LOSSLESS LOSSY DECODE THREADS)
     if(QUICKWEBP_NO_${feature})
-      target_compile_definitions(${target} PUBLIC QUICKWEBP_NO_${feature}=1)
+      list(APPEND _codec_features QUICKWEBP_NO_${feature}=1)
     endif()
   endforeach()
+  target_compile_definitions(${target} PUBLIC ${_codec_features})
   if(QUICKWEBP_X86_DISPATCH)
     _quickwebp_kernels(${target})
   endif()

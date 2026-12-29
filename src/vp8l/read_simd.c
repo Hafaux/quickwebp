@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-/* Compiled once per x86 tier. QW_READ_PIXELS is the symbol of this tier. */
+/* Compiled in the same x86 tier as the VP8L reader. */
 #include "read_output.h"
 
 #ifdef QUICKWEBP_X86_DISPATCH
@@ -98,7 +98,7 @@ static inline void color_row(const uint32_t *src, uint8_t *dst, const uint8_t *a
 }
 #endif
 
-void QW_READ_PIXELS(const uint32_t *p, int width, int height, uint8_t *dst, size_t stride,
+void qw_read_pixels(const uint32_t *p, int width, int height, uint8_t *dst, size_t stride,
                     int alpha, int green, int top) {
 #ifdef QUICKWEBP_NO_LOSSY
   (void)alpha;

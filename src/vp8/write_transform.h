@@ -80,11 +80,11 @@ static inline Matrix forward_matrix(uint8x16_t src, uint8x16_t pred) {
   /* Reuse the full-register pair transform for one block. The upper half
    * is independent, so duplicating the input preserves the lower result. */
   Matrix d = differences(src, pred);
-  int16x8_t rows[4] = {vcombine_s16(d.a, d.a), vcombine_s16(d.b, d.b),
-                        vcombine_s16(d.c, d.c), vcombine_s16(d.d, d.d)};
+  int16x8_t rows[4] = {vcombine_s16(d.a, d.a), vcombine_s16(d.b, d.b), vcombine_s16(d.c, d.c),
+                       vcombine_s16(d.d, d.d)};
   qw_forward_pair(rows);
-  return (Matrix){vget_low_s16(rows[0]), vget_low_s16(rows[1]),
-                  vget_low_s16(rows[2]), vget_low_s16(rows[3])};
+  return (Matrix){vget_low_s16(rows[0]), vget_low_s16(rows[1]), vget_low_s16(rows[2]),
+                  vget_low_s16(rows[3])};
 #else
   Matrix x = transpose4(differences(src, pred));
   int16x4_t a = vadd_s16(x.a, x.d), b = vadd_s16(x.b, x.c);

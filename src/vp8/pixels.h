@@ -86,8 +86,8 @@ static inline uint8x16_t correct(uint8x16_t p, const int16_t *coeff, int dc, int
   if (ac) {
     __m128i a = _mm_loadu_si128((const __m128i *)(const void *)coeff);
     __m128i b = _mm_loadu_si128((const __m128i *)(const void *)(coeff + 8));
-    a = _mm_and_si128(a, _mm_setr_epi16(0,-1,-1,-1,-1,-1,-1,-1));
-    ac = _mm_movemask_epi8(_mm_cmpeq_epi8(_mm_or_si128(a,b), _mm_setzero_si128())) != 0xffff;
+    a = _mm_and_si128(a, _mm_setr_epi16(0, -1, -1, -1, -1, -1, -1, -1));
+    ac = _mm_movemask_epi8(_mm_cmpeq_epi8(_mm_or_si128(a, b), _mm_setzero_si128())) != 0xffff;
     dc = (int16_t)dc;
   }
 #endif

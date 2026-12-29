@@ -94,13 +94,18 @@ static inline void prepare_search(Search *search, const Scales *scale, int quali
  * assign each nonzero lane its bit in the result and sum the disjoint bits.
  * NEON can pack the shuffled byte masks; SSSE3 uses a movemask. */
 #if defined(SIMDE_X86_SSSE3_NATIVE)
+static inline __m128i scan_order(void) {
+  return _mm_setr_epi8(0, 1, 4, 8, 5, 2, 3, 6, 9, 12, 13, 10, 7, 11, 14, 15);
+}
+
 enum { BITS_PER_COEFF = 1 };
 static inline uint64_t occupied(int16x8_t lo, int16x8_t hi) {
   const __m128i zero = _mm_setzero_si128();
-  const __m128i order = _mm_setr_epi8(0,1,4,8,5,2,3,6,9,12,13,10,7,11,14,15);
+  const __m128i order = scan_order();
   __m128i mask = _mm_packs_epi16(_mm_cmpeq_epi16(simde_int16x8_to_m128i(lo), zero),
                                  _mm_cmpeq_epi16(simde_int16x8_to_m128i(hi), zero));
-  return (uint64_t)(0xffffu ^ (unsigned)_mm_movemask_epi8(_mm_shuffle_epi8(mask, order))) << 48;
+  return (uint64_t)(0xffffu ^ (unsigned)_mm_movemask_epi8(_mm_shuffle_epi8(mask, order)))
+         << 48;
 }
 #elif (defined(__SSE2__) || defined(_M_X64)) && !defined(__SSSE3__)
 enum { BITS_PER_COEFF = 1 };
@@ -175,7 +180,8 @@ static inline unsigned estimate(Matrix f, const Scale *s, const Trim *t, unsigne
   int16x8_t d1 = vmlsq_s16(h, b, s->step[1]);
 #if defined(SIMDE_X86_SSE2_NATIVE)
   const __m128i x = simde_int16x8_to_m128i(d0), y = simde_int16x8_to_m128i(d1);
-  int32x4_t sum = simde_int32x4_from_m128i(_mm_add_epi32(_mm_madd_epi16(x, x), _mm_madd_epi16(y, y)));
+  int32x4_t sum =
+      simde_int32x4_from_m128i(_mm_add_epi32(_mm_madd_epi16(x, x), _mm_madd_epi16(y, y)));
 #else
   int32x4_t sum = vmull_s16(vget_low_s16(d0), vget_low_s16(d0));
   sum = vmlal_s16(sum, vget_high_s16(d0), vget_high_s16(d0));
@@ -193,40 +199,54 @@ static inline unsigned estimate(Matrix f, const Scale *s, const Trim *t, unsigne
  * scalar candidates. Each 128-bit lane produces exactly one estimate. */
 static inline __m256i estimate_both_rows(int16x8_t a, int16x8_t b) {
   const __m128i x = simde_int16x8_to_m128i(a), y = simde_int16x8_to_m128i(b);
-  return _mm256_set_m128i(_mm_unpackhi_epi64(x,y),_mm_unpacklo_epi64(x,y));
+  return _mm256_set_m128i(_mm_unpackhi_epi64(x, y), _mm_unpacklo_epi64(x, y));
 }
 static inline __m256i estimate_widths(__m256i a) {
   const __m256i nibble = _mm256_set1_epi8(15);
-  const __m256i lut = _mm256_broadcastsi128_si256(_mm_setr_epi8(0,1,2,2,3,3,3,3,4,4,4,4,4,4,4,4));
-  const __m256i hi = _mm256_and_si256(_mm256_srli_epi16(a,4),nibble);
-  const __m256i lo = _mm256_and_si256(a,nibble);
-  __m256i widths = _mm256_blendv_epi8(_mm256_add_epi8(_mm256_shuffle_epi8(lut,hi),_mm256_set1_epi8(4)),
-                                      _mm256_shuffle_epi8(lut,lo),_mm256_cmpeq_epi8(hi,_mm256_setzero_si256()));
-  const __m256i upper = _mm256_srli_epi16(widths,8);
-  const __m256i lower = _mm256_and_si256(widths,_mm256_set1_epi16(255));
-  return _mm256_blendv_epi8(_mm256_add_epi16(upper,_mm256_set1_epi16(8)),lower,_mm256_cmpeq_epi16(upper,_mm256_setzero_si256()));
+  const __m256i lut = _mm256_broadcastsi128_si256(
+      _mm_setr_epi8(0, 1, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4));
+  const __m256i hi = _mm256_and_si256(_mm256_srli_epi16(a, 4), nibble);
+  const __m256i lo = _mm256_and_si256(a, nibble);
+  __m256i widths = _mm256_blendv_epi8(
+      _mm256_add_epi8(_mm256_shuffle_epi8(lut, hi), _mm256_set1_epi8(4)),
+      _mm256_shuffle_epi8(lut, lo), _mm256_cmpeq_epi8(hi, _mm256_setzero_si256()));
+  const __m256i upper = _mm256_srli_epi16(widths, 8);
+  const __m256i lower = _mm256_and_si256(widths, _mm256_set1_epi16(255));
+  return _mm256_blendv_epi8(_mm256_add_epi16(upper, _mm256_set1_epi16(8)), lower,
+                            _mm256_cmpeq_epi16(upper, _mm256_setzero_si256()));
 }
-static inline void estimate_both(int16x8_t r[4], const Scale *s, const Trim *t,
+static inline void estimate_both(const int16x8_t r[4], const Scale *s, const Trim *t,
                                  unsigned weight, unsigned result[2]) {
-  __m256i l = _mm256_abs_epi16(estimate_both_rows(r[0],r[1]));
-  __m256i h = _mm256_abs_epi16(estimate_both_rows(r[2],r[3]));
-  __m256i a = _mm256_mulhrs_epi16(l,_mm256_broadcastsi128_si256(simde_int16x8_to_m128i(t->gain[0])));
-  __m256i b = _mm256_mulhrs_epi16(h,_mm256_broadcastsi128_si256(simde_int16x8_to_m128i(t->gain[1])));
-  __m256i d0 = _mm256_sub_epi16(l,_mm256_mullo_epi16(a,_mm256_broadcastsi128_si256(simde_int16x8_to_m128i(s->step[0]))));
-  __m256i d1 = _mm256_sub_epi16(h,_mm256_mullo_epi16(b,_mm256_broadcastsi128_si256(simde_int16x8_to_m128i(s->step[1]))));
-  __m256i err = _mm256_add_epi32(_mm256_madd_epi16(d0,d0),_mm256_madd_epi16(d1,d1));
-  err = _mm256_hadd_epi32(err,err); err = _mm256_hadd_epi32(err,err);
-  __m256i widths = _mm256_sad_epu8(_mm256_add_epi16(estimate_widths(a),estimate_widths(b)),_mm256_setzero_si256());
-  widths = _mm256_add_epi32(widths,_mm256_srli_si256(widths,8));
-  const __m256i order = _mm256_broadcastsi128_si256(_mm_setr_epi8(0,1,4,8,5,2,3,6,9,12,13,10,7,11,14,15));
+  __m256i l = _mm256_abs_epi16(estimate_both_rows(r[0], r[1]));
+  __m256i h = _mm256_abs_epi16(estimate_both_rows(r[2], r[3]));
+  __m256i a =
+      _mm256_mulhrs_epi16(l, _mm256_broadcastsi128_si256(simde_int16x8_to_m128i(t->gain[0])));
+  __m256i b =
+      _mm256_mulhrs_epi16(h, _mm256_broadcastsi128_si256(simde_int16x8_to_m128i(t->gain[1])));
+  __m256i d0 = _mm256_sub_epi16(
+      l,
+      _mm256_mullo_epi16(a, _mm256_broadcastsi128_si256(simde_int16x8_to_m128i(s->step[0]))));
+  __m256i d1 = _mm256_sub_epi16(
+      h,
+      _mm256_mullo_epi16(b, _mm256_broadcastsi128_si256(simde_int16x8_to_m128i(s->step[1]))));
+  __m256i err = _mm256_add_epi32(_mm256_madd_epi16(d0, d0), _mm256_madd_epi16(d1, d1));
+  err = _mm256_hadd_epi32(err, err);
+  err = _mm256_hadd_epi32(err, err);
+  __m256i widths = _mm256_sad_epu8(_mm256_add_epi16(estimate_widths(a), estimate_widths(b)),
+                                   _mm256_setzero_si256());
+  widths = _mm256_add_epi32(widths, _mm256_srli_si256(widths, 8));
+  const __m256i order = _mm256_broadcastsi128_si256(scan_order());
   __m256i zero = _mm256_setzero_si256();
-  __m256i present = _mm256_shuffle_epi8(_mm256_packs_epi16(_mm256_cmpeq_epi16(a,zero),_mm256_cmpeq_epi16(b,zero)),order);
+  __m256i present = _mm256_shuffle_epi8(
+      _mm256_packs_epi16(_mm256_cmpeq_epi16(a, zero), _mm256_cmpeq_epi16(b, zero)), order);
   unsigned mask = ~(unsigned)_mm256_movemask_epi8(present);
   unsigned lo = mask & 65535, hi = mask >> 16;
   unsigned end0 = lo ? 32 - __builtin_clz(lo) : 0;
   unsigned end1 = hi ? 32 - __builtin_clz(hi) : 0;
-  result[0] = (unsigned)_mm256_extract_epi32(err,0)*32 + weight*((unsigned)_mm256_extract_epi32(widths,0)*17 + end0*9);
-  result[1] = (unsigned)_mm256_extract_epi32(err,4)*32 + weight*((unsigned)_mm256_extract_epi32(widths,4)*17 + end1*9);
+  result[0] = (unsigned)_mm256_extract_epi32(err, 0) * 32 +
+              weight * ((unsigned)_mm256_extract_epi32(widths, 0) * 17 + end0 * 9);
+  result[1] = (unsigned)_mm256_extract_epi32(err, 4) * 32 +
+              weight * ((unsigned)_mm256_extract_epi32(widths, 4) * 17 + end1 * 9);
 }
 #endif
 
@@ -241,12 +261,16 @@ static inline Matrix alternate(uint8x16_t src, const uint8x16_t pred[10], int ct
   const __m128i pixels = simde_uint8x16_to_m128i(src);
   const __m128i pa = simde_uint8x16_to_m128i(a), pb = simde_uint8x16_to_m128i(b);
   const __m128i zero = _mm_setzero_si128();
-  __m128i x0 = _mm_unpacklo_epi32(pixels,pixels), x1 = _mm_unpackhi_epi32(pixels,pixels);
-  __m128i p0 = _mm_unpacklo_epi32(pa,pb), p1 = _mm_unpackhi_epi32(pa,pb);
-  r[0] = simde_int16x8_from_m128i(_mm_sub_epi16(_mm_unpacklo_epi8(x0,zero),_mm_unpacklo_epi8(p0,zero)));
-  r[1] = simde_int16x8_from_m128i(_mm_sub_epi16(_mm_unpackhi_epi8(x0,zero),_mm_unpackhi_epi8(p0,zero)));
-  r[2] = simde_int16x8_from_m128i(_mm_sub_epi16(_mm_unpacklo_epi8(x1,zero),_mm_unpacklo_epi8(p1,zero)));
-  r[3] = simde_int16x8_from_m128i(_mm_sub_epi16(_mm_unpackhi_epi8(x1,zero),_mm_unpackhi_epi8(p1,zero)));
+  __m128i x0 = _mm_unpacklo_epi32(pixels, pixels), x1 = _mm_unpackhi_epi32(pixels, pixels);
+  __m128i p0 = _mm_unpacklo_epi32(pa, pb), p1 = _mm_unpackhi_epi32(pa, pb);
+  r[0] = simde_int16x8_from_m128i(
+      _mm_sub_epi16(_mm_unpacklo_epi8(x0, zero), _mm_unpacklo_epi8(p0, zero)));
+  r[1] = simde_int16x8_from_m128i(
+      _mm_sub_epi16(_mm_unpackhi_epi8(x0, zero), _mm_unpackhi_epi8(p0, zero)));
+  r[2] = simde_int16x8_from_m128i(
+      _mm_sub_epi16(_mm_unpacklo_epi8(x1, zero), _mm_unpacklo_epi8(p1, zero)));
+  r[3] = simde_int16x8_from_m128i(
+      _mm_sub_epi16(_mm_unpackhi_epi8(x1, zero), _mm_unpackhi_epi8(p1, zero)));
 #else
   for (int i = 0; i < 4; i++) {
     uint32x2_t u = vreinterpret_u32_u8(vget_low_u8(src));
@@ -266,7 +290,7 @@ static inline Matrix alternate(uint8x16_t src, const uint8x16_t pred[10], int ct
   unsigned extra = (search->header * (search->rates[ctx][*best] - search->rates[ctx][cheap])) >> 5;
 #if defined(SIMDE_X86_AVX2_NATIVE)
   unsigned score[2];
-  estimate_both(r,s,t,weight,score);
+  estimate_both(r, s, t, weight, score);
   if (score[1] < score[0] + extra) {
 #else
   if (estimate(y, s, t, weight) < estimate(x, s, t, weight) + extra) {

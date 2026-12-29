@@ -19,12 +19,6 @@
 #include "vp8/read_blocks.h"
 #include "vp8/read_filter.h"
 
-#ifdef QUICKWEBP_X86_DISPATCH
-#include "platform/x86/dispatch.h"
-static ColorRows *const color_kernels[] = {
-    qw_color_rows_base, qw_color_rows_sse41, qw_color_rows_avx2};
-#endif
-
 typedef struct {
   atomic_int tokens, pixels, filtered, busy;
   Neighbors side;
@@ -35,9 +29,6 @@ typedef struct {
 
 typedef struct {
   Format fmt;
-#ifdef QUICKWEBP_X86_DISPATCH
-  ColorRows *convert;
-#endif
   Table *tables;
   qw_alpha *alpha;
   qw_status alpha_status;
@@ -156,9 +147,6 @@ static inline void finish_block(Planes p, Planes next, int pitch, int x, int col
 
 static void emit(Band *b, int y) {
   const int start = 16 * (b->start + y);
-#ifdef QUICKWEBP_X86_DISPATCH
-  ColorRows *color_rows = b->convert;
-#endif
   const uint8_t *alpha = NULL;
   if (b->alpha) {
     if (atomic_load_explicit(&b->alpha_ready, memory_order_acquire)) {
@@ -172,8 +160,8 @@ static void emit(Band *b, int y) {
           &b->pending, &old, last, memory_order_relaxed, memory_order_relaxed)) {}
     }
   }
-  color_rows(picture_at(b, y), b->pitch, b->out + start * b->stride, b->stride,
-             b->width, b->height, start, alpha);
+  qw_color_rows(picture_at(b, y), b->pitch, b->out + start * b->stride, b->stride, b->width,
+                b->height, start, alpha);
 }
 
 /* A macroblock without coefficients can omit the filter at internal
@@ -516,9 +504,6 @@ qw_status qw_vp8_read(qw_workspace *mem, int workers, const qw_frame *frame,
     return QW_ERR_INVALID_DATA;
   b->out = rgba;
   b->stride = stride;
-#ifdef QUICKWEBP_X86_DISPATCH
-  b->convert = color_kernels[qw_x86_level()];
-#endif
   b->cols = (b->width + 15) / 16;
   b->pitch = b->cols * 16 + 64;
   b->alpha = alpha;

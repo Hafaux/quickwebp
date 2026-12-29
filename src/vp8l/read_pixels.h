@@ -4,7 +4,6 @@
 #define QUICKWEBP_READ_PIXELS_H
 #include "read_stream.h"
 #ifdef QUICKWEBP_X86_DISPATCH
-#include "platform/x86/dispatch.h"
 #include "read_output.h"
 #endif
 
@@ -35,9 +34,7 @@ static void output_rows(const uint32_t *p, int w, int first, int h, const View *
   size_t stride = view->stride;
   int alpha = alpha_only(view);
 #ifdef QUICKWEBP_X86_DISPATCH
-  static QwReadPixels *const kernels[] = {qw_read_pixels_base, qw_read_pixels_sse41,
-                                          qw_read_pixels_avx2};
-  kernels[qw_x86_level()](p, w, h, dst, stride, alpha, green, top);
+  qw_read_pixels(p, w, h, dst, stride, alpha, green, top);
 #else
   for (int y = 0; y < h; ++y) {
     uint8_t *row = dst + y * stride;

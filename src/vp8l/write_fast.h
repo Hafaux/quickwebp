@@ -100,7 +100,7 @@ static void fast_strips(void *opaque, size_t task) {
     st->end = last * ctx->width;
     st->hist = ctx->hist + i * ctx->symbols;
     st->begin = st->cursor = ctx->events + st->start / 3;
-    st->mask = pixel_kernel()(ctx->rgba, ctx->width, ctx->stride, first, last, ctx->p, ctx->mode);
+    st->mask = filter_pixels(ctx->rgba, ctx->width, ctx->stride, first, last, ctx->p, ctx->mode);
     if ((st->mask >> 24) && ctx->split) {
       alpha_regions(ctx->layout, ctx->p, first, last, ctx->regions);
       regional_counts(ctx->layout, st, ctx->p, 1, 1, 1);

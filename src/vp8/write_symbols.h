@@ -169,9 +169,9 @@ static void init_writer(void) {
 static inline int last_level(const int16_t *v) {
 #if defined(__SSE2__) || defined(_M_X64)
   const __m128i z = _mm_setzero_si128();
-  __m128i a = _mm_cmpeq_epi16(_mm_loadu_si128((const __m128i *)(const void *)v),z);
-  __m128i b = _mm_cmpeq_epi16(_mm_loadu_si128((const __m128i *)(const void *)(v+8)),z);
-  unsigned mask = (unsigned)_mm_movemask_epi8(_mm_packs_epi16(a,b)) ^ 65535u;
+  __m128i a = _mm_cmpeq_epi16(_mm_loadu_si128((const __m128i *)(const void *)v), z);
+  __m128i b = _mm_cmpeq_epi16(_mm_loadu_si128((const __m128i *)(const void *)(v + 8)), z);
+  unsigned mask = (unsigned)_mm_movemask_epi8(_mm_packs_epi16(a, b)) ^ 65535u;
   return 31 - __builtin_clz(mask | 1);
 #elif defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
   int last = 15;
@@ -190,45 +190,43 @@ static inline int last_level(const int16_t *v) {
 }
 
 static __attribute__((noinline)) uint16_t *describe_values(uint16_t *dst, Census *hist,
-                                                    const int16_t *v, int kind,
-                                                    int context) {
+                                                           const int16_t *v, int kind,
+                                                           int context) {
   int i = kind == 0;
   unsigned index = 16 * (24 * kind + bands[i] + context);
-  {
-    int last = last_level(v);
-    for (; i <= last;) {
-      const int coeff = v[i];
-      if (__builtin_expect((unsigned)(coeff + 66) <= 132, 1)) {
-        uint32_t code = level_code[coeff + 66];
-        const unsigned id = index + (code & 15);
-        hist->count[id]++;
-        /* MAX_CODES reserves three words per coefficient. When the
-         * suffix is absent the next symbol overwrites this spare word. */
-        dst[0] = (uint16_t)id;
-        dst[1] = (uint16_t)(code >> 16);
-        dst += (code >> 6) & 3;
-        context = code & 48;
-      } else {
-        const unsigned excess = (unsigned)abs(coeff) - 67;
-        hist->count[index + 15]++;
-        *dst++ = (uint16_t)(index + 15);
-        *dst++ = (uint16_t)(TAIL6 + (excess >> 6));
-        *dst++ = (uint16_t)(LOW6 + (excess & 63) * 2 + (coeff < 0));
-        context = 32;
-      }
-      ++i;
-      index = 16 * (24 * kind + bands[i & 15]) + context;
+  int last = last_level(v);
+  for (; i <= last;) {
+    const int coeff = v[i];
+    if (__builtin_expect((unsigned)(coeff + 66) <= 132, 1)) {
+      uint32_t code = level_code[coeff + 66];
+      const unsigned id = index + (code & 15);
+      hist->count[id]++;
+      /* MAX_CODES reserves three words per coefficient. When the
+       * suffix is absent the next symbol overwrites this spare word. */
+      dst[0] = (uint16_t)id;
+      dst[1] = (uint16_t)(code >> 16);
+      dst += (code >> 6) & 3;
+      context = code & 48;
+    } else {
+      const unsigned excess = (unsigned)abs(coeff) - 67;
+      hist->count[index + 15]++;
+      *dst++ = (uint16_t)(index + 15);
+      *dst++ = (uint16_t)(TAIL6 + (excess >> 6));
+      *dst++ = (uint16_t)(LOW6 + (excess & 63) * 2 + (coeff < 0));
+      context = 32;
     }
-    if (i == 16) return dst;
+    ++i;
+    index = 16 * (24 * kind + bands[i & 15]) + context;
   }
+  if (i == 16) return dst;
   hist->count[index]++;
   *dst++ = (uint16_t)index;
   return dst;
 }
 
-static inline uint16_t *describe(uint16_t *dst, Census *hist, const int16_t *v,
-                                 int kind, int context, int has_values) {
-  if (has_values) return describe_values(dst,hist,v,kind,context);
+static inline uint16_t *describe(uint16_t *dst, Census *hist, const int16_t *v, int kind,
+                                 int context, int has_values) {
+  if (has_values) return describe_values(dst, hist, v, kind, context);
   const unsigned index = 16 * (24 * kind + bands[kind == 0] + context);
   hist->count[index]++;
   *dst++ = (uint16_t)index;

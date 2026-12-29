@@ -1,11 +1,10 @@
-/* Only the color kernel is instantiated at each x86 instruction set. */
-#if defined(QW_COLOR_ROWS) && (defined(__x86_64__) || defined(_M_X64))
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Color output for the corresponding x86 decoder tier. */
+#ifdef QUICKWEBP_X86_DISPATCH
 #define QW_X86_COLOR 1
 #include <immintrin.h>
-#endif
 #include "vp8/read_rgba.h"
 
-#ifdef QW_X86_COLOR
 #if defined(__AVX2__)
 typedef __m256i ColorLane;
 #define QW_COLOR(name) _mm256_##name
@@ -85,12 +84,5 @@ static inline void color16(uint8_t *dest, const uint8_t *y, uint8x16_t u,
               _mm_unpackhi_epi8(zero, vv), _mm_unpackhi_epi8(aa, zero));
 #endif
   if (n < 16) memcpy(dest, tail, n * 4);
-}
-#endif
-
-#ifdef QW_COLOR_ROWS
-void QW_COLOR_ROWS(Planes p, int pitch, uint8_t *out, size_t stride, int width,
-                   int height, int start, const uint8_t *alpha) {
-  color_rows(p, pitch, out, stride, width, height, start, alpha);
 }
 #endif

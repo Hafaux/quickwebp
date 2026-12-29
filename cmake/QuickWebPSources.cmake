@@ -1,5 +1,5 @@
 # One source per line, also usable as a response file with GCC and Clang.
-function(quickwebp_sources out)
+function(quickwebp_sources out kernels)
   set(manifest "${QuickWebP_SOURCE_DIR}/src/sources.txt")
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${manifest}")
   file(STRINGS "${manifest}" sources)
@@ -8,16 +8,24 @@ function(quickwebp_sources out)
   endif()
   if(QUICKWEBP_NO_LOSSY)
     list(FILTER sources EXCLUDE REGEX "^src/vp8/")
-  elseif(QUICKWEBP_X86_DISPATCH)
-    list(REMOVE_ITEM sources src/vp8/convert.c src/vp8/analyze.c)
-    list(APPEND sources src/platform/x86/import.c)
   endif()
-  # VP8L is also the coding used by compressed ALPH chunks. In lossy-only
-  # builds these units leave out their full-image paths.
+
+  # Keep the feature selection above authoritative for all three x86 tiers.
+  # VP8L is also used for compressed alpha in lossy-only builds.
+  set(units "")
   if(QUICKWEBP_X86_DISPATCH)
-    list(REMOVE_ITEM sources src/vp8/write.c src/vp8/read.c src/vp8l/read.c src/vp8l/write.c)
-    list(APPEND sources src/platform/x86/dispatch.c src/platform/x86/codec.c)
+    set(units ${sources})
+    list(FILTER units INCLUDE REGEX "^src/vp8l?/(analyze|convert|read|write)[.]c$")
+    list(REMOVE_ITEM sources ${units})
+    list(APPEND sources src/platform/x86/dispatch.c)
+    if(NOT QUICKWEBP_NO_DECODE)
+      list(APPEND units src/vp8l/read_simd.c)
+      if(NOT QUICKWEBP_NO_LOSSY)
+        list(APPEND units src/vp8/read_rgba.c)
+      endif()
+    endif()
   endif()
+  set(${kernels} "${units}" PARENT_SCOPE)
   list(TRANSFORM sources PREPEND "${QuickWebP_SOURCE_DIR}/")
   set(${out} "${sources}" PARENT_SCOPE)
 endfunction()

@@ -10,8 +10,6 @@
 
 #include "compat.h"
 #include "core/parallel.h"
-/* The kernels below use the baseline instruction set in every build. */
-#undef QUICKWEBP_X86_DISPATCH
 #include "vp8/opacity.h"
 #include "vp8/read_bits.h"
 #include "vp8/read_blocks.h"

@@ -35,16 +35,15 @@ static inline uint8x16_t qw_x86_saturating_add(uint8x16_t a, int8x16_t b) {
  * parallel. SIMDe otherwise computes CLZ separately for every byte. */
 static inline uint8x16_t qw_x86_clz_u8(uint8x16_t a) {
   const __m128i nibbles = _mm_set1_epi8(15);
-  const __m128i table = _mm_setr_epi8(4, 3, 2, 2, 1, 1, 1, 1,
-                                     0, 0, 0, 0, 0, 0, 0, 0);
+  const __m128i table = _mm_setr_epi8(4, 3, 2, 2, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0);
   const __m128i x = simde_uint8x16_to_m128i(a);
   const __m128i hi = _mm_and_si128(_mm_srli_epi16(x, 4), nibbles);
   const __m128i lo = _mm_and_si128(x, nibbles);
   const __m128i high = _mm_shuffle_epi8(table, hi);
   const __m128i low = _mm_add_epi8(_mm_shuffle_epi8(table, lo), _mm_set1_epi8(4));
   const __m128i zero = _mm_cmpeq_epi8(hi, _mm_setzero_si128());
-  return simde_uint8x16_from_m128i(_mm_or_si128(_mm_and_si128(zero, low),
-                                                _mm_andnot_si128(zero, high)));
+  return simde_uint8x16_from_m128i(
+      _mm_or_si128(_mm_and_si128(zero, low), _mm_andnot_si128(zero, high)));
 }
 #undef vclzq_u8
 #define vclzq_u8(a) qw_x86_clz_u8((a))

@@ -58,14 +58,62 @@ static inline int gap(uint32_t a, uint32_t b) {
  * precedes prediction. Distinguish the opposite order internally. */
 enum { SELECT_RGB = 14 };
 
-typedef uint32_t WritePixels(const uint8_t *, int, size_t, int, int, uint32_t *, int);
-#ifdef QUICKWEBP_X86_DISPATCH
-#include "platform/x86/dispatch.h"
+#if defined(SIMDE_X86_AVX2_NATIVE)
+static inline __m256i avg8_wide(__m256i a, __m256i b) {
+  const __m256i odd = _mm256_and_si256(_mm256_xor_si256(a, b), _mm256_set1_epi8(1));
+  return _mm256_sub_epi8(_mm256_avg_epu8(a, b), odd);
+}
 
-WritePixels qw_write_pixels_base, qw_write_pixels_sse41, qw_write_pixels_avx2;
+static inline __m256i sad4_wide(__m256i a, __m256i b) {
+  __m256i diff = _mm256_sub_epi8(_mm256_max_epu8(a, b), _mm256_min_epu8(a, b));
+  return _mm256_madd_epi16(_mm256_maddubs_epi16(diff, _mm256_set1_epi8(1)),
+                           _mm256_set1_epi16(1));
+}
+
+static inline __m256i green_wide(__m256i residual) {
+  const __m128i mask =
+      _mm_setr_epi8(1, -128, 1, -128, 5, -128, 5, -128, 9, -128, 9, -128, 13, -128, 13, -128);
+  return _mm256_sub_epi8(residual,
+                         _mm256_shuffle_epi8(residual, _mm256_broadcastsi128_si256(mask)));
+}
+
+static inline int filter_wide(const uint8_t *p, const uint8_t *t, uint32_t *out, int y,
+                              int width, int mode, uint32_t *seen) {
+  if (width < 9) return 1;
+  __m256i mask = _mm256_setzero_si256();
+  int x = 1;
+  for (; x + 8 <= width; x += 8) {
+    __m256i c = _mm256_loadu_si256((const __m256i *)(p + x * 4));
+    __m256i l = _mm256_loadu_si256((const __m256i *)(p + x * 4 - 4));
+    __m256i u = _mm256_loadu_si256((const __m256i *)(t + x * 4));
+    __m256i residual;
+    if (!y || mode == 1 || mode == 2) {
+      residual = green_wide(_mm256_sub_epi8(c, !y || mode == 1 ? l : u));
+    } else if (mode == 7) {
+      __m256i pred = avg8_wide(l, u);
+      residual = green_wide(_mm256_sub_epi8(c, pred));
+    } else {
+      __m256i d = _mm256_loadu_si256((const __m256i *)(t + x * 4 - 4));
+      if (mode == 11) {
+        c = green_wide(c);
+        l = green_wide(l);
+        u = green_wide(u);
+        d = green_wide(d);
+      }
+      __m256i left = _mm256_cmpgt_epi32(sad4_wide(l, d), sad4_wide(u, d));
+      residual = _mm256_sub_epi8(c, _mm256_blendv_epi8(u, l, left));
+      if (mode == SELECT_RGB) residual = green_wide(residual);
+    }
+    mask = _mm256_or_si256(mask, residual);
+    _mm256_storeu_si256((__m256i *)(out + x), residual);
+  }
+  uint32_t words[8];
+  _mm256_storeu_si256((__m256i *)words, mask);
+  for (int i = 0; i < 8; i++) *seen |= words[i];
+  return x;
+}
 #endif
 
-#if !defined(QUICKWEBP_X86_DISPATCH) || defined(QW_WRITE_PIXELS)
 /* Return the bitwise union of the residuals. Planes that are zero across a
  * whole strip can skip both histogramming and entropy coding. */
 static inline uint32_t filter_pixels(const uint8_t *rgba, int width, size_t stride, int first,
@@ -80,7 +128,7 @@ static inline uint32_t filter_pixels(const uint8_t *rgba, int width, size_t stri
     line[0] = minus_pixel(decorrelate(read_pixel(p)), base);
     seen |= line[0];
     int x = 1;
-#ifdef WRITE_WIDE
+#if defined(SIMDE_X86_AVX2_NATIVE)
     x = filter_wide(p, t, line, y, width, mode, &seen);
 #endif
     if (!y || mode == 1 || mode == 2) {
@@ -152,19 +200,4 @@ static inline uint32_t filter_pixels(const uint8_t *rgba, int width, size_t stri
   uint32x2_t pairs = vorr_u32(vget_low_u32(lanes), vget_high_u32(lanes));
   return seen | vget_lane_u32(pairs, 0) | vget_lane_u32(pairs, 1);
 }
-
-#endif
-
-#ifndef QW_WRITE_PIXELS
-/* filter_pixels() for this processor. */
-static inline WritePixels *pixel_kernel(void) {
-#ifdef QUICKWEBP_X86_DISPATCH
-  static WritePixels *const filters[] = {qw_write_pixels_base, qw_write_pixels_sse41,
-                                         qw_write_pixels_avx2};
-  return filters[qw_x86_level()];
-#else
-  return filter_pixels;
-#endif
-}
-#endif
 #endif

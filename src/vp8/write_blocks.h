@@ -34,8 +34,9 @@ static inline uint32x4_t add_squares(uint32x4_t sum, uint8x16_t d) {
   /* Pairwise squares are a single pmaddwd after widening bytes. */
   const __m128i x = simde_uint8x16_to_m128i(d), zero = _mm_setzero_si128();
   const __m128i lo = _mm_unpacklo_epi8(x, zero), hi = _mm_unpackhi_epi8(x, zero);
-  return simde_uint32x4_from_m128i(_mm_add_epi32(simde_uint32x4_to_m128i(sum),
-      _mm_add_epi32(_mm_madd_epi16(lo, lo), _mm_madd_epi16(hi, hi))));
+  return simde_uint32x4_from_m128i(
+      _mm_add_epi32(simde_uint32x4_to_m128i(sum),
+                    _mm_add_epi32(_mm_madd_epi16(lo, lo), _mm_madd_epi16(hi, hi))));
 #else
   uint8x8_t a = vget_low_u8(d), b = vget_high_u8(d);
   return vpadalq_u16(vpadalq_u16(sum, vmull_u8(a, a)), vmull_u8(b, b));
@@ -475,8 +476,8 @@ static void clear_tile(const Picture *pic, int x, int y, Border *side,
   }
 }
 
-static void code_block(const Picture *pic, int x, int y, Border *side,
-                     const Border *up, Border *down, Levels *l, int plan) {
+static void code_block(const Picture *pic, int x, int y, Border *side, const Border *up,
+                       Border *down, Levels *l, int plan) {
   int id = y * pic->cols + x;
   qw_choice pick = pic->choice && plan != 2 ? pic->choice[id] : (qw_choice){0};
   if (pic->coverage) {

@@ -93,7 +93,7 @@ typedef struct {
 /* Transforms some rows. Returns the bits that are set in any of the results. */
 static uint32_t fixed_rows(const FixedPixels *px, int first, int last) {
   const Layout *fmt = px->fmt;
-  if (!px->pal) return pixel_kernel()(px->rgba, fmt->width, px->stride, first, last, px->p, 1);
+  if (!px->pal) return filter_pixels(px->rgba, fmt->width, px->stride, first, last, px->p, 1);
   pack(px->pal, px->rgba, fmt->width, px->stride, first, last, px->p + first * fmt->pitch);
   if (px->pal->dense)
     predict_indices(px->pal, px->rgba, px->stride, px->p, fmt->width, first, last);

@@ -38,13 +38,16 @@ static inline void qw_flip(int16x8_t r[4]) {
 
 /* p * a + q * b + bias in 32 bits, then the top bits. */
 #if defined(SIMDE_X86_SSE2_NATIVE)
-static inline int16x8_t rotate_x86(int16x8_t p, int a, int16x8_t q, int b, int bias, int shift) {
+static inline int16x8_t rotate_x86(int16x8_t p, int a, int16x8_t q, int b, int bias,
+                                   int shift) {
   const __m128i x = simde_int16x8_to_m128i(p), y = simde_int16x8_to_m128i(q);
   const uint32_t packed = (uint16_t)a | ((uint32_t)(uint16_t)b << 16);
   const __m128i factors = _mm_set1_epi32((int32_t)packed), offset = _mm_set1_epi32(bias);
   const __m128i count = _mm_cvtsi32_si128(shift);
-  __m128i lo = _mm_sra_epi32(_mm_add_epi32(_mm_madd_epi16(_mm_unpacklo_epi16(x, y), factors), offset), count);
-  __m128i hi = _mm_sra_epi32(_mm_add_epi32(_mm_madd_epi16(_mm_unpackhi_epi16(x, y), factors), offset), count);
+  __m128i lo = _mm_sra_epi32(
+      _mm_add_epi32(_mm_madd_epi16(_mm_unpacklo_epi16(x, y), factors), offset), count);
+  __m128i hi = _mm_sra_epi32(
+      _mm_add_epi32(_mm_madd_epi16(_mm_unpackhi_epi16(x, y), factors), offset), count);
   /* The transform operates on differences of unsigned 8-bit pixels.
    * The first rotated values are bounded by 7600, including rounding;
    * the second rotation is smaller than the first. Both fit int16. */

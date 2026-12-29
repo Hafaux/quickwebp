@@ -12,15 +12,11 @@ typedef struct {
 } Planes;
 
 #ifdef QUICKWEBP_X86_DISPATCH
-typedef void ColorRows(Planes, int, uint8_t *, size_t, int, int, int, const uint8_t *);
-ColorRows qw_color_rows_base;
-ColorRows qw_color_rows_sse41;
-ColorRows qw_color_rows_avx2;
+void qw_color_rows(Planes p, int pitch, uint8_t *out, size_t stride, int width,
+                   int height, int start, const uint8_t *alpha);
 #endif
 
-/* The baseline decoder only needs declarations when the kernel is
- * compiled for several instruction sets. Other builds inline it here. */
-#if !defined(QUICKWEBP_X86_DISPATCH) || defined(QW_COLOR_ROWS)
+#if !defined(QUICKWEBP_X86_DISPATCH) || defined(QW_X86_COLOR)
 #include <arm_neon.h>
 #include <string.h>
 
@@ -127,8 +123,11 @@ static void row_pair(const uint8_t *y, int pitch, const uint8_t *u, const uint8_
 }
 
 /* Row 16k is paired with row 16k-1, except at the top. */
-static inline void color_rows(Planes p, int pitch, uint8_t *out, size_t stride,
-                              int width, int height, int start, const uint8_t *alpha) {
+#ifndef QW_X86_COLOR
+static inline
+#endif
+void qw_color_rows(Planes p, int pitch, uint8_t *out, size_t stride, int width,
+                   int height, int start, const uint8_t *alpha) {
   int rows = height - start, half = pitch / 2;
   if (!start) row_pair(p.y, pitch, p.u, p.v, 0, out, stride, width, 0, alpha);
   for (int i = 1; i < 16 && i < rows; i += 2) {
