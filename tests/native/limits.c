@@ -16,7 +16,7 @@ enum { W = 513, H = 497, N = W * H * 4 };
 static uint8_t input[N], decoded[N], original[N];
 
 /* Opaque fixtures must never touch a mask or depend on the VP8L codec. */
-uint8_t *qw_opacity_pack(uint8_t *a, int width, int height, int workers,
+uint8_t *qw_opacity_pack(const uint8_t *a, int width, int height, int workers,
                          uint32_t *bytes) {
   (void)a;
   (void)width;
@@ -80,6 +80,44 @@ static void retries(int dense) {
          dense ? "compact" : "fast", first, second, third);
 }
 
+/* Fill the accumulator with an arbitrary prefix, then force three rare
+ * segment/skip decisions. Table misses must produce the same bytes as
+ * coding each decision separately, including carries into the prefix. */
+static void check_mode_batches(void) {
+  static const Alphabet book = {.segment = {255, 255, 255}, .skip = 255};
+  const qw_settings settings = {.groups = 4};
+  Prediction m = {.seg = 3, .skip = 1};
+  for (int prefix = 0; prefix < 32; ++prefix) {
+    for (int mode = 0; mode < 14; ++mode) {
+      m.y = mode < 4 ? mode : 4;
+      m.uv = mode % 4;
+      if (m.y == 4) memset(m.small, mode - 4, sizeof(m.small));
+      Interval fast, slow;
+      start_partition(&fast, 1);
+      start_partition(&slow, 1);
+      put_uint(&fast, 0x7fffffffu, prefix);
+      put_uint(&slow, 0x7fffffffu, prefix);
+      emit_modes(&fast, &settings, &book, &m, 1, 1);
+      for (int i = 0; i < 3; ++i) put_decision(&slow, 255, 1);
+      if (m.y == 4) {
+        put_decision(&slow, 145, 0);
+        for (int i = 0; i < 16; ++i) {
+          int up = i < 4 ? 0 : m.small[i - 4];
+          int left = i % 4 ? m.small[i - 1] : 0;
+          slow_symbol(&slow, &intra[100 * up + 10 * left + m.small[i]]);
+        }
+        slow_symbol(&slow, &intra[SMALL_CHROMA + m.uv]);
+      } else {
+        slow_symbol(&slow, &intra[WHOLE_BLOCK + 4 * m.y + m.uv]);
+      }
+      assert(finish_partition(&fast) && finish_partition(&slow));
+      assert(fast.used == slow.used && !memcmp(fast.bytes, slow.bytes, slow.used));
+      free(fast.bytes);
+      free(slow.bytes);
+    }
+  }
+}
+
 static void worst_header(void) {
   /* All 1,048,576 positions in a maximum frame. Make every possible
    * probability update, then encode all predictors using the last plan. */
@@ -141,6 +179,7 @@ int main(void) {
     r = r * 1664525u + 1013904223u;
     input[i] = (i & 3) == 3 ? 255 : (i / (4 * W) < 112 ? 128 : (r >> 24));
   }
+  check_mode_batches();
   worst_header();
   retries(0);
   retries(1);

@@ -32,8 +32,8 @@ static int indexed_tiles(Source *src, Survey s, uint8_t **out, size_t *size) {
 /* Encodes with the transforms of `s`, or only finds the size if `out` is NULL. */
 static int attempt(Source *src, Survey s, uint8_t **out, size_t *size) {
   if (s.kind == SIMPLE)
-    return fast_image(src->mem, src->workers, src->rgba, src->width, src->height, src->stride, out,
-                      size);
+    return fast_image(src->mem, src->workers, src->rgba, src->width, src->height, src->stride,
+                      s.enough, out, size);
   if (!s.kind)
     return adaptive(src->mem, src->workers, s, NULL, src->rgba, src->width, src->height,
                     src->stride, out, size);
@@ -44,6 +44,29 @@ static int attempt(Source *src, Survey s, uint8_t **out, size_t *size) {
                          &src->pal, s.refine == 2, s.limit, out, size);
   return fixed_image(src->mem, src->workers, src->rgba, src->width, src->height, src->height,
                      src->stride, &src->pal, out, size);
+}
+
+/* Check sixteen candidate starts at a time. Most sampled colours in
+ * photographs never appear in the rows above them. */
+static int contains_sample(const uint8_t *row, int width, const uint8_t *sample) {
+  const uint32_t first = read_pixel(sample);
+  const int count = width - 8 + 1;
+  for (int at = 0; at < count; at += 16) {
+    const uint8_t *p = row + 4 * at;
+    const int n = qw_min(16, count - at);
+    if (n == 16) {
+      uint32x4_t hits = vdupq_n_u32(0);
+      WRITE_UNROLL
+      for (int j = 0; j < 16; j += 4) {
+        uint32x4_t pixels = vreinterpretq_u32_u8(vld1q_u8(p + 4 * j));
+        hits = vorrq_u32(hits, vceqq_u32(pixels, vdupq_n_u32(first)));
+      }
+      if (!vmaxvq_u32(hits)) continue;
+    }
+    for (int i = 0; i < n; i++)
+      if (read_pixel(p + 4 * i) == first && !memcmp(p + 4 * i, sample, 32)) return 1;
+  }
+  return 0;
 }
 
 /* Whether nearly all of a few samples appear once more in the rows above them, as in a wall
@@ -64,9 +87,12 @@ static int repeats(const Source *src, int offset) {
     int hit = 0;
     for (int up = 1; up <= rows && !hit && !flat; up++) {
       const uint8_t *row = src->rgba + (size_t)(y - up) * src->stride;
+      if (!offset) {
+        hit = contains_sample(row, w, sample);
+        continue;
+      }
       for (int at = 0; at <= w - length && !hit; at++) {
         const uint32_t step = minus_pixel(read_pixel(row + 4 * at), first);
-        if (step && !offset) continue;
         int same = 1;
         while (same < length && minus_pixel(read_pixel(row + 4 * (at + same)),
                                             read_pixel(sample + 4 * same)) == step)
@@ -156,15 +182,50 @@ static void list_trials(Trials *trials, Survey base, const Palette *pal, int hig
   if (high || base.smooth) add_trial(trials, (Survey){.kind = SIMPLE});
 }
 
-/* Does the last pass for the `turns` smallest, and writes the smallest result. */
-static int best_trial(Source *src, Trials *trials, int turns, int high, uint8_t **out,
-                      size_t *size) {
+/* Refine the smallest candidates and write the winning stream. */
+static int best_trial(Source *src, Trials *trials, int high, uint8_t **out, size_t *size) {
   const int first = next_trial(trials);
   const size_t quickest = trials->costs[first];
-  Survey selected = trials->list[first], last = selected;
+  Survey selected = trials->list[first];
   /* The quick result can stay the best one. */
-  size_t least = selected.raw ? SIZE_MAX : quickest, refined = SIZE_MAX;
-  for (int turn = 0; turn < turns; turn++) {
+  size_t least = selected.raw ? SIZE_MAX : quickest;
+  /* Normal effort refines at most two candidates. Price the runner-up
+   * first so the favorite can write the final file during its search,
+   * without a second parse or an extra output reservation. */
+  if (!high) {
+    trials->costs[first] = SIZE_MAX;
+    int second = next_trial(trials);
+    if (second >= 0 && (trials->costs[second] / 3 * 2 > quickest ||
+                        trials->list[second].kind == SIMPLE))
+      second = -1;
+    int final = first;
+    if (selected.kind == SIMPLE) {
+      final = second;
+    } else if (second >= 0) {
+      Survey other = trials->list[second];
+      other.refine = 1;
+      size_t cost;
+      if (!attempt(src, other, NULL, &cost)) return 0;
+      if (cost < least) selected = other, least = cost;
+    }
+    if (final >= 0) {
+      Survey trial = trials->list[final];
+      trial.refine = 1;
+      /* Keep the original order on ties: quick, first, then second.
+       * The size limit is exclusive. */
+      trial.limit = least + (selected.refine != 0);
+      *out = NULL;
+      if (!attempt(src, trial, out, size)) return 0;
+      if (*out) return 1;
+    }
+    return attempt(src, selected, out, size);
+  }
+
+  /* High effort tries three candidates, then runs the most thorough
+   * search only on the best refined one. */
+  Survey last = selected;
+  size_t refined = SIZE_MAX;
+  for (int turn = 0; turn < 3; turn++) {
     const int next = next_trial(trials);
     /* One that is much larger does not catch up. */
     if (next < 0 || trials->costs[next] / 3 * 2 > quickest) break;
@@ -177,7 +238,18 @@ static int best_trial(Source *src, Trials *trials, int turns, int high, uint8_t 
     if (cost < refined) last = trial, refined = cost;
     if (cost < least) selected = trial, least = cost;
   }
-  if (high && last.refine) {
+  /* The quick indexed parse can spend more on region tables than on
+   * long runs of indices. Keep the normal-effort result in contention
+   * even when those tables pushed it out of the three cheapest trials. */
+  Survey indexed = trials->list[0];
+  if (trials->costs[0] != SIZE_MAX &&
+      (indexed.kind == INDEXED || indexed.kind == INDEXED_DENSE)) {
+    size_t cost;
+    indexed.refine = 1;
+    if (!attempt(src, indexed, NULL, &cost)) return 0;
+    if (cost < least) selected = indexed, least = cost;
+  }
+  if (last.refine) {
     last.refine = 2;
     last.limit = least;
     *out = NULL;
@@ -197,10 +269,6 @@ static int skip_last_pass(Source *src, Survey s, uint8_t **out, size_t *size) {
   s.refine = 0;
   s.enough = s.smooth ? pixels / 8 : pixels / 32 * 5;
   *out = NULL;
-  if (s.kind == SIMPLE) {
-    if (!attempt(src, s, NULL, size)) return 0;
-    if (*size < s.enough) return 1;
-  }
   return attempt(src, s, out, size);
 }
 
@@ -264,7 +332,7 @@ static int compact(qw_workspace *mem, int workers, int level, const uint8_t *rgb
   Trials trials = {.count = 0};
   list_trials(&trials, base, palette ? pal : NULL, high);
   if (!rank_trials(&src, &trials, known)) return 0;
-  if (high || base.smooth) return best_trial(&src, &trials, high ? 3 : 2, high, out, size);
+  if (high || base.smooth) return best_trial(&src, &trials, high, out, size);
   Survey selected = trials.list[next_trial(&trials)];
   selected.refine = selected.kind != SIMPLE;
   return attempt(&src, selected, out, size);

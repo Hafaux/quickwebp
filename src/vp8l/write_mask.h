@@ -7,6 +7,16 @@
 
 static inline int mask_length(const uint8_t *p, const uint8_t *q, int max) {
   int n = 0;
+  while (n + 16 <= max) {
+    uint64_t a, b, c, d;
+    memcpy(&a, p + n, 8);
+    memcpy(&b, q + n, 8);
+    memcpy(&c, p + n + 8, 8);
+    memcpy(&d, q + n + 8, 8);
+    if ((a ^ b) | (c ^ d))
+      return n + (a != b ? __builtin_ctzll(a ^ b) >> 3 : 8 + (__builtin_ctzll(c ^ d) >> 3));
+    n += 16;
+  }
   while (n + 8 <= max) {
     uint64_t a, b;
     memcpy(&a, p + n, 8);
@@ -18,6 +28,14 @@ static inline int mask_length(const uint8_t *p, const uint8_t *q, int max) {
   return n;
 }
 
+/* A local copy must match at least three bytes. The parse loop has
+ * four available, including for the last unaligned probe. */
+static inline unsigned mask_prefix(const uint8_t *p) {
+  uint32_t v;
+  memcpy(&v, p, sizeof(v));
+  return v & 0xffffffu;
+}
+
 static inline unsigned mask_key(const uint8_t *p, int bits) {
   uint32_t v;
   memcpy(&v, p, 4);
@@ -25,8 +43,8 @@ static inline unsigned mask_key(const uint8_t *p, int bits) {
 }
 
 /* RFC 9649, figure 20, arranged as seven rows of sixteen neighbours,
- * from eight columns left to seven columns right. Compare both the first
- * byte and the byte just beyond the best match before measuring lengths. */
+ * from eight columns left to seven columns right. Check the three-byte
+ * prefix and the byte beyond the best match before measuring lengths. */
 static inline unsigned mask_neighbours(const uint8_t *p, int i, int width, int available,
                                       int *length, int *distance) {
   static const uint8_t codes[7][16] = {
@@ -44,12 +62,20 @@ static inline unsigned mask_neighbours(const uint8_t *p, int i, int width, int a
     const uint8_t *base = p + i - delta;
     uint8x16_t a = vceqq_u8(vld1q_u8(base), vdupq_n_u8(p[i]));
     uint8x16_t b = vceqq_u8(vld1q_u8(base + *length), vdupq_n_u8(p[i + *length]));
-    uint16x8_t pair = vreinterpretq_u16_u8(vandq_u8(a, b));
+    uint8x16_t c = vceqq_u8(vld1q_u8(base + 1), vdupq_n_u8(p[i + 1]));
+    uint8x16_t d = vceqq_u8(vld1q_u8(base + 2), vdupq_n_u8(p[i + 2]));
+    uint16x8_t pair = vreinterpretq_u16_u8(vandq_u8(vandq_u8(a, b), vandq_u8(c, d)));
     uint64_t hits = vget_lane_u64(vreinterpret_u64_u8(vshrn_n_u16(pair, 4)), 0);
     hits &= 0x1111111111111111ull;
     while (hits) {
       int lane = __builtin_ctzll(hits) >> 2;
       hits &= hits - 1;
+      /* An earlier lane may have extended the best match. Check its
+       * final four bytes, allowing an equally long but cheaper copy. */
+      if (*length >= 8) {
+        const int pos = *length - 4;
+        if (memcmp(p + i + pos, base + lane + pos, 4)) continue;
+      }
       int n = mask_length(p + i, base + lane, available);
       if (n > *length || (n == *length && codes[row][lane] < best)) {
         *length = n;
@@ -65,10 +91,13 @@ static inline unsigned mask_neighbours(const uint8_t *p, int i, int width, int a
  * This is common at the end of a run of transparent or opaque pixels. */
 static inline int mask_defer(const uint8_t *p, int i, int width, int distance, int length,
                              int available) {
-  if (length + 1 >= available || width <= 1 || i <= width + 1) return 0;
+  if (length + 2 >= available || width <= 1 || i <= width + 1) return 0;
   for (int d = width - 1; d <= width + 1; d++) {
-    if (d != distance && p[i + 1] == p[i + 1 - d] && p[i + length] == p[i + length - d] &&
-        mask_length(p + i + 1, p + i + 1 - d, available - 1) >= length + 2)
+    if (d == distance) continue;
+    /* Only length + 2 bytes matter. Test both ends before the interior. */
+    const uint8_t *a = p + i + 1, *b = a - d;
+    if (!memcmp(a, b, 4) && !memcmp(a + length - 2, b + length - 2, 4) &&
+        (length <= 6 || !memcmp(a + 4, b + 4, (size_t)length - 6)))
       return 1;
   }
   return 0;
@@ -82,19 +111,21 @@ static void mask_parse(Strip *st, const uint8_t *p, int width, int *dict, int bi
   while (i + 3 < end) {
     int available = qw_min(4096, end - i);
     int d = 0, len = 2;
-    if (i && p[i] == p[i - 1] && p[i] == p[i + 1] && p[i] == p[i + 2]) {
+    const unsigned start = mask_prefix(p + i);
+    if (i && start == mask_prefix(p + i - 1)) {
       len = mask_length(p + i, p + i - 1, available);
       d = 1;
     }
-    if (i >= width && len < available && p[i] == p[i - width] &&
-        p[i + len] == p[i + len - width]) {
+    if (i >= width && len < available && start == mask_prefix(p + i - width) &&
+        (len == 2 || p[i + len] == p[i + len - width])) {
       int n = mask_length(p + i, p + i - width, available);
       if (n > len) len = n, d = width;
     }
     if (width > 1 && i > width && len < available) {
       for (int delta = -1; delta <= 1; delta += 2) {
         int dist = width + delta;
-        if (len < available && p[i] == p[i - dist] && p[i + len] == p[i + len - dist]) {
+        if (len < available && start == mask_prefix(p + i - dist) &&
+            (len == 2 || p[i + len] == p[i + len - dist])) {
           int n = mask_length(p + i, p + i - dist, available);
           if (n > len) len = n, d = dist;
         }
@@ -191,14 +222,19 @@ discard:
   return NULL;
 }
 
-uint8_t *qw_encode_mask(uint8_t *alpha, int w, int h, int workers, qw_mask_search search,
-                        uint32_t *bytes) {
+uint8_t *qw_encode_mask(const uint8_t *alpha, int w, int h, int workers, qw_mask_search search,
+                        uint32_t limit, uint32_t *bytes) {
+  *bytes = 0;
   int n = w * h;
   if (n < 4) return NULL;
   if (alpha[0] == alpha[n / 2] && alpha[0] == alpha[n - 1] &&
       !memcmp(alpha, alpha + 1, (size_t)n - 1)) {
     size_t length;
     uint8_t *data = solid(NULL, w, h, (uint32_t)alpha[0] << 8, 1, &length);
+    if (data && limit && length >= limit) {
+      free(data);
+      return NULL;
+    }
     if (data) *bytes = (uint32_t)length;
     return data;
   }
@@ -228,9 +264,10 @@ uint8_t *qw_encode_mask(uint8_t *alpha, int w, int h, int workers, qw_mask_searc
                     .bits = bits,
                     .soft = search == QW_MASK_NEAR};
   qw_parallel(jobs, &work, alpha_strips);
-  Layout fmt = {
-      .width = w, .height = h, .pitch = pitch, .mask = alpha, .predictor = -1, .groups = 1};
-  if (emit(NULL, &fmt, NULL, strips, count, jobs, &out, &size)) *bytes = (uint32_t)size;
+  Layout fmt = {.width = w, .height = h, .pitch = pitch, .mask = alpha, .predictor = -1,
+                .groups = 1, .limit = limit};
+  if (emit(NULL, &fmt, NULL, strips, count, jobs, &out, &size) && out)
+    *bytes = (uint32_t)size;
 done:
   qw_drop(NULL, indices);
   qw_drop(NULL, dict);

@@ -46,6 +46,7 @@ typedef struct {
   int groups, cache_bits;
   const uint8_t *regions;
   uint16_t *alpha_symbols;
+  size_t enough, limit; /* Only emit sizes in [enough, limit). Zero means no bound. */
 } Layout;
 
 static inline int slots(const Layout *fmt) {
@@ -93,7 +94,8 @@ static inline void count_pixel(uint32_t *h, unsigned x, int rgb, int alpha) {
 #endif
 
 static inline void copy_pixels(Strip *strip, uint32_t *h, int pos, int n, unsigned distance) {
-  *strip->cursor++ = (Command){pos, ((distance - 1) << 12) | (unsigned)(n - 1)};
+  if (strip->cursor)
+    *strip->cursor++ = (Command){pos, ((distance - 1) << 12) | (unsigned)(n - 1)};
   int a = prefix(n), b = prefix(distance);
   h[LENGTH + a]++;
   h[DIST + b]++;
@@ -128,11 +130,17 @@ static inline int long_run(const uint32_t *p, int max) {
   return n;
 }
 
+/* The first pair already matched. For each four pixels, the first
+ * unequal word tells us which pair to examine. Its low half is the
+ * earlier pixel on all supported targets. */
 static inline int repeat_length(const uint32_t *p, const uint32_t *q, int max) {
-  int n = 0;
+  int n = 2;
   while (n + 4 <= max) {
-    uint32x4_t diff = veorq_u32(vld1q_u32(p + n), vld1q_u32(q + n));
-    if (vmaxvq_u32(diff)) break;
+    uint64_t a[2], b[2];
+    memcpy(a, p + n, sizeof(a));
+    memcpy(b, q + n, sizeof(b));
+    const uint64_t x = a[0] ^ b[0], y = a[1] ^ b[1];
+    if (x | y) return n + (x ? !(uint32_t)x : 2 + !(uint32_t)y);
     n += 4;
   }
   while (n < max && p[n] == q[n]) n++;

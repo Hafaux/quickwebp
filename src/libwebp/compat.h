@@ -187,6 +187,21 @@ static inline uint32_t qwc_random(uint32_t *state) {
 int qwc_fail(const WebPPicture *picture, WebPEncodingError error); /* returns 0 */
 int qwc_alloc_yuva(WebPPicture *picture);
 int qwc_alloc_argb(WebPPicture *picture);
+/* Copy three- or four-channel input to tight four-channel rows.
+ * Swap red and blue when input and output channel orders differ. */
+typedef struct {
+  int step, swap;
+  enum { QWC_OPAQUE, QWC_KEEP_ALPHA, QWC_CLEAR_HIDDEN } alpha;
+} qwc_layout;
+
+typedef struct {
+  const uint8_t *pixels;
+  ptrdiff_t stride;
+  qwc_layout layout;
+} qwc_rgb_rows;
+qw_vp8_import qwc_convert_rgb;
+void qwc_pack_rgb(const uint8_t *pixels, ptrdiff_t stride, int w, int h, qwc_layout layout,
+                  uint8_t *dst);
 /* Fills 32-bit pixels from ARGB rows as tight RGBA bytes. */
 void qwc_argb_to_rgba(const uint32_t *argb, uint8_t *rgba, int width);
 /* Converts tight RGBA rows into the allocated YUV planes with better detail at

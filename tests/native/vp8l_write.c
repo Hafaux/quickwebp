@@ -65,6 +65,15 @@ static void fill(uint8_t *rgba, int width, int height, int kind) {
           rgba[2] = (uint8_t)(value >> 16);
           rgba[3] = x & 32 ? 255 : (uint8_t)(x + y);
         }
+      } else if (kind == -7) {
+        /* Runs step across the path window just before, at and just
+         * after its wrap point. Offset each group from the row start. */
+        int i = y * width + x;
+        int k = i / 12288 * 3 + (i % 12288 >= 4095) + (i % 12288 >= 8191);
+        rgba[0] = (uint8_t)(k * 19);
+        rgba[1] = (uint8_t)(k * 7);
+        rgba[2] = (uint8_t)k;
+        rgba[3] = k % 5 ? 255 : 0;
       } else {
         /* Correlated channels plus short, repeated prediction errors. */
         int v = (x ^ y) / 3 + (int)(value >> 29);
@@ -220,16 +229,21 @@ static void check_alpha(qw_workspace *mem) {
         mask[i] = (uint8_t)(((x * 151 + (y % 7) * 67 + (y / 7) * 151 * 8) >> 1) & 63);
     }
     memcpy(original, mask, N);
-    for (int s = 0; s < 3; s++) {
+    for (int s = QW_MASK_DICT; s <= QW_MASK_WHOLE; s++) {
       uint32_t n = 0, m = 0;
-      uint8_t *a = qw_encode_mask(mask, W, H, 1, (qw_mask_search)s, &n);
-      uint8_t *b = qw_encode_mask(mask, W, H, QW_MAX_WORKERS, (qw_mask_search)s, &m);
+      uint8_t *a = qw_encode_mask(mask, W, H, 1, (qw_mask_search)s, 0, &n);
+      uint8_t *b = qw_encode_mask(mask, W, H, QW_MAX_WORKERS, (qw_mask_search)s, 0, &m);
       assert(!memcmp(mask, original, N));
       if (!a) {
         assert(kind == 1 && !b);
         continue;
       }
       assert(b && n > 1 && n <= N && n == m && a[0] == 1 && !memcmp(a, b, n));
+      uint32_t size = 0;
+      assert(!qw_encode_mask(mask, W, H, 1, (qw_mask_search)s, n, &size) && !size);
+      uint8_t *fit = qw_encode_mask(mask, W, H, 1, (qw_mask_search)s, n + 1, &size);
+      assert(fit && size == n && !memcmp(fit, a, n));
+      free(fit);
       if (kind == 3) assert(n < N / 7);
       assert(qw_vp8l_mask(mem, 1, a + 1, n - 1, decoded, W, H) == QW_OK);
       assert(!memcmp(mask, decoded, N));
@@ -252,6 +266,7 @@ int main(void) {
   check_frame(&mem, 513, 419, -4);
   check_frame(&mem, 513, 419, -5);
   check_frame(&mem, 512, 259, -6);
+  check_frame(&mem, 4099, 65, -7);
   check_frame(&mem, 521, 281, 0);
   check_frame(&mem, 541, 293, -1);
   check_frame(&mem, 581, 219, 251);

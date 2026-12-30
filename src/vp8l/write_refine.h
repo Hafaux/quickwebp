@@ -13,7 +13,7 @@
 #include "write_stream.h"
 
 enum {
-  KEY_BITS = 16,
+  MIN_KEY_BITS = 12,
   SHORTEST_COPY = 3,
   LONG_COPY = 16,
   SKIP_CHAIN_AT = 32,  /* A local match this long skips the hash chain. */
@@ -26,21 +26,17 @@ enum {
   TILE_WORTH = 48
 };
 
-/* A copy that starts at a pixel. A length of 0 means none. */
-typedef struct {
-  int32_t distance;
-  uint16_t length, class; /* The prefix class of the distance code. */
-} Copy;
+/* As in Command.item, a copy fits in one word: distance code minus one
+ * above length minus one. Zero is free since matches start at length 3. */
+typedef uint32_t Copy;
 
-/* How the cheapest path gets to a pixel: the last token ends here. */
+static inline int copy_length(Copy copy) { return (copy & (LONGEST_COPY - 1)) + (copy != 0); }
+
+/* Only the path itself needs to survive until backtracking. */
 typedef struct {
-  uint32_t cost;   /* Of the path so far. This can wrap around in large images. */
-  uint16_t length; /* Zero for one pixel. */
-  uint16_t kind;   /* Of a copy: from the left, from above, or the one that was found. */
+  uint16_t length : 13; /* Zero for one pixel, otherwise up to 4096. */
+  uint16_t kind : 3;    /* From the left, from above, or the copy that was found. */
 } Step;
-
-/* Initial cost relative to the current position, beyond any candidate in the window. */
-#define UNREACHED (UINT32_C(1) << 30)
 
 typedef struct {
   uint32_t literal[4][256];
@@ -50,9 +46,10 @@ typedef struct {
 typedef struct {
   Layout *fmt;
   const uint32_t *p;
-  int high, workers, count, jobs, symbols, first, most;
+  int high, workers, count, jobs, symbols, most;
+  unsigned up; /* Distance code for the pixel directly above. */
   Strip *strips;
-  int32_t *before; /* The previous pixel with the same key. Only for find_copies(). */
+  int32_t *before; /* Previous pixels with the same key, then storage for steps and hits. */
   uint16_t *run, *above; /* Lengths of copies from the left and from above. */
   Copy *found;
   int16_t *hits; /* Colour cache slot, or -1. */
@@ -118,16 +115,24 @@ static inline void count_token(uint32_t *h, uint32_t x, int hit) {
 /* Link every pixel to the last one that starts with the same pixels. Runs of one colour use
  * the length of the run instead, or every pixel of a run would find all the others. */
 static void link_pixels(const uint32_t *p, int n, const uint16_t *run, int32_t *before,
-                        int32_t *heads) {
-  memset(heads, 0xff, sizeof(*heads) << KEY_BITS);
-  for (int i = 0; i < n; i++) {
-    before[i] = -1;
-    if (i + 2 >= n) break;
+                        int32_t *heads, int key_bits) {
+  memset(heads, 0xff, sizeof(*heads) << key_bits);
+  for (int i = 0; i + 2 < n; i++) {
     uint32_t key = run[i + 1] >= 2 ? run[i + 1] * 0x85ebca6bu : p[i + 1] * 197u + p[i + 2] * 17u;
-    key = (key ^ p[i] * 0x9e3779b9u) * 0x27d4eb2fu >> (32 - KEY_BITS);
+    key = (key ^ p[i] * 0x9e3779b9u) * 0x27d4eb2fu >> (32 - key_bits);
     before[i] = heads[key];
+    if (run[i + 1] == LONGEST_COPY) {
+      /* Overlapping maximal runs share both their color and hash key.
+       * Every link after the first simply points one pixel back. */
+      int last = i;
+      while (last + 17 < n && run[last + 17] == LONGEST_COPY) last += 16;
+      for (int j = i + 1; j <= last; j++) before[j] = j - 1;
+      i = last;
+    }
     heads[key] = i;
   }
+  before[n - 1] = -1;
+  if (n > 1) before[n - 2] = -1;
 }
 
 static inline int region_of(const Layout *fmt, int x, int y) {
@@ -143,6 +148,54 @@ static inline int run_to_skip(const Refine *ctx, int i, int most) {
   return length >= (ctx->high ? LONGEST_COPY : SKIP_RUN_AT) ? length : 0;
 }
 
+/* The next pixel's match extends the current one by one, up to the
+ * format limit. Keep the running length in a register. */
+static void match_lengths(const uint32_t *p, int start, int end, int distance, uint16_t *out) {
+  const int first = qw_min(end, qw_max(start, distance));
+  if (first > start) memset(out + start, 0, (size_t)(first - start) * sizeof(*out));
+  /* A suffix minimum gives the first mismatch at or after each lane.
+   * If there isn't one, extend through the first run in the next vector. */
+  const uint16x8_t lane = {0, 1, 2, 3, 4, 5, 6, 7};
+  const uint16x8_t none = vdupq_n_u16(UINT16_MAX);
+  uint16x8_t carry = vdupq_n_u16(0);
+  const uint16x8_t remaining = {8, 7, 6, 5, 4, 3, 2, 1};
+  while (end - first >= 8) {
+    /* Equal spans need no per-lane suffix scan. Generate the descending
+     * lengths directly, capped at the maximum VP8L copy length. */
+    const int block = qw_max(first, end - 64);
+    if (end - block == 64 && p[block] == p[block - distance] &&
+        !memcmp(p + block, p + block - distance, 64 * sizeof(*p))) {
+      uint16x8_t lengths = vaddq_u16(carry, remaining);
+      for (int j = 0; j < 64; j += 8) {
+        end -= 8;
+        vst1q_u16(out + end, vminq_u16(lengths, vdupq_n_u16(LONGEST_COPY)));
+        lengths = vaddq_u16(lengths, vdupq_n_u16(8));
+      }
+      carry = vminq_u16(vaddq_u16(carry, vdupq_n_u16(64)), vdupq_n_u16(LONGEST_COPY));
+      continue;
+    }
+    while (end - block >= 8) {
+      end -= 8;
+      const uint32_t *a = p + end, *b = a - distance;
+      uint32x4_t lo = vceqq_u32(vld1q_u32(a), vld1q_u32(b));
+      uint32x4_t hi = vceqq_u32(vld1q_u32(a + 4), vld1q_u32(b + 4));
+      uint16x8_t stop = vorrq_u16(lane, vcombine_u16(vmovn_u32(lo), vmovn_u32(hi)));
+      stop = vminq_u16(stop, vextq_u16(stop, none, 1));
+      stop = vminq_u16(stop, vextq_u16(stop, none, 2));
+      stop = vminq_u16(stop, vextq_u16(stop, none, 4));
+      stop = vminq_u16(stop, vaddq_u16(carry, vdupq_n_u16(8)));
+      uint16x8_t lengths = vminq_u16(vsubq_u16(stop, lane), vdupq_n_u16(LONGEST_COPY));
+      vst1q_u16(out + end, lengths);
+      carry = vdupq_laneq_u16(lengths, 0);
+    }
+  }
+  int length = vgetq_lane_u16(carry, 0);
+  for (int i = end - 1; i >= first; i--) {
+    length = p[i] == p[i - distance] ? qw_min(length + 1, LONGEST_COPY) : 0;
+    out[i] = (uint16_t)length;
+  }
+}
+
 /* Scan backward for vertical matches, then forward for dictionary matches.
  * The path search skips the same runs, so it needs no entries inside them. */
 static void find_strip(void *opaque, size_t task) {
@@ -151,12 +204,7 @@ static void find_strip(void *opaque, size_t task) {
   const int width = ctx->fmt->pitch, depth = ctx->high ? 64 : 12;
   for (int s = (int)task; s < ctx->count; s += ctx->jobs) {
     const int start = ctx->strips[s].start, end = ctx->strips[s].end;
-    for (int i = end - 1; i >= start; i--) {
-      const int more = i + 1 < end;
-      ctx->above[i] = 0;
-      if (i >= width && p[i] == p[i - width])
-        ctx->above[i] = (uint16_t)qw_min(LONGEST_COPY, 1 + (more ? ctx->above[i + 1] : 0));
-    }
+    match_lengths(p, start, end, width, ctx->above);
     for (int i = start; i < end; i++) {
       const int most = qw_min(end - i, LONGEST_COPY);
       const int plain = run_to_skip(ctx, i, most);
@@ -166,106 +214,117 @@ static void find_strip(void *opaque, size_t task) {
         continue;
       }
       int best = qw_max(SHORTEST_COPY - 1, qw_max(qw_min(ctx->run[i], most), ctx->above[i]));
-      Copy copy = {0};
+      Copy copy = 0;
       /* Reuse the suffix of a long match to avoid another chain search. */
-      if (i > start && ctx->found[i - 1].length > (ctx->high ? 64 : LONG_COPY)) {
-        copy = ctx->found[i - 1];
-        copy.length--;
-        if (copy.length < LONGEST_COPY - 1) {
+      if (i > start && copy_length(ctx->found[i - 1]) > (ctx->high ? 64 : LONG_COPY)) {
+        copy = ctx->found[i - 1] - 1;
+        if (copy_length(copy) < LONGEST_COPY - 1) {
           ctx->found[i] = copy;
           continue;
         }
       }
-      int left = best < SKIP_CHAIN_AT ? depth : 0;
+      int left = best < SKIP_CHAIN_AT ? depth : 0, distance = 0;
       for (int q = ctx->before[i]; q >= 0 && left && best < most; q = ctx->before[q], left--) {
         if (i - q > MAX_COPY_DISTANCE) break;
-        if (p[q + best] != p[i + best] || p[q] != p[i]) continue;
+        if (p[q + best] != p[i + best] || !same_pair(p + q, p + i)) continue;
         const int length = repeat_length(p + i, p + q, most);
-        if (length > best) best = length, copy = (Copy){i - q, (uint16_t)length, 0};
+        if (length > best) best = length, distance = i - q;
       }
-      if (copy.length) copy.class = (uint16_t)prefix(qw_near_code(copy.distance, width));
+      if (distance) copy = ((qw_near_code(distance, width) - 1) << 12) | (unsigned)(best - 1);
       ctx->found[i] = copy;
     }
   }
 }
 
-static inline void reach(Step *to, uint32_t cost, int length, int kind) {
-  if ((int32_t)(cost - to->cost) < 0) *to = (Step){cost, (uint16_t)length, (uint16_t)kind};
+/* No token can reach more than LONGEST_COPY pixels ahead. */
+static inline void reach(Step *steps, uint64_t *costs, int to, uint64_t cost, int length,
+                         int kind) {
+  uint64_t *best = costs + (to & (LONGEST_COPY - 1));
+  if (cost < *best) {
+    *best = cost;
+    steps[to] = (Step){(uint16_t)length, (uint16_t)kind};
+  }
 }
 
-static inline int copy_distance(const Refine *ctx, int i, int kind) {
-  return kind == 0 ? 1 : kind == 1 ? ctx->fmt->pitch : ctx->found[i].distance;
+static inline unsigned copy_code(const Refine *ctx, int i, int kind) {
+  return kind == 0 ? 2 : kind == 1 ? ctx->up : (ctx->found[i] >> 12) + 1;
 }
 
 /* Each position is a possible token boundary. Try the longest match in
  * each prefix class because all lengths in the class cost the same.
  * For a continuation of the previous match, try only the full length. */
-static void cheapest_path(const Refine *ctx, const Strip *st, Step *steps) {
+static uint64_t cheapest_path(const Refine *ctx, const Strip *st, Step *steps) {
   const Layout *fmt = ctx->fmt;
   const int width = fmt->pitch;
   const int bits = region_bits(fmt);
   const Prices *c = ctx->prices;
-  const int left = prefix(qw_near_code(1, width)), up = prefix(qw_near_code(width, width));
-  uint32_t base = 0;
-  int last_distance = 0, ready = st->start; /* Steps up to there have a cost. */
+  const int left = prefix(2), up = prefix(ctx->up);
+  uint64_t costs[LONGEST_COPY];
+  memset(costs, 0xff, sizeof(costs));
+  costs[st->start & (LONGEST_COPY - 1)] = 0;
+  int last_distance = 0;
   int y = st->start / width, x = st->start - y * width, after_plain = 0;
   for (int i = st->start; i < st->end; i++) {
-    if (i > st->start) base = steps[i].cost;
+    const int slot = i & (LONGEST_COPY - 1);
+    const uint64_t base = costs[slot];
     const int most = qw_min(st->end - i, LONGEST_COPY);
-    while (ready < i + most) steps[++ready] = (Step){base + UNREACHED, 0, 0};
     if (x >= width) y += x / width, x %= width;
     const int plain = run_to_skip(ctx, i, most);
-    if (fmt->groups > 1 && (after_plain || !x || !(x & ((1 << bits) - 1))))
+    if (fmt->groups > 1 && (after_plain || !(x & ((1 << bits) - 1))))
       c = ctx->prices + region_of(fmt, x, y);
-    after_plain = plain;
+    after_plain = plain != 0;
     if (plain) {
+      /* Retire skipped positions before inserting the new endpoint. A
+       * maximal copy ends in the same slot as its starting position. */
+      const int first = qw_min(plain, LONGEST_COPY - slot);
+      memset(costs + slot, 0xff, (size_t)first * sizeof(*costs));
+      if (first < plain) memset(costs, 0xff, (size_t)(plain - first) * sizeof(*costs));
       const int kind = ctx->above[i] == plain;
       const uint32_t cost = c->distance[kind ? up : left] + c->length[prefix((unsigned)plain)];
-      reach(steps + i + plain, base + cost, plain, kind);
+      reach(steps, costs, i + plain, base + cost, plain, kind);
       i += plain - 1;
       x += plain;
       last_distance = 0;
       continue;
     }
     x++;
-    reach(steps + i + 1, base + pixel_price(c, ctx->p[i], ctx->hits[i]), 0, 0);
-    const int lengths[3] = {qw_min(ctx->run[i], most), ctx->above[i], ctx->found[i].length};
-    const int classes[3] = {left, up, ctx->found[i].class};
+    costs[slot] = UINT64_MAX;
+    reach(steps, costs, i + 1, base + pixel_price(c, ctx->p[i], ctx->hits[i]), 0, 0);
+    const Copy copy = ctx->found[i];
+    const int distance = (int)(copy >> 12) + 1;
+    const int lengths[3] = {qw_min(ctx->run[i], most), ctx->above[i], copy_length(copy)};
     for (int kind = 0; kind < 3; kind++) {
       const int full = lengths[kind];
       if (full < SHORTEST_COPY) continue;
-      const uint32_t cost = base + c->distance[classes[kind]];
+      const int cls = kind == 0 ? left : kind == 1 ? up : prefix((unsigned)distance);
+      const uint64_t cost = base + c->distance[cls];
       const int most_class = prefix((unsigned)full);
-      reach(steps + i + full, cost + c->length[most_class], full, kind);
+      reach(steps, costs, i + full, cost + c->length[most_class], full, kind);
       const int continues_match = i > st->start &&
                           (kind == 0   ? ctx->run[i - 1] > full
                            : kind == 1 ? ctx->above[i - 1] > full
-                                       : ctx->found[i].distance == last_distance);
+                                       : distance == last_distance);
       if (continues_match) continue;
       for (int k = 2; k < most_class; k++) {
         const int length = k < 4 ? k + 1 : (2 + (k & 1) + 1) << ((k >> 1) - 1);
-        reach(steps + i + length, cost + c->length[k], length, kind);
+        reach(steps, costs, i + length, cost + c->length[k], length, kind);
       }
     }
-    last_distance = ctx->found[i].distance;
+    last_distance = copy ? distance : 0;
   }
+  return costs[st->end & (LONGEST_COPY - 1)];
 }
 
-/* Turn the path around, so that `length` belongs to the pixel where a token starts. Returns
- * what the path costs. */
-static uint64_t reverse_path(const Strip *st, Step *steps) {
+/* Turn the path around, so that `length` belongs to the pixel where a token starts. */
+static void reverse_path(const Strip *st, Step *steps) {
   Step next = steps[st->end];
-  uint64_t cost = 0;
   for (int i = st->end; i > st->start;) {
     const int from = i - (next.length ? next.length : 1);
     const Step token = next;
     next = from > st->start ? steps[from] : (Step){0};
-    cost += token.cost - next.cost;
-    steps[from].length = token.length;
-    steps[from].kind = token.kind;
+    steps[from] = token;
     i = from;
   }
-  return cost;
 }
 
 static void path_strip(void *opaque, size_t task) {
@@ -273,21 +332,26 @@ static void path_strip(void *opaque, size_t task) {
   for (int s = (int)task; s < ctx->count; s += ctx->jobs) {
     Strip *st = ctx->strips + s;
     Step *steps = ctx->steps + s;
-    if (!ctx->first) {
-      cheapest_path(ctx, st, steps);
-      st->cost = reverse_path(st, steps);
-      continue;
-    }
+    st->cost = cheapest_path(ctx, st, steps);
+    reverse_path(st, steps);
+  }
+}
+
+static void initial_path(void *opaque, size_t task) {
+  const Refine *ctx = opaque;
+  for (int s = (int)task; s < ctx->count; s += ctx->jobs) {
+    const Strip *st = ctx->strips + s;
+    Step *steps = ctx->steps + s;
     /* No prices yet: take the longest copy, or a pixel. Short copies from far away would
      * make such distances look cheap. */
     for (int i = st->start; i < st->end;) {
       const int most = qw_min(st->end - i, LONGEST_COPY);
       int length = qw_min(ctx->run[i], most), kind = 0;
       if (ctx->above[i] > length) length = ctx->above[i], kind = 1;
-      if (ctx->found[i].length > length + 1) length = ctx->found[i].length, kind = 2;
+      const int found = copy_length(ctx->found[i]);
+      if (found > length + 1) length = found, kind = 2;
       if (length < SHORTEST_COPY || (kind == 2 && length < LONG_COPY)) length = 0;
-      steps[i].length = (uint16_t)length;
-      steps[i].kind = (uint16_t)kind;
+      steps[i] = (Step){(uint16_t)length, (uint16_t)kind};
       i += length ? length : 1;
     }
   }
@@ -298,8 +362,7 @@ static void path_strip(void *opaque, size_t task) {
   for (int i = (ctx)->strips[s].start, length, code;                                          \
        i < (ctx)->strips[s].end &&                                                            \
        (length = (ctx)->steps[i + (s)].length,                                                \
-        code = length ? (int)qw_near_code(copy_distance(ctx, i, (ctx)->steps[i + (s)].kind),  \
-                                          (ctx)->fmt->pitch)                                  \
+        code = length ? (int)copy_code(ctx, i, (ctx)->steps[i + (s)].kind)                    \
                       : 0,                                                                    \
         1);                                                                                   \
        i += length ? length : 1)
@@ -370,12 +433,25 @@ static void nearest_groups(uint32_t (*totals)[REFINE_GROUPS], int columns, int g
   }
 }
 
+/* Keep a multiple of eight prices per symbol. A price is at most
+ * (1000 + 12) * 8 plus the extra bits of a copy, so even four literal
+ * prices can be combined in 16 bits before widening the tile totals. */
+static inline int rate_stride(int groups) {
+  _Static_assert(REFINE_GROUPS % 8 == 0, "tile totals fit whole vectors");
+  return (groups + 7) & ~7;
+}
+
+static inline void add_rates(uint32_t *total, uint16x8_t prices) {
+  vst1q_u32(total, vaddw_u16(vld1q_u32(total), vget_low_u16(prices)));
+  vst1q_u32(total + 4, vaddw_u16(vld1q_u32(total + 4), vget_high_u16(prices)));
+}
+
 /* Move every tile to the group whose codes suit its tokens best. */
 static void assign_tiles(void *opaque, size_t task) {
   const Refine *ctx = opaque;
   const Layout *fmt = ctx->fmt;
   const int width = fmt->pitch, bits = region_bits(fmt), columns = region_columns(fmt);
-  const int groups = fmt->groups;
+  const int groups = fmt->groups, stride = rate_stride(groups);
   for (int s = (int)task; s < ctx->count; s += ctx->jobs) {
     uint32_t(*totals)[REFINE_GROUPS] = ctx->totals + task * columns;
     int row = ctx->strips[s].start / width >> bits;
@@ -393,15 +469,20 @@ static void assign_tiles(void *opaque, size_t task) {
       if (length || ctx->hits[i] >= 0) {
         const int first = length ? LENGTH + prefix((unsigned)length) : CACHE + ctx->hits[i];
         const int second = length ? DIST + prefix((unsigned)code) : ctx->symbols; /* Free. */
-        a = ctx->rates + first * groups;
-        b = ctx->rates + second * groups;
-        for (int k = 0; k < groups; k++) total[k] += (uint32_t)a[k] + b[k];
+        a = ctx->rates + first * stride;
+        b = ctx->rates + second * stride;
+        for (int k = 0; k < stride; k += 8)
+          add_rates(total + k, vaddq_u16(vld1q_u16(a + k), vld1q_u16(b + k)));
       } else {
-        const uint16_t *red = ctx->rates + (RED + (x & 255)) * groups;
-        const uint16_t *blue = ctx->rates + (BLUE + ((x >> 16) & 255)) * groups;
-        a = ctx->rates + (GREEN + ((x >> 8) & 255)) * groups;
-        b = ctx->rates + (ALPHA + (x >> 24)) * groups;
-        for (int k = 0; k < groups; k++) total[k] += (uint32_t)a[k] + b[k] + red[k] + blue[k];
+        const uint16_t *red = ctx->rates + (RED + (x & 255)) * stride;
+        const uint16_t *blue = ctx->rates + (BLUE + ((x >> 16) & 255)) * stride;
+        a = ctx->rates + (GREEN + ((x >> 8) & 255)) * stride;
+        b = ctx->rates + (ALPHA + (x >> 24)) * stride;
+        for (int k = 0; k < stride; k += 8) {
+          uint16x8_t ga = vaddq_u16(vld1q_u16(a + k), vld1q_u16(b + k));
+          uint16x8_t rb = vaddq_u16(vld1q_u16(red + k), vld1q_u16(blue + k));
+          add_rates(total + k, vaddq_u16(ga, rb));
+        }
       }
     }
     nearest_groups(totals, columns, groups, ctx->regions + row * columns);
@@ -410,11 +491,7 @@ static void assign_tiles(void *opaque, size_t task) {
 
 /* Bits of a group with its tables. */
 static size_t group_size(const uint32_t *hist, int slots) {
-  uint8_t bytes[4096];
-  Code codes[CACHE + 2048];
-  Sink s = {bytes, 0, 0, NULL};
-  tables(&s, hist, slots, codes);
-  return bit_position(&s, bytes) + bit_cost(hist, codes, CACHE + slots);
+  return tables(NULL, hist, slots, NULL);
 }
 
 static size_t merged_size(const uint32_t *a, const uint32_t *b, int symbols) {
@@ -482,6 +559,98 @@ typedef struct {
   int count, jobs;
 } CacheWork;
 
+static uint64_t cache_cost(const uint32_t *hist, const uint32_t *hits, int bits) {
+  uint64_t cost = alphabet_price(hist + GREEN, 256) + alphabet_price(hist + RED, 256) +
+                  alphabet_price(hist + BLUE, 256) + alphabet_price(hist + ALPHA, 256);
+  /* Pixels and cache hits share an alphabet. */
+  if (bits) {
+    uint32_t pixels = 0, slots = 0;
+    for (int i = 0; i < 256; i++) pixels += hist[GREEN + i];
+    for (int i = 0; i < 1 << bits; i++) slots += hits[i];
+    const uint32_t both[2] = {pixels, slots};
+    cost += alphabet_price(hits, 1 << bits) + alphabet_price(both, 2);
+  }
+  return cost;
+}
+
+/* Each smaller cache uses a prefix of the same hash. A miss in one
+ * must miss in every smaller cache. Record the four colour counts at
+ * the largest miss and accumulate them at the end of the scan. */
+typedef struct {
+  uint32_t literals[12][CACHE];
+  uint32_t previous[4096], hits[4096];
+} CacheScan;
+
+WRITE_INLINE void insert_all(CacheScan *scan, uint32_t x, int literal) {
+  /* Adding a leading one locates each cache in a disjoint range.
+   * Shift it out with one hash bit to select the next smaller cache. */
+  const unsigned index = 2048 + cache_slot(x, 11);
+  if (literal) {
+    int miss = 11;
+    for (unsigned j = index; miss && scan->previous[j] == x; j >>= 1) {
+      ++scan->hits[j];
+      --miss;
+    }
+    count_pixel(scan->literals[miss], x, 1, 1);
+    if (!miss) return;
+  }
+  WRITE_UNROLL
+  for (int k = 0; k < 11; k++) scan->previous[index >> k] = x;
+}
+
+WRITE_INLINE void cache_tokens(const Refine *ctx, int bits, uint32_t *hist, uint32_t *cache,
+                               CacheScan *scan) {
+  for (int s = 0; s < ctx->count; s++) {
+    const Strip *st = ctx->strips + s;
+    for (int i = st->start; i < st->end;) {
+      const Step token = ctx->steps[i + s];
+      if (token.length) {
+        const int end = i + token.length;
+        if (bits) {
+          /* The last period of an overlapping copy overwrites all
+           * earlier cache entries. One update per run suffices. */
+          const int width = ctx->fmt->pitch;
+          const int distance = token.kind == 0 ? 1 : token.kind == 1 ? width
+              : (int)qw_back_pixels(copy_code(ctx, i, token.kind), width);
+          int j = qw_max(i, end - distance);
+          for (;;) {
+            const uint32_t x = ctx->p[j];
+            if (scan)
+              insert_all(scan, x, 0);
+            else
+              cache[cache_slot(x, bits)] = x;
+            if (++j == end) break;
+            j += ctx->run[j];
+            if (j >= end) break;
+          }
+        }
+        i = end;
+        continue;
+      }
+      const uint32_t x = ctx->p[i++];
+      if (scan) {
+        insert_all(scan, x, 1);
+        continue;
+      }
+      const unsigned slot = bits ? cache_slot(x, bits) : 0;
+      count_token(hist, x, bits && cache[slot] == x ? (int)slot : -1);
+      cache[slot] = x;
+    }
+  }
+}
+
+static void scan_caches(CacheWork *work, CacheScan *scan) {
+  memset(scan, 0, sizeof(*scan));
+  for (int i = 1; i < 12; i++) scan->previous[1 << i] = UINT32_MAX;
+  cache_tokens(work->ctx, 11, NULL, NULL, scan);
+  for (int i = 11; i >= 0; i--) {
+    uint32_t *h = scan->literals[i];
+    work->cost[i] = cache_cost(h, scan->hits + (1 << i), i);
+    if (i)
+      for (int j = 0; j < CACHE; j++) scan->literals[i - 1][j] += h[j];
+  }
+}
+
 static void price_cache(void *opaque, size_t task) {
   CacheWork *work = opaque;
   const Refine *ctx = work->ctx;
@@ -489,29 +658,8 @@ static void price_cache(void *opaque, size_t task) {
     const int bits = work->sizes[k];
     uint32_t cache[2048], hist[CACHE + 2048] = {0};
     clear_cache(cache, bits);
-    for (int s = 0; s < ctx->count; s++) {
-      const Strip *st = ctx->strips + s;
-      int next = st->start;
-      for (int i = st->start; i < st->end; i++) {
-        const uint32_t x = ctx->p[i];
-        const int length = i == next ? ctx->steps[i + s].length : 1;
-        if (i == next) next += length ? length : 1;
-        if (length && i > st->start && x == ctx->p[i - 1]) continue;
-        const unsigned slot = bits ? cache_slot(x, bits) : 0;
-        if (!length) count_token(hist, x, bits && cache[slot] == x ? (int)slot : -1);
-        cache[slot] = x;
-      }
-    }
-    work->cost[k] = alphabet_price(hist + GREEN, 256) + alphabet_price(hist + RED, 256) +
-                    alphabet_price(hist + BLUE, 256) + alphabet_price(hist + ALPHA, 256);
-    /* Pixels and cache hits share an alphabet. */
-    uint32_t pixels = 0, slots = 0;
-    for (int i = 0; i < 256; i++) pixels += hist[GREEN + i];
-    for (int i = 0; i < 1 << bits; i++) slots += hist[CACHE + i];
-    if (bits) {
-      const uint32_t both[2] = {pixels, slots};
-      work->cost[k] += alphabet_price(hist + CACHE, 1 << bits) + alphabet_price(both, 2);
-    }
+    cache_tokens(ctx, bits, hist, cache, NULL);
+    work->cost[k] = cache_cost(hist, hist + CACHE, bits);
   }
 }
 
@@ -564,7 +712,7 @@ static int refine_memory(qw_workspace *mem, Refine *ctx, int n) {
   ctx->strips = qw_scratch_zero(mem, ctx->count, sizeof(*ctx->strips));
   ctx->run = qw_scratch(mem, (size_t)n * 2 * sizeof(*ctx->run));
   ctx->above = ctx->run ? ctx->run + n : NULL;
-  ctx->found = qw_scratch(mem, (size_t)n * sizeof(*ctx->found));
+  ctx->found = qw_scratch(mem, (size_t)qw_max(n, 1 << MIN_KEY_BITS) * sizeof(*ctx->found));
   ctx->regions = qw_scratch_zero(mem, tiles, 1);
   ctx->features = qw_scratch(mem, (size_t)tiles * sizeof(*ctx->features));
   ctx->prices = qw_scratch(mem, (size_t)ctx->most * sizeof(*ctx->prices));
@@ -578,7 +726,9 @@ static int count_memory(qw_workspace *mem, Refine *ctx) {
   const size_t all = (size_t)ctx->most * ctx->symbols;
   ctx->hist = qw_scratch(mem, ctx->count * all * sizeof(*ctx->hist));
   ctx->total = qw_scratch(mem, all * sizeof(*ctx->total));
-  ctx->rates = qw_scratch(mem, (all + ctx->most) * sizeof(*ctx->rates));
+  /* The last vector may include padding, ignored by nearest_groups(). */
+  ctx->rates = qw_scratch_zero(mem, (size_t)(ctx->symbols + 1) * rate_stride(ctx->most),
+                               sizeof(*ctx->rates));
   return ctx->hist && ctx->total && ctx->rates;
 }
 
@@ -590,8 +740,7 @@ static void refine_free(qw_workspace *mem, Refine *ctx) {
   qw_drop(mem, ctx->prices);
   qw_drop(mem, ctx->features);
   qw_drop(mem, ctx->regions);
-  qw_drop(mem, ctx->steps);
-  qw_drop(mem, ctx->hits);
+  qw_drop(mem, ctx->before);
   qw_drop(mem, ctx->found);
   qw_drop(mem, ctx->run);
   qw_drop(mem, ctx->strips);
@@ -600,22 +749,21 @@ static void refine_free(qw_workspace *mem, Refine *ctx) {
 /* Returns 0 if out of memory. */
 static int find_copies(qw_workspace *mem, Refine *ctx, int n) {
   const uint32_t *p = ctx->p;
-  ctx->run[0] = 0;
-  for (int i = n - 1; i > 0; i--) {
-    const int more = i + 1 < n ? ctx->run[i + 1] : 0;
-    ctx->run[i] = p[i] == p[i - 1] ? (uint16_t)qw_min(more + 1, LONGEST_COPY) : 0;
-  }
-  ctx->before = qw_scratch(mem, ((size_t)n + (1 << KEY_BITS)) * sizeof(*ctx->before));
+  match_lengths(p, 0, n, 1, ctx->run);
+  const int max_bits = ctx->fmt->entries ? 16 : 20;
+  const int key_bits = qw_min(max_bits, qw_max(MIN_KEY_BITS, 31 - __builtin_clz((unsigned)n)));
+  ctx->before = qw_scratch(mem, ((size_t)n + ctx->count) * sizeof(*ctx->before));
   if (!ctx->before) return 0;
-  link_pixels(p, n, ctx->run, ctx->before, ctx->before + n);
+  /* The heads are dead before the first match is stored. Use the same
+   * space, capped at the distance window or less for packed indices. */
+  link_pixels(p, n, ctx->run, ctx->before, (int32_t *)ctx->found, key_bits);
   qw_parallel(ctx->jobs, ctx, find_strip);
-  qw_drop(mem, ctx->before);
-  ctx->hits = qw_scratch(mem, (size_t)n * sizeof(*ctx->hits));
-  ctx->steps = qw_scratch(mem, (size_t)(n + ctx->count) * sizeof(*ctx->steps));
-  if (!ctx->hits || !ctx->steps) return 0;
-  ctx->first = 1;
-  qw_parallel(ctx->jobs, ctx, path_strip);
-  ctx->first = 0;
+  /* The chains are dead once every strip has its matches. A step and a
+   * cache index fit in each link, plus one extra endpoint per strip. */
+  _Static_assert(sizeof(Step) == 2, "path fits in chains");
+  ctx->steps = (Step *)ctx->before;
+  ctx->hits = (int16_t *)(ctx->steps + n + ctx->count);
+  qw_parallel(ctx->jobs, ctx, initial_path);
   return 1;
 }
 
@@ -623,9 +771,19 @@ static void choose_cache(Refine *ctx, int n, uint32_t seen) {
   CacheWork work = {.ctx = ctx};
   for (int i = 0; i < 12; i++)
     if (ctx->high || i == 0 || i == 6 || i == 10) work.sizes[work.count++] = (uint8_t)i;
-  if (!(seen & 0xffff00ffu)) work.count = 1;
-  work.jobs = qw_workers(ctx->workers, work.count, 1);
-  qw_parallel(work.jobs, &work, price_cache);
+  if (!(seen & 0xffff00ffu)) {
+    work.count = 1;
+  } else {
+    work.jobs = qw_workers(ctx->workers, work.count, 1);
+    if (ctx->high && work.jobs == 1 && (size_t)n * 2 >= sizeof(CacheScan) + 2) {
+      /* Borrow the space for hits until the result is known. Round
+       * up to the next whole link for 32-bit alignment. */
+      CacheScan *scan = (CacheScan *)(ctx->before + ((n + ctx->count + 1) / 2));
+      scan_caches(&work, scan);
+    } else {
+      qw_parallel(work.jobs, &work, price_cache);
+    }
+  }
   int best = 0;
   /* A cache makes tables longer, and takes from what groups save. */
   for (int i = 1; i < work.count; i++)
@@ -642,8 +800,8 @@ static void price_groups(const Refine *ctx) {
 
 /* The same prices in the order in which assign_tiles() compares them. */
 static void fill_rates(const Refine *ctx) {
-  const int groups = ctx->fmt->groups;
-  for (int k = 0; k < groups; k++) {
+  const int groups = rate_stride(ctx->fmt->groups);
+  for (int k = 0; k < ctx->fmt->groups; k++) {
     const Prices *c = ctx->prices + k;
     uint16_t *rates = ctx->rates + k;
     for (int i = 0; i < 256; i++) {
@@ -722,6 +880,7 @@ static int refine(qw_workspace *mem, int workers, Layout fmt, const uint32_t *p,
   const int count = qw_min(rows, qw_min(MAX_STRIPS, qw_max(1, n / 65536)));
   Refine ctx = {.fmt = &fmt, .p = p, .high = high, .workers = workers, .count = count,
                 .jobs = qw_workers(workers, count, 1),
+                .up = qw_near_code(fmt.pitch, fmt.pitch),
                 .most = qw_min(high ? REFINE_GROUPS : 8,
                                qw_min(region_count(&fmt), 1 + n / 4096))};
   Command *events = NULL;
@@ -743,20 +902,27 @@ static int refine(qw_workspace *mem, int workers, Layout fmt, const uint32_t *p,
     qw_parallel(ctx.jobs, &ctx, path_strip);
     if (!pass) size_regions(&ctx);
     group_tiles(&ctx, !pass);
-    price_groups(&ctx);
+    if (high) price_groups(&ctx);
   }
   if (high) qw_parallel(ctx.jobs, &ctx, path_strip);
 
+  if (!out && !high) {
+    /* The final grouping already counted every token. Only the extra
+     * bits of copy lengths and distances are missing from its cost. */
+    Strip all = {.hist = ctx.total};
+    for (int k = 0; k < fmt.groups; k++) {
+      const uint32_t *h = ctx.total + k * ctx.symbols;
+      for (int i = 4; i < 24; i++) all.bits += (size_t)h[LENGTH + i] * payload(i);
+      for (int i = 4; i < 40; i++) all.bits += (size_t)h[DIST + i] * payload(i);
+    }
+    ok = emit(mem, &fmt, p, &all, 1, 1, NULL, size);
+    goto done;
+  }
   events = command_memory(mem, &ctx);
   if (!events) goto done;
   qw_parallel(ctx.jobs, &ctx, write_tokens);
-  size_t body[MAX_STRIPS];
-  for (int i = 0; i < count; i++) body[i] = ctx.strips[i].bits;
-  ok = emit(mem, &fmt, p, ctx.strips, count, ctx.jobs, NULL, size);
-  if (ok && *size < limit && out) {
-    for (int i = 0; i < count; i++) ctx.strips[i].bits = body[i];
-    ok = emit(mem, &fmt, p, ctx.strips, count, ctx.jobs, out, size);
-  }
+  fmt.limit = limit;
+  ok = emit(mem, &fmt, p, ctx.strips, count, ctx.jobs, out, size);
 done:
   qw_drop(mem, events);
   refine_free(mem, &ctx);

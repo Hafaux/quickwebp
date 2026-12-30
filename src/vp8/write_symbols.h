@@ -37,8 +37,16 @@ typedef struct {
   const Transfers *lut[TOTAL];
 } Alphabet;
 
-static Branches suffix[TOTAL - VARIABLE], intra[100][10];
-static Transfers tail_steps[TOTAL - VARIABLE], intra_steps[100][10];
+/* Paths of the prediction map, whose probabilities are fixed. A small mode depends on those
+ * above and to the left: 100 * above + 10 * left + mode. The other paths hold all decisions
+ * of a macroblock with one luma mode, 4 * luma + chroma, or chroma after small modes. */
+enum { WHOLE_BLOCK = 1000, SMALL_CHROMA = WHOLE_BLOCK + 16, PREDICTIONS = SMALL_CHROMA + 4 };
+
+static Branches suffix[TOTAL - VARIABLE], intra[PREDICTIONS];
+static Transfers tail_steps[TOTAL - VARIABLE], intra_steps[PREDICTIONS];
+/* Keep the seven-bit next index separate so the dependent lookup chain
+ * only loads one byte per path. The full steps also encode the output. */
+static uint8_t intra_next[PREDICTIONS][128];
 static uint16_t mode_rate[100][10], rate[257];
 static uint32_t priority[100][12];
 static const Transfers direct_only;
@@ -91,6 +99,21 @@ static void prediction_code(Branches *b, const uint8_t *p, int mode) {
   }
 }
 
+/* Luma is negative after small modes (RFC 6386, section 11.2). */
+static void block_code(Branches *b, int luma, int chroma) {
+  static const uint8_t order[4] = {0, 3, 1, 2};
+  if (luma >= 0) {
+    const unsigned y = order[luma];
+    add_branch(b, 145, 1);
+    add_branch(b, 156, y >> 1);
+    add_branch(b, y < 2 ? 163 : 128, y & 1);
+  }
+  const unsigned uv = order[chroma];
+  add_branch(b, 142, uv != 0);
+  if (uv) add_branch(b, 114, uv != 1);
+  if (uv >= 2) add_branch(b, 183, uv == 3);
+}
+
 static uint32_t level_code[133];
 
 static int category(unsigned v) {
@@ -123,14 +146,21 @@ static void init_writer(void) {
     rate[i] = (uint16_t)(0.5 - 256 * log2(i / 256.0));
   for (int k = 0; k < 100; k++) {
     for (int j = 0; j < 10; j++) {
-      Branches *b = &intra[k][j];
+      Branches *b = &intra[10 * k + j];
       *b = (Branches){0};
       prediction_code(b, qw_bmode[k / 10][k % 10], j);
-      fill_transfers(&intra_steps[k][j], b);
       mode_rate[k][j] = (uint16_t)branch_cost(*b, costs);
       priority[k][j] = (11u * mode_rate[k][j] << 4) + j;
     }
     priority[k][10] = priority[k][11] = UINT32_MAX;
+  }
+  for (int k = WHOLE_BLOCK; k < PREDICTIONS; k++) {
+    intra[k] = (Branches){0};
+    block_code(&intra[k], k < SMALL_CHROMA ? (k - WHOLE_BLOCK) >> 2 : -1, k & 3);
+  }
+  for (int k = 0; k < PREDICTIONS; k++) {
+    fill_transfers(&intra_steps[k], &intra[k]);
+    for (int j = 0; j < 128; j++) intra_next[k][j] = intra_steps[k].step[j] & 127;
   }
   static const uint8_t fixed[6][11] = {
     {159}, {165,145}, {173,148,140}, {176,155,140,135},
@@ -464,13 +494,12 @@ static void fit_model(Alphabet *a, Transfers *bank, const Census *h, int k,
 #endif
 }
 
-static __attribute__((noinline)) void write_individual(Interval *a, const Alphabet *book,
-                                const uint16_t *src, size_t count) {
+static __attribute__((noinline)) void write_individual(
+    Interval *a, const Alphabet *book, const uint16_t *src, size_t count) {
   for (size_t i = 0; i < count; ++i) {
     const unsigned id = src[i];
-    const uint32_t x = book->lut[id]->step[a->range - 128];
-    if (__builtin_expect(x != 0, 1)) advance(a, x);
-    else slow_symbol(a, id < VARIABLE ? book->branch + id : suffix + (id - VARIABLE));
+    const Branches *b = id < VARIABLE ? book->branch + id : suffix + (id - VARIABLE);
+    emit_symbol(a, book->lut[id], b);
   }
 }
 
@@ -509,28 +538,13 @@ static inline void save_writer(Interval *a, CodeWriter r) {
   a->used = r.used;
 }
 
+enum { MAX_PENDING = 64 - 8 - 1 };
+
 /* The left endpoint needs eight fractional bits and one carry bit.
  * Keep one additional byte, when available, to catch most carries in
  * the accumulator. Flush any complete bytes preceding that byte. */
 static inline __attribute__((always_inline)) CodeWriter
-write_steps(CodeWriter r, Interval *restrict a, const Alphabet *book,
-            const uint16_t *src, CodeSteps t) {
-  const unsigned n0 = (t.a >> 8) & 15, n1 = (t.b >> 8) & 15;
-  const unsigned n2 = (t.c >> 8) & 15, n3 = (t.d >> 8) & 15;
-  const unsigned pending = r.pending + n0 + n1 + n2 + n3;
-  if (__builtin_expect(!((t.a & t.b & t.c & t.d) & 128) || pending > 55, 0)) {
-    save_writer(a, r);
-    write_individual(a, book, src, 4);
-    r = resume_writer(a);
-  } else {
-    uint64_t base = r.origin;
-    base = (base << n0) + ((uint64_t)t.a >> 12);
-    base = (base << n1) + ((uint64_t)t.b >> 12);
-    base = (base << n2) + ((uint64_t)t.c >> 12);
-    r.origin = (base << n3) + ((uint64_t)t.d >> 12);
-    r.range = (uint8_t)t.d;
-    r.pending = pending;
-  }
+flush_steps(CodeWriter r, Interval *restrict a) {
   if (__builtin_expect(a->capacity - r.used < 8, 0)) {
     if (!extend_partition(a)) {
       a->failed = 1;
@@ -552,6 +566,28 @@ write_steps(CodeWriter r, Interval *restrict a, const Alphabet *book,
   memcpy(r.dst + r.used, &word, 8);
   r.used += bytes;
   return r;
+}
+
+static inline __attribute__((always_inline)) CodeWriter
+write_steps(CodeWriter r, Interval *restrict a, const Alphabet *book,
+            const uint16_t *src, CodeSteps t) {
+  const unsigned n0 = (t.a >> 8) & 15, n1 = (t.b >> 8) & 15;
+  const unsigned n2 = (t.c >> 8) & 15, n3 = (t.d >> 8) & 15;
+  const unsigned pending = r.pending + n0 + n1 + n2 + n3;
+  if (__builtin_expect(!((t.a & t.b & t.c & t.d) & 128) || pending > MAX_PENDING, 0)) {
+    save_writer(a, r);
+    write_individual(a, book, src, 4);
+    r = resume_writer(a);
+  } else {
+    uint64_t base = r.origin;
+    base = (base << n0) + ((uint64_t)t.a >> 12);
+    base = (base << n1) + ((uint64_t)t.b >> 12);
+    base = (base << n2) + ((uint64_t)t.c >> 12);
+    r.origin = (base << n3) + ((uint64_t)t.d >> 12);
+    r.range = (uint8_t)t.d;
+    r.pending = pending;
+  }
+  return flush_steps(r, a);
 }
 
 static inline void stream_codes(Interval *restrict a, const Alphabet *restrict book,

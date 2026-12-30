@@ -125,17 +125,10 @@ static inline int qw_choose_alpha(const uint8_t *src, int w, size_t n,
   return QW_OPACITY_FILTER_NONE;
 }
 
-typedef struct {
-  uint8_t *data;
-  uint32_t size;
-} qw_opacity_best;
-
-/* Keeps the result if it is smaller than best->size. `tmp` has room for the filtered plane. */
-static void qw_try_mask(qw_opacity_best *best, uint8_t *a, uint8_t *tmp, int width, int height,
-                        int workers, int filter, qw_mask_search search) {
+void qw_opacity_consider(qw_opacity_best *best, const uint8_t *plane, int width, int height,
+                         int workers, int filter, qw_mask_search search) {
   uint32_t size = 0;
-  if (filter) qw_opacity_filter(filter, a, tmp, width, height, workers);
-  uint8_t *data = qw_encode_mask(filter ? tmp : a, width, height, workers, search, &size);
+  uint8_t *data = qw_encode_mask(plane, width, height, workers, search, best->size, &size);
   if (!data || !size || size >= best->size) {
     free(data);
     return;
@@ -145,7 +138,30 @@ static void qw_try_mask(qw_opacity_best *best, uint8_t *a, uint8_t *tmp, int wid
   *best = (qw_opacity_best){data, size};
 }
 
-uint8_t *qw_opacity_pack(uint8_t *a, int width, int height, int workers,
+void qw_opacity_search(qw_opacity_best *best, const uint8_t *alpha, int width, int height,
+                       int workers) {
+  const size_t n = (size_t)width * height;
+  if (n <= 4) return;
+  qw_mask_search search = QW_MASK_DICT;
+  int smooth = 0;
+  const int filter = qw_choose_alpha(alpha, width, n, &search, &smooth);
+  uint8_t *tmp = filter || smooth ? malloc(n) : NULL;
+  if (!filter || tmp) {
+    if (filter) qw_opacity_filter(filter, alpha, tmp, width, height, workers);
+    qw_opacity_consider(best, filter ? tmp : alpha, width, height, workers, filter, search);
+  }
+  if (smooth && tmp) {
+    qw_opacity_filter(QW_OPACITY_FILTER_GRADIENT, alpha, tmp, width, height, workers);
+    qw_opacity_consider(best, tmp, width, height, workers, QW_OPACITY_FILTER_GRADIENT, search);
+  }
+  free(tmp);
+  /* A repeating pattern may cross the strip boundaries of the first search. */
+  if (best->size > n / 32u + 64u)
+    qw_opacity_consider(best, alpha, width, height, workers, QW_OPACITY_FILTER_NONE,
+                        QW_MASK_WHOLE);
+}
+
+uint8_t *qw_opacity_pack(const uint8_t *a, int width, int height, int workers,
                          uint32_t *bytes) {
   if (bytes) *bytes = 0;
   if (!a || !bytes || width <= 0 || height <= 0 || width > QW_MAX_DIMENSION ||
@@ -155,23 +171,11 @@ uint8_t *qw_opacity_pack(uint8_t *a, int width, int height, int workers,
   workers = qw_max(1, qw_min(workers, QW_MAX_WORKERS));
   const size_t n = (size_t)width * (size_t)height;
 
-  if (n > 4) {
-    qw_mask_search search = QW_MASK_DICT;
-    int smooth = 0;
-    const int filter = qw_choose_alpha(a, width, n, &search, &smooth);
-    uint8_t *tmp = filter || smooth ? (uint8_t *)malloc(n) : NULL;
-    qw_opacity_best best = {.size = (uint32_t)n + 1u};
-    if (!filter || tmp) qw_try_mask(&best, a, tmp, width, height, workers, filter, search);
-    if (smooth && tmp)
-      qw_try_mask(&best, a, tmp, width, height, workers, QW_OPACITY_FILTER_GRADIENT, search);
-    /* The samples cannot tell whether a pattern repeats, and rows are searched in parts. */
-    if (best.size > n / 32u + 64u)
-      qw_try_mask(&best, a, tmp, width, height, workers, QW_OPACITY_FILTER_NONE, QW_MASK_WHOLE);
-    free(tmp);
-    if (best.data) {
-      *bytes = best.size;
-      return best.data;
-    }
+  qw_opacity_best best = {.size = (uint32_t)n + 1u};
+  qw_opacity_search(&best, a, width, height, workers);
+  if (best.data) {
+    *bytes = best.size;
+    return best.data;
   }
 
   uint8_t *raw = (uint8_t *)malloc(n + 1u);

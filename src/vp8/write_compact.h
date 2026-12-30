@@ -256,33 +256,16 @@ static inline Matrix alternate(uint8x16_t src, const uint8x16_t pred[10], int ct
   int cheap = search->cheap[ctx];
   if (*best == cheap) return forward_matrix(src, pred[*best]);
   int16x8_t r[4];
-  uint8x16_t a = pred[*best], b = pred[cheap];
-#if defined(SIMDE_X86_SSE2_NATIVE)
-  const __m128i pixels = simde_uint8x16_to_m128i(src);
-  const __m128i pa = simde_uint8x16_to_m128i(a), pb = simde_uint8x16_to_m128i(b);
-  const __m128i zero = _mm_setzero_si128();
-  __m128i x0 = _mm_unpacklo_epi32(pixels, pixels), x1 = _mm_unpackhi_epi32(pixels, pixels);
-  __m128i p0 = _mm_unpacklo_epi32(pa, pb), p1 = _mm_unpackhi_epi32(pa, pb);
-  r[0] = simde_int16x8_from_m128i(
-      _mm_sub_epi16(_mm_unpacklo_epi8(x0, zero), _mm_unpacklo_epi8(p0, zero)));
-  r[1] = simde_int16x8_from_m128i(
-      _mm_sub_epi16(_mm_unpackhi_epi8(x0, zero), _mm_unpackhi_epi8(p0, zero)));
-  r[2] = simde_int16x8_from_m128i(
-      _mm_sub_epi16(_mm_unpacklo_epi8(x1, zero), _mm_unpacklo_epi8(p1, zero)));
-  r[3] = simde_int16x8_from_m128i(
-      _mm_sub_epi16(_mm_unpackhi_epi8(x1, zero), _mm_unpackhi_epi8(p1, zero)));
-#else
-  for (int i = 0; i < 4; i++) {
-    uint32x2_t u = vreinterpret_u32_u8(vget_low_u8(src));
-    uint32x2_t p = vzip1_u32(vreinterpret_u32_u8(vget_low_u8(a)),
-                             vreinterpret_u32_u8(vget_low_u8(b)));
-    r[i] = vreinterpretq_s16_u16(vsubl_u8(vreinterpret_u8_u32(vzip1_u32(u, u)),
-                                          vreinterpret_u8_u32(p)));
-    src = vextq_u8(src, src, 4);
-    a = vextq_u8(a, a, 4);
-    b = vextq_u8(b, b, 4);
-  }
-#endif
+  /* Pair rows of the two predictions and duplicate the source rows.
+   * Each zip now supplies two transforms for two rows. */
+  uint32x4_t u = vreinterpretq_u32_u8(src);
+  uint32x4_t a = vreinterpretq_u32_u8(pred[*best]), b = vreinterpretq_u32_u8(pred[cheap]);
+  uint8x16_t top = vreinterpretq_u8_u32(vzip1q_u32(u, u));
+  uint8x16_t bottom = vreinterpretq_u8_u32(vzip2q_u32(u, u));
+  uint8x16_t p = vreinterpretq_u8_u32(vzip1q_u32(a, b));
+  uint8x16_t q = vreinterpretq_u8_u32(vzip2q_u32(a, b));
+  residual_pair(top, p, r);
+  residual_pair(bottom, q, r + 2);
   qw_forward_pair(r);
   Matrix x = {vget_low_s16(r[0]), vget_low_s16(r[1]), vget_low_s16(r[2]), vget_low_s16(r[3])};
   Matrix y = {vget_high_s16(r[0]), vget_high_s16(r[1]), vget_high_s16(r[2]), vget_high_s16(r[3])};

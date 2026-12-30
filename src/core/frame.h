@@ -10,8 +10,9 @@ int qw_call_workers(int requested);
 /* Where to look for copies: at one position with the same hash, only nearby, or in up to
  * seven rows above. QW_MASK_WHOLE is like QW_MASK_DICT, but does not divide the image. */
 typedef enum { QW_MASK_DICT, QW_MASK_LOCAL, QW_MASK_NEAR, QW_MASK_WHOLE } qw_mask_search;
-uint8_t *qw_encode_mask(uint8_t *alpha, int w, int h, int workers, qw_mask_search search,
-                        uint32_t *bytes);
+/* With a nonzero limit, only return masks strictly smaller than it. */
+uint8_t *qw_encode_mask(const uint8_t *alpha, int w, int h, int workers, qw_mask_search search,
+                        uint32_t limit, uint32_t *bytes);
 
 typedef struct {
   const uint8_t *image;
@@ -45,6 +46,13 @@ qw_status qw_vp8l_mask(qw_workspace *mem, int workers, const uint8_t *src, size_
 
 qw_status qw_vp8l_write(qw_workspace *mem, int workers, int level, const uint8_t *rgba,
                         int width, int height, size_t stride, uint8_t **out, size_t *out_size);
+/* Fill the writer's YUV planes and return 1 for an active alpha plane,
+ * 0 for opaque pixels, or -1 on allocation failure. */
+typedef int qw_vp8_import(const void *source, int width, int height, uint8_t *y, uint8_t *u,
+                          uint8_t *v, uint8_t *a);
+qw_status qw_vp8_write_from(qw_workspace *mem, int workers, int dense, const void *source,
+                            qw_vp8_import *load, int width, int height, int quality,
+                            uint8_t **out, size_t *out_size);
 qw_status qw_vp8_write(qw_workspace *mem, int workers, int dense, const uint8_t *rgba,
                        int width, int height, size_t stride, int quality,
                        const uint8_t *alpha_lut, uint8_t **out, size_t *out_size);

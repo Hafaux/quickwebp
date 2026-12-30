@@ -82,7 +82,7 @@ endfunction()
 # directly to the matching implementation. Only dispatch.c selects a tier.
 function(_quickwebp_kernels target)
   set(symbols qw_import qw_import_mapped qw_analyze qw_color_rows qw_read_pixels
-    qw_vp8_write qw_vp8_hide qw_vp8_write_planes qw_vp8_read qw_vp8_check
+    qw_vp8_write qw_vp8_write_from qw_vp8_hide qw_vp8_write_planes qw_vp8_read qw_vp8_check
     qw_vp8l_write qw_encode_mask qw_vp8l_read qw_vp8l_check qw_vp8l_mask)
   foreach(level base sse41 avx2)
     set(kernel "${target}_${level}")

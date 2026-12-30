@@ -115,7 +115,7 @@ static void fast_strips(void *opaque, size_t task) {
 
 /* One predictor for the whole image and no dictionary. Returns 0 if out of memory. */
 static int fast_image(qw_workspace *mem, int workers, const uint8_t *rgba, int width, int height,
-                      size_t stride, uint8_t **out, size_t *out_size) {
+                      size_t stride, size_t enough, uint8_t **out, size_t *out_size) {
   int pixels = width * height;
   int bits = 4;
   int block = 1 << bits;
@@ -127,6 +127,7 @@ static int fast_image(qw_workspace *mem, int workers, const uint8_t *rgba, int w
   int mode = fast_mode(rgba, width, height, stride);
   Layout fmt = {.width = width,
                 .height = height,
+                .enough = enough,
                 .pitch = width,
                 .green = mode == 11 ? 1 : 2,
                 .predictor = mode == SELECT_RGB ? 11 : mode,

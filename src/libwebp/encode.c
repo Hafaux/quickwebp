@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /* WebPEncode and the one-call encoders. */
+#include <arm_neon.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -388,34 +389,54 @@ done:
  * and slow gradients stay exact. Alpha and hidden colors always do. */
 static int simplify(uint8_t *rgba, int width, int height, int bits) {
   const size_t row = 4 * (size_t)width;
-  uint8_t *source = malloc(row * height);
-  if (!source) return 0;
-  memcpy(source, rgba, row * height);
+  /* Keep the original row and its two predecessors. Later rows have not
+   * been rounded yet and can still be read in place. */
+  uint8_t *saved = malloc(row * qwc_min(3, height));
+  if (!saved) return 0;
   const int step = 1 << bits, least = qwc_max(1, step / 4);
   for (int y = 0; y < height; ++y) {
     uint8_t *out = rgba + y * row;
-    const uint8_t *line = source + y * row;
+    const uint8_t *line = memcpy(saved + (y % 3) * row, out, row);
+    const uint8_t *up = saved + (qwc_max(y - 1, 0) % 3) * row;
+    const uint8_t *top = saved + (qwc_max(y - 2, 0) % 3) * row;
+    const uint8_t *down = rgba + qwc_min(y + 1, height - 1) * row;
+    const uint8_t *bottom = rgba + qwc_min(y + 2, height - 1) * row;
     for (int x = 0; x < width; ++x) {
-      const uint8_t *p = line + 4 * x;
-      if (!p[3]) continue;
-      const uint8_t *near[8];
-      int busy = 0;
-      for (int i = 1; i <= 2; ++i) {
-        near[4 * i - 4] = line + 4 * qwc_max(x - i, 0);
-        near[4 * i - 3] = line + 4 * qwc_min(x + i, width - 1);
-        near[4 * i - 2] = source + qwc_max(y - i, 0) * row + 4 * x;
-        near[4 * i - 1] = source + qwc_min(y + i, height - 1) * row + 4 * x;
+      const int k = 4 * x;
+      const uint8_t *p = line + k;
+      const uint8_t *near[8] = {
+          line + 4 * qwc_max(x - 1, 0), line + 4 * qwc_min(x + 1, width - 1), up + k, down + k,
+          line + 4 * qwc_max(x - 2, 0), line + 4 * qwc_min(x + 2, width - 1), top + k, bottom + k};
+      /* Four pixels with two neighbors on either side. Any channel can
+       * trigger rounding, but only the RGB of visible pixels may change. */
+      if (x >= 2 && x + 6 <= width) {
+        const uint8x16_t a = vld1q_u8(p);
+        uint8x16_t diff = vdupq_n_u8(0);
+        for (int i = 0; i < 8; ++i) diff = vmaxq_u8(diff, vabdq_u8(a, vld1q_u8(near[i])));
+        const uint8x16_t busy = vcgeq_u8(diff, vdupq_n_u8((uint8_t)least));
+        uint32x4_t use = vcgtq_u32(vreinterpretq_u32_u8(busy), vdupq_n_u32(0));
+        use = vandq_u32(use, vcgtq_u32(vreinterpretq_u32_u8(a), vdupq_n_u32(0xffffffu)));
+        use = vandq_u32(use, vdupq_n_u32(0xffffffu));
+        /* Round half up, saturating the final step to 255. */
+        const uint8x16_t high = vtstq_u8(a, vdupq_n_u8((uint8_t)(step / 2)));
+        const uint8x16_t base = vbicq_u8(a, vdupq_n_u8((uint8_t)(step - 1)));
+        const uint8x16_t rounded = vqaddq_u8(base, vandq_u8(high, vdupq_n_u8((uint8_t)step)));
+        vst1q_u8(out + k, vbslq_u8(vreinterpretq_u8_u32(use), rounded, a));
+        x += 3;
+        continue;
       }
+      if (!p[3]) continue;
+      int busy = 0;
       for (int i = 0; i < 8 && !busy; ++i)
         for (int c = 0; c < 4; ++c) busy |= abs(p[c] - near[i][c]) >= least;
       if (!busy) continue;
       for (int c = 0; c < 3; ++c) {
         const int v = ((p[c] + step / 2) >> bits) << bits;
-        out[4 * x + c] = (uint8_t)qwc_min(v, 255);
+        out[k + c] = (uint8_t)qwc_min(v, 255);
       }
     }
   }
-  free(source);
+  free(saved);
   return 1;
 }
 
@@ -444,11 +465,8 @@ static WebPEncodingError encode_lossless(const WebPConfig *config, WebPPicture *
   const size_t count = (size_t)w * h;
   uint8_t *rgba = malloc(4 * count);
   if (!rgba) return VP8_ENC_ERROR_OUT_OF_MEMORY;
-  for (int y = 0; y < h; ++y)
-    qwc_argb_to_rgba(p->argb + (ptrdiff_t)y * p->argb_stride, rgba + 4 * (size_t)y * w, w);
-  if (!config->exact)
-    for (size_t i = 0; i < count; ++i)
-      if (!rgba[4 * i + 3]) memset(rgba + 4 * i, 0, 4);
+  const qwc_layout l = {4, 1, config->exact ? QWC_KEEP_ALPHA : QWC_CLEAR_HIDDEN};
+  qwc_pack_rgb((const uint8_t *)p->argb, (ptrdiff_t)p->argb_stride * 4, w, h, l, rgba);
   WebPEncodingError error = VP8_ENC_ERROR_OUT_OF_MEMORY;
   /* 1 bit at 80 to 99, 2 at 60 to 79, 3 below: an error of 4 at most. */
   const int bits = qwc_min(3, (119 - config->near_lossless) / 20);
@@ -538,35 +556,31 @@ static size_t encode(const uint8_t *pixels, int width, int height, int stride,
       height > WEBP_MAX_DIMENSION || !(quality >= 0 && quality <= 100) ||
       (stride > -channels * width && stride < channels * width))
     return 0;
-  const uint8_t *rgba = pixels;
-  size_t pitch = (size_t)stride;
-  uint8_t *converted = NULL;
-  if (channels != 4 || blue_first || stride < 0) {
-    pitch = 4u * width;
-    converted = malloc(pitch * height);
-    if (!converted) return 0;
-    for (int y = 0; y < height; ++y) {
-      const uint8_t *in = pixels + (ptrdiff_t)y * stride;
-      uint8_t *out = converted + y * pitch;
-      for (int x = 0; x < width; ++x, in += channels, out += 4) {
-        out[0] = in[blue_first ? 2 : 0];
-        out[1] = in[1];
-        out[2] = in[blue_first ? 0 : 2];
-        out[3] = channels == 4 ? in[3] : 255;
-      }
-    }
-    rgba = converted;
-  }
+  const qwc_layout layout = {channels, blue_first, channels == 4 ? QWC_KEEP_ALPHA : QWC_OPAQUE};
+  const qwc_rgb_rows source = {pixels, stride, layout};
   qw_workspace workspace;
   qw_workspace_init(&workspace, 0);
   size_t bytes = 0;
   uint8_t *file = NULL;
-  const qw_status status = lossless
-      ? qw_vp8l_write(&workspace, 1, 1, rgba, width, height, pitch, &file, &bytes)
-      : qw_vp8_write(&workspace, 1, 1, rgba, width, height, pitch,
-                     (int)(quality + .5f), NULL, &file, &bytes);
+  qw_status status;
+  if (lossless) {
+    const uint8_t *rgba = pixels;
+    size_t pitch = (size_t)stride;
+    uint8_t *converted = NULL;
+    if (channels != 4 || blue_first || stride < 0) {
+      pitch = 4u * width;
+      converted = malloc(pitch * height);
+      if (!converted) return 0;
+      qwc_pack_rgb(pixels, stride, width, height, source.layout, converted);
+      rgba = converted;
+    }
+    status = qw_vp8l_write(&workspace, 1, 1, rgba, width, height, pitch, &file, &bytes);
+    free(converted);
+  } else {
+    status = qw_vp8_write_from(&workspace, 1, 1, &source, qwc_convert_rgb, width, height,
+                               (int)(quality + .5f), &file, &bytes);
+  }
   qw_workspace_clear(&workspace);
-  free(converted);
   if (status) return 0;
   *output = file;
   return bytes;

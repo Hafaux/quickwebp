@@ -1,6 +1,7 @@
 /* Still-image VP8 writer. The north-east prediction dependency permits
  * several rows in flight. Once the modes and residuals are known, each
  * coefficient partition can be written independently. */
+#include <limits.h>
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,13 +16,14 @@
 #include "vp8/write_planes.h"
 
 typedef struct {
-  atomic_int ready;
+  atomic_int ready, taker;
+  atomic_uint pace; /* of the worker that owns the row, or 0 if it is unknown */
   uint16_t *codes;
   size_t used;
   uint16_t *overflow;
   size_t cap;
   Border side;
-  unsigned char padding[40];
+  unsigned char padding[32];
 } RowLog;
 
 typedef struct {
@@ -50,6 +52,7 @@ static int serial_rows(const Picture *p, RowLog *rows, size_t capacity,
                        Census *stats, int plan) {
   const int w = p->cols;
   Levels levels;
+  uint16_t *next = rows[0].codes;
   for (int y = 0; y < p->rows; ++y) {
     const Border *up = p->edge + (y & 1) * (w + 1) + 1;
     Border *bottom = p->edge + ((y + 1) & 1) * (w + 1) + 1;
@@ -57,8 +60,10 @@ static int serial_rows(const Picture *p, RowLog *rows, size_t capacity,
     memset(side.sample, 129, 32);
     memset(bottom[-1].sample, 129, 32);
     RowLog *r = rows + y;
-    uint16_t *dst = r->codes;
-    size_t cap = capacity;
+    /* Pack rows contiguously. Each row has its own reservation plus
+     * the space left unused by previous rows. */
+    size_t cap = capacity + (size_t)(r->codes - next);
+    uint16_t *dst = r->codes = next;
     for (int x = 0; x < w; ++x) {
       code_block(p, x, y, &side, up + x, bottom + x, &levels, plan);
       if ((size_t)(dst - r->codes) > cap - MAX_CODES) {
@@ -71,50 +76,144 @@ static int serial_rows(const Picture *p, RowLog *rows, size_t capacity,
                                   &p->map[y * w + x], &levels, plan != 2);
     }
     r->used = (size_t)(dst - r->codes);
+    /* A spill moved this entire row into a separate allocation. */
+    if (!r->overflow) next = dst;
   }
   return 1;
 }
 
 #ifndef QUICKWEBP_NO_THREADS
-/* A row can pause at any column. If the preceding row falls behind, its
- * dependent worker is free to continue another ready row. A busy bit only
- * guards ownership of the partial row. The count remains visible to the
- * next row, so no task waits for an entire row to be published. */
+/* ready always publishes the number of completed columns to the row
+ * below. CLAIM protects the unfinished row's side and token buffer. */
+enum {
+  CLAIM = 1 << 16,
+  COLUMNS = CLAIM - 1,
+  MIN_REMAINING = 4,
+  HANDOFF_SPINS = 4096
+};
+
+/* On asymmetric CPUs a slow worker near the top can stall all later rows.
+ * Compare elapsed ticks per unit of work, excluding time spent waiting. */
+typedef struct {
+  uint64_t since, spent, units;
+  unsigned value;
+} Pace;
+
+static inline unsigned block_units(const Prediction *m, const Picture *p) {
+  /* 4x4 prediction costs more than a single mode. Skipped and fully
+   * transparent blocks need little reconstruction work. */
+  if (m->y == 4) return m->skip ? 12 : 38;
+  if (!m->skip) return 12;
+  return p->coverage && !p->coverage[m - p->map] ? 1 : 3;
+}
+
+static inline void measure_pace(Pace *pace, unsigned units) {
+  const uint64_t now = qw_ticks();
+  if (now >= pace->since) {
+    pace->spent += now - pace->since;
+    pace->units += units;
+  }
+  pace->since = now;
+  /* Without a clock the pace stays unknown and no row changes hands. */
+  if (pace->units < 128 || !pace->spent) return;
+  const uint64_t value = pace->spent * 256 / pace->units;
+  pace->value = value >= UINT_MAX ? UINT_MAX : (unsigned)value + 1;
+}
+
+/* taker is zero when idle, +id while requesting the row, and -id once
+ * its owner has published the partial row. Only the requester clears it.
+ * A cancellation that lost the race must accept ownership. */
+static int take_over(Sweep *work, RowLog *r, int id) {
+  int none = 0;
+  if (!atomic_compare_exchange_strong_explicit(&r->taker, &none, id, memory_order_relaxed,
+                                                memory_order_relaxed))
+    return -1;
+  for (int spins = 0; spins < HANDOFF_SPINS; ++spins) {
+    if (atomic_load_explicit(&r->taker, memory_order_acquire) == -id) goto accepted;
+    if (!(atomic_load_explicit(&r->ready, memory_order_relaxed) & CLAIM) ||
+        atomic_load_explicit(&work->failed, memory_order_relaxed))
+      break;
+    qw_relax();
+  }
+  int mine = id;
+  if (atomic_compare_exchange_strong_explicit(&r->taker, &mine, 0, memory_order_acquire,
+                                               memory_order_acquire))
+    return -1;
+accepted:
+  atomic_store_explicit(&r->taker, 0, memory_order_relaxed);
+  return atomic_load_explicit(&r->ready, memory_order_relaxed) & COLUMNS;
+}
+
+/* Prefer the earliest ready row. For each block we need the north-east
+ * neighbor, except at the right edge where the last column suffices. */
+static int claim_row(Sweep *work, int first, int id, unsigned pace, int *column, int *limit) {
+  const int w = work->pic->cols, end = qw_min(first + work->jobs, work->pic->rows);
+  for (int y = first; y < end; ++y) {
+    RowLog *r = work->rows + y;
+    int x = atomic_load_explicit(&r->ready, memory_order_relaxed);
+    if (x == w) continue;
+    if (x & CLAIM) {
+      if (!pace || w - (x & COLUMNS) < MIN_REMAINING) continue;
+      const unsigned other = atomic_load_explicit(&r->pace, memory_order_relaxed);
+      /* Only interrupt a worker taking at least 50% longer per unit. */
+      if (2 * (uint64_t)other < 3 * (uint64_t)pace) continue;
+      x = take_over(work, r, id);
+      if (x < 0) continue;
+      *limit = y == first ? w : 0;
+    } else {
+      *limit = w;
+      if (y != first) {
+        *limit = atomic_load_explicit(&r[-1].ready, memory_order_acquire) & COLUMNS;
+        if (!*limit) break;
+        if (*limit < qw_min(x + 2, w)) continue;
+      }
+      if (!atomic_compare_exchange_strong_explicit(&r->ready, &x, x | CLAIM,
+                                                    memory_order_acquire,
+                                                    memory_order_relaxed))
+        continue;
+    }
+    *column = x;
+    return y;
+  }
+  return -1;
+}
+
+/* Several rows can complete before this task advances the window. */
+static void retire_rows(Sweep *work) {
+  int i = atomic_load_explicit(&work->next, memory_order_acquire);
+  while (i < work->pic->rows &&
+         atomic_load_explicit(&work->rows[i].ready, memory_order_acquire) == work->pic->cols) {
+    if (atomic_compare_exchange_weak_explicit(&work->next, &i, i + 1,
+                                               memory_order_release, memory_order_relaxed))
+      ++i;
+  }
+}
+
 static void sweep_rows(void *context, size_t worker) {
   Sweep *work = context;
-  enum { CLAIM = 1 << 16 };
   const Picture *p = work->pic;
-  const int w = p->cols;
+  const int w = p->cols, id = (int)worker + 1;
   Census *stats = work->stats + worker;
   Levels l;
+  Pace pace = {0};
   int idle = 0;
   for (;;) {
     int first = atomic_load_explicit(&work->next, memory_order_acquire);
     if (first >= p->rows || atomic_load_explicit(&work->failed, memory_order_relaxed)) return;
-    int end = qw_min(first + work->jobs, p->rows);
-    int y, x = 0, limit = 0;
-    for (y = first; y < end; ++y) {
-      RowLog *r = work->rows + y;
-      x = atomic_load_explicit(&r->ready, memory_order_relaxed);
-      if (x >= w) continue;
-      limit = w;
-      if (y != first) {
-        limit = atomic_load_explicit(&r[-1].ready, memory_order_acquire) & (CLAIM - 1);
-        if (limit == 0) { y = end; break; }
-        if (limit < qw_min(x + 2, w)) continue;
-      }
-      if (atomic_compare_exchange_strong_explicit(&r->ready, &x, x | CLAIM,
-                                                    memory_order_acquire,
-                                                    memory_order_relaxed)) break;
-    }
-    if (y >= end) {
-      int remaining = p->rows - first;
+    int x, limit;
+    int y = claim_row(work, first, id, pace.value, &x, &limit);
+    if (y < 0) {
       int active = atomic_load_explicit(&work->active, memory_order_relaxed);
-      if (active > remaining && active > 1 &&
-          atomic_compare_exchange_strong_explicit(&work->active, &active,
-                  active - 1, memory_order_relaxed, memory_order_relaxed)) return;
-      if (++idle > 5) { qw_yield(); idle = 0; }
-      else qw_relax();
+      if (active > p->rows - first &&
+          atomic_compare_exchange_strong_explicit(&work->active, &active, active - 1,
+                                                   memory_order_relaxed, memory_order_relaxed))
+        return;
+      if (++idle > 5) {
+        qw_yield();
+        idle = 0;
+      } else {
+        qw_relax();
+      }
       continue;
     }
     idle = 0;
@@ -127,34 +226,46 @@ static void sweep_rows(void *context, size_t worker) {
       memset(bottom[-1].sample, 129, 32);
       r->cap = work->capacity;
     }
+    atomic_store_explicit(&r->pace, pace.value, memory_order_relaxed);
+    pace.since = qw_ticks();
+    unsigned units = 0;
+    int taker = 0;
     for (;;) {
+      if (limit < qw_min(x + 2, w)) {
+        limit = atomic_load_explicit(&r[-1].ready, memory_order_acquire) & COLUMNS;
+        if (limit < qw_min(x + 2, w)) break;
+      }
       code_block(p, x, y, side, up + x, bottom + x, &l, work->plan);
       if (r->used + MAX_CODES > r->cap && !grow_log(r, &r->cap)) {
         atomic_store_explicit(&work->failed, 1, memory_order_relaxed);
         return;
       }
       bottom[x].nz = up[x].nz;
-      uint16_t *tail = record_block_or_empty(r->codes + r->used, stats,
-          &bottom[x].nz, &side->nz, &p->map[y*w + x], &l, work->plan != 2);
+      Prediction *mode = &p->map[y * w + x];
+      uint16_t *tail = record_block_or_empty(r->codes + r->used, stats, &bottom[x].nz,
+                                             &side->nz, mode, &l,
+                                             work->plan != 2);
       r->used = (size_t)(tail - r->codes);
+      units += block_units(mode, p);
       ++x;
       if (x == w) break;
       atomic_store_explicit(&r->ready, x | CLAIM, memory_order_release);
-      if (limit < qw_min(x + 2, w)) {
-        limit = atomic_load_explicit(&r[-1].ready, memory_order_acquire) & (CLAIM - 1);
-        if (limit < qw_min(x + 2, w)) break;
+      if (units > 256) {
+        measure_pace(&pace, units);
+        atomic_store_explicit(&r->pace, pace.value, memory_order_relaxed);
+        units = 0;
       }
+      taker = atomic_load_explicit(&r->taker, memory_order_relaxed);
+      if (__builtin_expect(taker > 0, 0) &&
+          atomic_compare_exchange_strong_explicit(&r->taker, &taker, -taker,
+                                                   memory_order_release, memory_order_relaxed))
+        break;
+      taker = 0;
     }
+    measure_pace(&pace, units);
+    if (taker) continue; /* Ownership passed directly to the requester. */
     atomic_store_explicit(&r->ready, x, memory_order_release);
-    if (x == w) {
-      /* Several rows can complete before this task advances the window. */
-      int i = atomic_load_explicit(&work->next, memory_order_acquire);
-      while (i < p->rows && atomic_load_explicit(&work->rows[i].ready,
-                                                   memory_order_acquire) == w) {
-        if (atomic_compare_exchange_weak_explicit(&work->next, &i, i + 1,
-                memory_order_release, memory_order_relaxed)) ++i;
-      }
-    }
+    if (x == w) retire_rows(work);
   }
 }
 
@@ -289,6 +400,8 @@ static qw_status make_streams(qw_workspace *mem, int workers, const Picture *pic
   if (row && codes && stats && book && bank) {
     for (int y = 0; y < h; ++y) {
       atomic_init(&row[y].ready, 0);
+      atomic_init(&row[y].taker, 0);
+      atomic_init(&row[y].pace, 0);
       row[y].codes = codes + initial * y;
     }
     memset(pic->edge, 0, (w + 1) * sizeof(Border));
@@ -409,7 +522,7 @@ qw_planes_result qw_vp8_write_planes(int workers, const qw_vp8_planes *planes, u
 }
 
 typedef struct {
-  uint8_t *mask;
+  const uint8_t *mask;
   int width, height, jobs;
   uint8_t *data;
   uint32_t size;
@@ -424,9 +537,31 @@ static void compress_alpha(void *context) {
 static void alpha_barrier(void *context) { (void)context; }
 #endif
 
+typedef struct {
+  const uint8_t *rgba;
+  size_t stride;
+  int workers;
+  const uint8_t *alpha_lut;
+} RgbaSource;
+
+static int load_rgba(const void *source, int width, int height, uint8_t *y, uint8_t *u,
+                     uint8_t *v, uint8_t *a) {
+  const RgbaSource *s = source;
+  return qw_import_mapped(s->rgba, s->stride, width, height, s->workers, y, u, v, a,
+                          s->alpha_lut);
+}
+
 qw_status qw_vp8_write(qw_workspace *mem, int workers, int dense, const uint8_t *rgba,
                         int width, int height, size_t stride, int quality,
                         const uint8_t *alpha_lut, uint8_t **out, size_t *out_size) {
+  const RgbaSource src = {rgba, stride, workers, alpha_lut};
+  return qw_vp8_write_from(mem, workers, dense, &src, load_rgba, width, height, quality,
+                           out, out_size);
+}
+
+qw_status qw_vp8_write_from(qw_workspace *mem, int workers, int dense, const void *source,
+                            qw_vp8_import *load, int width, int height, int quality,
+                            uint8_t **out, size_t *out_size) {
   init_writer();
   int cols = (width + 15) / 16, rows = (height + 15) / 16;
   size_t pixels = (size_t)width * height;
@@ -440,9 +575,12 @@ qw_status qw_vp8_write(qw_workspace *mem, int workers, int dense, const uint8_t 
     return QW_ERR_OUT_OF_MEMORY;
   }
   uint8_t *u = y + pixels, *v = u + uv, *a = v + uv;
-  int active = alpha_lut
-      ? qw_import_mapped(rgba, stride, width, height, workers, y, u, v, a, alpha_lut)
-      : qw_import(rgba, stride, width, height, workers, y, u, v, a);
+  const int active = load(source, width, height, y, u, v, a);
+  if (active < 0) {
+    qw_drop(mem, blocks);
+    qw_drop(mem, y);
+    return QW_ERR_OUT_OF_MEMORY;
+  }
   Picture p = {.y = y, .u = u, .v = v,
                .width = width, .height = height, .cols = cols, .rows = rows,
                .dense = dense, .quality = quality, .choice = blocks};

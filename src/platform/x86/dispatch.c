@@ -40,12 +40,13 @@ qw_status qw_analyze(qw_workspace *mem, int workers, const uint8_t *y, const uin
 
 QW_KERNELS(qw_encode_mask);
 
-uint8_t *qw_encode_mask(uint8_t *alpha, int w, int h, int workers, qw_mask_search search,
-                        uint32_t *bytes) {
-  return qw_encode_mask_impl[qw_x86_level()](alpha, w, h, workers, search, bytes);
+uint8_t *qw_encode_mask(const uint8_t *alpha, int w, int h, int workers, qw_mask_search search,
+                        uint32_t limit, uint32_t *bytes) {
+  return qw_encode_mask_impl[qw_x86_level()](alpha, w, h, workers, search, limit, bytes);
 }
 
 QW_KERNELS(qw_vp8_write);
+QW_KERNELS(qw_vp8_write_from);
 QW_KERNELS(qw_vp8_hide);
 QW_KERNELS(qw_vp8_write_planes);
 
@@ -54,6 +55,13 @@ qw_status qw_vp8_write(qw_workspace *mem, int workers, int dense, const uint8_t 
                        const uint8_t *alpha_lut, uint8_t **out, size_t *out_size) {
   return qw_vp8_write_impl[qw_x86_level()](mem, workers, dense, rgba, width, height, stride,
                                            quality, alpha_lut, out, out_size);
+}
+
+qw_status qw_vp8_write_from(qw_workspace *mem, int workers, int dense, const void *source,
+                            qw_vp8_import *load, int width, int height, int quality,
+                            uint8_t **out, size_t *out_size) {
+  return qw_vp8_write_from_impl[qw_x86_level()](mem, workers, dense, source, load, width,
+                                                height, quality, out, out_size);
 }
 
 void qw_vp8_hide(uint8_t *y, uint8_t *u, uint8_t *v, const uint8_t *alpha, int width,

@@ -62,6 +62,7 @@ typedef struct {
   uint32_t colours[256];
   uint32_t keys[PALETTE_SLOTS];
   uint16_t index[PALETTE_SLOTS];
+  uint32_t repeated[(QW_MAX_DIMENSION + 31) / 32];
   int size, bits, dense;
 } Palette;
 
@@ -103,9 +104,19 @@ static void sort_palette(Palette *pal) {
 static int enumerate(Palette *pal, const uint8_t *rgba, int w, int h, size_t stride) {
   memset(pal, 0, sizeof(*pal));
   uint32_t previous = ~read_pixel(rgba);
-  int grey = 1, changes = 0;
+  int grey = 1, changes = 0, within = 0;
   for (int y = 0; y < h; y++) {
     const uint8_t *p = rgba + y * stride;
+    /* Repeated rows need no hash lookups. Keep the transition count,
+     * including the edge between rows, for the dense palette decision. */
+    int edge = read_pixel(p) != previous;
+    if (y && read_pixel(p + 4 * (w / 2)) == read_pixel(p - stride + 4 * (w / 2)) &&
+        !memcmp(p, p - stride, 4u * w)) {
+      pal->repeated[y >> 5] |= 1u << (y & 31);
+      changes += within + edge;
+      continue;
+    }
+    int start = changes + edge;
     for (int x = 0; x < w; x++) {
       uint32_t value = read_pixel(p + 4 * x);
       changes += value != previous;
@@ -119,6 +130,7 @@ static int enumerate(Palette *pal, const uint8_t *rgba, int w, int h, size_t str
         grey &= ((value & 255) * 0x10101u + 0xff000000u) == value;
       }
     }
+    within = changes - start;
   }
   /* Greys already have one varying channel after subtracting green. */
   if (grey && pal->size > 16) return 0;
@@ -138,6 +150,11 @@ static void pack(const Palette *pal, const uint8_t *rgba, int w, size_t stride, 
   if (bits == 8) {
     for (int y = first; y < last; y++) {
       const uint8_t *line = rgba + y * stride;
+      if (y > first && (pal->repeated[y >> 5] & (1u << (y & 31)))) {
+        memcpy(p, p - w, 4u * w);
+        p += w;
+        continue;
+      }
       for (int x = 0; x < w; x++) {
         uint32_t v = read_pixel(line + 4 * x);
         unsigned slot = colour_hash(v);
@@ -152,6 +169,12 @@ static void pack(const Palette *pal, const uint8_t *rgba, int w, size_t stride, 
   unsigned code = 0;
   for (int y = first; y < last; y++) {
     const uint8_t *line = rgba + y * stride;
+    if (y > first && (pal->repeated[y >> 5] & (1u << (y & 31)))) {
+      int pitch = (w * bits + 7) >> 3;
+      memcpy(p, p - pitch, 4u * pitch);
+      p += pitch;
+      continue;
+    }
     unsigned byte = 0;
     int shift = 0;
     for (int x = 0; x < w; x++) {

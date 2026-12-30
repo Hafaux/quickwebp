@@ -68,11 +68,27 @@ static inline Scales prepare_scales(const qw_settings *s, int group) {
   return result;
 }
 
+/* Keep both halves in vector registers when widening byte differences.
+ * On x86, extracting 64-bit halves first can introduce extra shuffles. */
+static inline void residual_pair(uint8x16_t src, uint8x16_t pred, int16x8_t rows[2]) {
+#if defined(SIMDE_X86_SSE2_NATIVE)
+  const __m128i x = simde_uint8x16_to_m128i(src), p = simde_uint8x16_to_m128i(pred);
+  const __m128i zero = _mm_setzero_si128();
+  rows[0] = simde_int16x8_from_m128i(
+      _mm_sub_epi16(_mm_unpacklo_epi8(x, zero), _mm_unpacklo_epi8(p, zero)));
+  rows[1] = simde_int16x8_from_m128i(
+      _mm_sub_epi16(_mm_unpackhi_epi8(x, zero), _mm_unpackhi_epi8(p, zero)));
+#else
+  rows[0] = vreinterpretq_s16_u16(vsubl_u8(vget_low_u8(src), vget_low_u8(pred)));
+  rows[1] = vreinterpretq_s16_u16(vsubl_u8(vget_high_u8(src), vget_high_u8(pred)));
+#endif
+}
+
 static inline Matrix differences(uint8x16_t src, uint8x16_t pred) {
-  int16x8_t lo = vreinterpretq_s16_u16(vsubl_u8(vget_low_u8(src), vget_low_u8(pred)));
-  int16x8_t hi = vreinterpretq_s16_u16(vsubl_u8(vget_high_u8(src), vget_high_u8(pred)));
-  return (Matrix){vget_low_s16(lo), vget_high_s16(lo),
-                  vget_low_s16(hi), vget_high_s16(hi)};
+  int16x8_t r[2];
+  residual_pair(src, pred, r);
+  return (Matrix){vget_low_s16(r[0]), vget_high_s16(r[0]),
+                  vget_low_s16(r[1]), vget_high_s16(r[1])};
 }
 
 static inline Matrix forward_matrix(uint8x16_t src, uint8x16_t pred) {

@@ -44,47 +44,38 @@ static double reduce_levels(uint8_t *a, size_t count, int levels) {
 }
 
 /* The smallest result of one filter and all searches. */
-static void try_filter(uint8_t *a, int filter, int width, int height, int workers,
-                       uint8_t **best, uint32_t *best_size) {
-  const size_t count = (size_t)width * height;
-  for (int search = QW_MASK_DICT; search <= QW_MASK_WHOLE; ++search) {
-    uint8_t *plane = malloc(count);
-    if (!plane) return;
-    qw_opacity_filter(filter, a, plane, width, height, workers);
-    uint32_t size = 0;
-    uint8_t *data = qw_encode_mask(plane, width, height, workers, (qw_mask_search)search, &size);
-    free(plane);
-    if (data && size && size < *best_size) {
-      data[0] = (uint8_t)((data[0] & 0xf3) | filter << 2);
-      free(*best);
-      *best = data;
-      *best_size = size;
-    } else {
-      free(data);
-    }
+static void try_filter(const uint8_t *a, int filter, int width, int height, int workers,
+                       qw_opacity_best *best) {
+  uint8_t *tmp = NULL;
+  if (filter) {
+    tmp = malloc((size_t)width * height);
+    if (!tmp) return;
+    qw_opacity_filter(filter, a, tmp, width, height, workers);
   }
+  for (int search = QW_MASK_DICT; search <= QW_MASK_WHOLE; ++search)
+    qw_opacity_consider(best, filter ? tmp : a, width, height, workers, filter,
+                        (qw_mask_search)search);
+  free(tmp);
 }
 
 /* The filter whose residuals have the lowest entropy, from up to 256 rows. */
 static int likely_filter(const uint8_t *a, int width, int height, int workers) {
   const int rows = qwc_min(height, 256);
   const uint8_t *from = a + (size_t)((height - rows) / 2) * width;
-  uint8_t *copy = malloc(2 * (size_t)width * rows);
-  if (!copy) return 0;
-  uint8_t *plane = copy + (size_t)width * rows;
+  uint8_t *plane = malloc((size_t)width * rows);
+  if (!plane) return 0;
   int best = 0;
   double least = 0;
   for (int filter = 0; filter <= QW_OPACITY_FILTER_GRADIENT; ++filter) {
     uint32_t histogram[256] = {0};
     double bits = 0;
-    memcpy(copy, from, (size_t)width * rows);
-    qw_opacity_filter(filter, copy, plane, width, rows, workers);
+    qw_opacity_filter(filter, from, plane, width, rows, workers);
     for (size_t i = 0; i < (size_t)width * rows; ++i) ++histogram[plane[i]];
     for (int i = 0; i < 256; ++i)
       if (histogram[i]) bits -= histogram[i] * log2((double)histogram[i] / width / rows);
     if (!filter || bits < least) least = bits, best = filter;
   }
-  free(copy);
+  free(plane);
   return best;
 }
 
@@ -108,33 +99,22 @@ uint8_t *qwc_alpha_write(const WebPConfig *config, const uint8_t *a, int stride,
   }
   if (!config->alpha_compression) return out;
   const uint8_t reduced = out[0];
-  uint8_t *best = NULL;
-  uint32_t best_size = *size;
+  qw_opacity_best best = {.size = *size};
   if (config->alpha_filtering == 1) {
-    uint8_t *copy = malloc(count);
-    if (copy) {
-      memcpy(copy, plane, count);
-      uint32_t packed = 0;
-      best = qw_opacity_pack(copy, width, height, workers, &packed);
-      if (best) best_size = packed;
-      free(copy);
-    }
+    qw_opacity_search(&best, plane, width, height, workers);
     if (config->method >= 2) {
       const int filter = likely_filter(plane, width, height, workers);
-      if (filter && (!best || (best[0] >> 2 & 3) != filter))
-        try_filter(plane, filter, width, height, workers, &best, &best_size);
+      if (filter && (!best.data || (best.data[0] >> 2 & 3) != filter))
+        try_filter(plane, filter, width, height, workers, &best);
     }
   } else {
     const int filters = config->alpha_filtering ? QW_OPACITY_FILTER_GRADIENT : 0;
     for (int filter = 0; filter <= filters; ++filter)
-      try_filter(plane, filter, width, height, workers, &best, &best_size);
+      try_filter(plane, filter, width, height, workers, &best);
   }
-  if (!best || best_size > *size) {
-    free(best);
-    return out;
-  }
+  if (!best.data) return out;
   free(out);
-  best[0] |= reduced;
-  *size = best_size;
-  return best;
+  best.data[0] |= reduced;
+  *size = best.size;
+  return best.data;
 }

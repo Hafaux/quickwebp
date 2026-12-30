@@ -123,9 +123,10 @@ static _Thread_local qw_status stub_read_status = QW_OK;
 static _Thread_local size_t stub_read_alloc_bytes = 0;
 static _Thread_local int stub_last_workers = 0;
 
-uint8_t *qw_encode_mask(uint8_t *alpha, int w, int h, int workers,
-                        qw_mask_search search, uint32_t *bytes) {
+uint8_t *qw_encode_mask(const uint8_t *alpha, int w, int h, int workers,
+                        qw_mask_search search, uint32_t limit, uint32_t *bytes) {
   (void)search;
+  (void)limit;
   assert(alpha != NULL && bytes != NULL && w > 0 && h > 0);
   assert(workers >= 1 && workers <= QW_MAX_WORKERS);
   stub_last_workers = workers;
@@ -495,7 +496,7 @@ static void test_read_protocol(void) {
   for (int f = 0; f < 4; ++f) {
     ref_filter(f, sparse, filtered, W, H);
     uint32_t fsize = 0;
-    uint8_t *fdata = qw_encode_mask(filtered, W, H, 1, QW_MASK_DICT, &fsize);
+    uint8_t *fdata = qw_encode_mask(filtered, W, H, 1, QW_MASK_DICT, 0, &fsize);
     assert(fdata != NULL && fsize > 1);
     fdata[0] = (uint8_t)(1u | ((unsigned)f << 2));
     mem.budget = 0;
@@ -506,7 +507,7 @@ static void test_read_protocol(void) {
   }
 
   uint32_t csize = 0;
-  uint8_t *cdata = qw_encode_mask(sparse, W, H, 1, QW_MASK_DICT, &csize);
+  uint8_t *cdata = qw_encode_mask(sparse, W, H, 1, QW_MASK_DICT, 0, &csize);
   assert(cdata != NULL && csize > 1);
   stub_read_alloc_bytes = 4096;
   mem.budget = 2048;

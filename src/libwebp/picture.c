@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /* WebPPicture: memory, views, scaling, imports, color conversion and alpha. */
+#include <arm_neon.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -302,15 +303,52 @@ int WebPPictureRescale(WebPPicture *p, int width, int height) {
 
 /* ---- RGB to YUV ---- */
 
-/* Fills the planes from RGBA. The alpha plane is only kept if needed. */
-static int planes_from_rgba(WebPPicture *p, const uint8_t *rgba, size_t stride) {
+/* Keep complete pairs of rows together so each 4:2:0 cell belongs to
+ * exactly one strip. Return -1 on allocation failure, otherwise the alpha flag. */
+int qwc_convert_rgb(const void *source, int w, int h, uint8_t *y, uint8_t *u, uint8_t *v,
+                    uint8_t *a) {
+  const qwc_rgb_rows *rows_in = source;
+  const uint8_t *src = rows_in->pixels;
+  const ptrdiff_t stride = rows_in->stride;
+  const qwc_layout l = rows_in->layout;
+  if (stride > 0 && !l.swap && l.alpha == QWC_KEEP_ALPHA)
+    return qw_import(src, (size_t)stride, w, h, 1, y, u, v, a);
+
+  /* Target 32 KiB, with room for at least one pair of full rows. */
+  const int rows = qwc_min(h, 2 * qwc_max(1, 4096 / w));
+  const size_t pitch = 4 * (size_t)w;
+  uint8_t *rgba = malloc(pitch * rows);
+  if (!rgba) return -1;
+  int alpha = 0;
+  for (int first = 0; first < h;) {
+    const int count = qwc_min(rows, h - first);
+    const size_t at = (size_t)first * w, uv = (size_t)(first / 2) * (((size_t)w + 1) / 2);
+    qwc_pack_rgb(src + first * stride, stride, w, count, l, rgba);
+    int active = qw_import(rgba, pitch, w, count, 1, y + at, u + uv, v + uv, a + at);
+    /* Fully opaque strips leave their alpha output untouched. */
+    if (active && !alpha) memset(a, 255, at);
+    if (!active && alpha) memset(a + at, 255, (size_t)count * w);
+    alpha |= active;
+    first += count;
+  }
+  free(rgba);
+  return alpha;
+}
+
+static int planes_from_rgb(WebPPicture *p, const uint8_t *src, ptrdiff_t stride,
+                           qwc_layout layout) {
   uint8_t *block = new_planes(p);
   if (!block) return qwc_fail(p, VP8_ENC_ERROR_OUT_OF_MEMORY);
   /* Read all pixels before releasing any storage owned by the picture. */
   const size_t n = (size_t)p->width * p->height;
   const size_t uv = ((size_t)p->width + 1) / 2 * (((size_t)p->height + 1) / 2);
-  const int alpha = qw_import(rgba, stride, p->width, p->height, 1, block, block + n,
-                              block + n + uv, block + n + 2 * uv);
+  const qwc_rgb_rows source = {src, stride, layout};
+  const int alpha = qwc_convert_rgb(&source, p->width, p->height, block, block + n,
+                                    block + n + uv, block + n + 2 * uv);
+  if (alpha < 0) {
+    free(block);
+    return qwc_fail(p, VP8_ENC_ERROR_OUT_OF_MEMORY);
+  }
   adopt_planes(p, block, 1);
   if (!alpha) {
     p->a = NULL;
@@ -329,68 +367,81 @@ static uint8_t *rgba_from_argb(const WebPPicture *p) {
   return rgba;
 }
 
-typedef struct {
-  int r, g, b, step, a; /* byte offsets, a < 0 if opaque */
-} Layout;
+void qwc_pack_rgb(const uint8_t *pixels, ptrdiff_t stride, int w, int h, qwc_layout l,
+                  uint8_t *base) {
+  for (int y = 0; y < h; ++y) {
+    const uint8_t *restrict in = pixels + (ptrdiff_t)y * stride;
+    uint8_t *restrict out = base + (size_t)y * w * 4;
+    if (!l.swap && l.alpha == QWC_KEEP_ALPHA) {
+      memcpy(out, in, 4u * w);
+      continue;
+    }
+    int x = 0;
+    if (l.step == 4) {
+      const uint8x16_t order = {2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15};
+      const uint8x16_t alpha = vreinterpretq_u8_u32(vdupq_n_u32(l.alpha ? 0 : 0xff000000u));
+      for (; x <= w - 4; x += 4, in += 16, out += 16) {
+        uint8x16_t v = vld1q_u8(in);
+        if (l.alpha == QWC_CLEAR_HIDDEN) {
+          uint32x4_t keep = vcgtq_u32(vreinterpretq_u32_u8(v), vdupq_n_u32(0xffffffu));
+          v = vandq_u8(v, vreinterpretq_u8_u32(keep));
+        }
+        if (l.swap) v = vqtbl1q_u8(v, order);
+        vst1q_u8(out, vorrq_u8(v, alpha));
+      }
+    } else {
+      for (; x <= w - 16; x += 16, in += 48, out += 64) {
+        const uint8x16x3_t rgb = vld3q_u8(in);
+        uint8x16x4_t colors;
+        colors.val[0] = rgb.val[l.swap ? 2 : 0];
+        colors.val[1] = rgb.val[1];
+        colors.val[2] = rgb.val[l.swap ? 0 : 2];
+        colors.val[3] = vdupq_n_u8(255);
+        vst4q_u8(out, colors);
+      }
+    }
+    for (; x < w; ++x, in += l.step, out += 4) {
+      out[0] = in[l.swap ? 2 : 0];
+      out[1] = in[1];
+      out[2] = in[l.swap ? 0 : 2];
+      out[3] = l.alpha ? in[3] : 255;
+      if (l.alpha == QWC_CLEAR_HIDDEN && !out[3]) memset(out, 0, 4);
+    }
+  }
+}
 
-static int import(WebPPicture *p, const uint8_t *pixels, int stride, Layout l) {
+static int import(WebPPicture *p, const uint8_t *pixels, int stride, qwc_layout l) {
   if (!p || !pixels || llabs((long long)stride) < l.step * (int64_t)p->width) return 0;
   if (!valid_size(p)) return 0;
-  const int w = p->width, h = p->height;
-  if (!p->use_argb && stride > 0 && l.step == 4 && l.r == 0 && l.a == 3) {
-    const int ok = planes_from_rgba(p, pixels, (size_t)stride);
+  if (!p->use_argb) {
+    const int ok = planes_from_rgb(p, pixels, stride, l);
     if (ok) drop_argb(p);
     return ok;
   }
-  uint8_t *rgba = NULL;
-  if (p->use_argb) {
-    WebPPictureFree(p);
-    if (!qwc_alloc_argb(p)) return 0;
-  } else {
-    rgba = malloc(4 * (size_t)w * h);
-    if (!rgba) return qwc_fail(p, VP8_ENC_ERROR_OUT_OF_MEMORY);
-  }
-  uint8_t *out = rgba;
-  for (int y = 0; y < h; ++y) {
-    const uint8_t *in = pixels + (ptrdiff_t)y * stride;
-    if (!rgba) {
-      uint32_t *argb = p->argb + (size_t)y * p->argb_stride;
-      for (int x = 0; x < w; ++x, in += l.step)
-        argb[x] = (l.a < 0 ? 255u : in[l.a]) << 24 | (uint32_t)in[l.r] << 16 |
-                  (uint32_t)in[l.g] << 8 | in[l.b];
-    } else {
-      for (int x = 0; x < w; ++x, in += l.step, out += 4) {
-        out[0] = in[l.r];
-        out[1] = in[l.g];
-        out[2] = in[l.b];
-        out[3] = l.a < 0 ? 255 : in[l.a];
-      }
-    }
-  }
-  if (!rgba) return 1;
-  drop_argb(p);
-  const int ok = planes_from_rgba(p, rgba, 4u * p->width);
-  free(rgba);
-  return ok;
+  WebPPictureFree(p);
+  if (!qwc_alloc_argb(p)) return 0;
+  l.swap = !l.swap; /* ARGB words have BGRA byte order. */
+  qwc_pack_rgb(pixels, stride, p->width, p->height, l, (uint8_t *)p->argb);
+  return 1;
 }
 
 int WebPPictureImportRGB(WebPPicture *p, const uint8_t *rgb, int stride) {
-  return import(p, rgb, stride, (Layout){0, 1, 2, 3, -1});
+  return import(p, rgb, stride, (qwc_layout){3, 0, QWC_OPAQUE});
 }
 int WebPPictureImportBGR(WebPPicture *p, const uint8_t *bgr, int stride) {
-  return import(p, bgr, stride, (Layout){2, 1, 0, 3, -1});
+  return import(p, bgr, stride, (qwc_layout){3, 1, QWC_OPAQUE});
 }
 int WebPPictureImportRGBA(WebPPicture *p, const uint8_t *rgba, int stride) {
-  return import(p, rgba, stride, (Layout){0, 1, 2, 4, 3});
+  return import(p, rgba, stride, (qwc_layout){4, 0, QWC_KEEP_ALPHA});
 }
 int WebPPictureImportBGRA(WebPPicture *p, const uint8_t *bgra, int stride) {
-  return import(p, bgra, stride, (Layout){2, 1, 0, 4, 3});
+  return import(p, bgra, stride, (qwc_layout){4, 1, QWC_KEEP_ALPHA});
 }
 int WebPPictureImportRGBX(WebPPicture *p, const uint8_t *rgbx, int stride) {
-  return import(p, rgbx, stride, (Layout){0, 1, 2, 4, -1});
+  return import(p, rgbx, stride, (qwc_layout){4, 0, QWC_OPAQUE});
 }
 int WebPPictureImportBGRX(WebPPicture *p, const uint8_t *bgrx, int stride) {
-  return import(p, bgrx, stride, (Layout){2, 1, 0, 4, -1});
+  return import(p, bgrx, stride, (qwc_layout){4, 1, QWC_OPAQUE});
 }
 
 /* Replaces the rounding of the conversion by noise. The chroma of a cell is the
@@ -439,9 +490,13 @@ static int argb_to_yuva(WebPPicture *p, float dithering, int sharp) {
   if (p->colorspace & ~WEBP_CSP_ALPHA_BIT)
     return qwc_fail(p, VP8_ENC_ERROR_INVALID_CONFIGURATION);
   if (!valid_size(p)) return 0;
+  /* Only sharpening and dithering need a second pass over all RGBA rows. */
+  if (!sharp && !(dithering > 0))
+    return planes_from_rgb(p, (const uint8_t *)p->argb, (ptrdiff_t)p->argb_stride * 4,
+                           (qwc_layout){4, 1, QWC_KEEP_ALPHA});
   uint8_t *rgba = rgba_from_argb(p);
   if (!rgba) return qwc_fail(p, VP8_ENC_ERROR_OUT_OF_MEMORY);
-  int ok = planes_from_rgba(p, rgba, 4u * p->width);
+  int ok = planes_from_rgb(p, rgba, 4 * (ptrdiff_t)p->width, (qwc_layout){4, 0, QWC_KEEP_ALPHA});
   if (ok && sharp)
     ok = qwc_sharpen(rgba, p) || qwc_fail(p, VP8_ENC_ERROR_OUT_OF_MEMORY);
   else if (ok && dithering > 0)

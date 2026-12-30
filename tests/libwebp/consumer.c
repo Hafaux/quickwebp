@@ -30,6 +30,72 @@ static void paint(void) {
     }
 }
 
+static void check_import(void) {
+  typedef int Import(WebPPicture *, const uint8_t *, int);
+  Import *const load[] = {WebPPictureImportRGB,  WebPPictureImportBGR,
+                          WebPPictureImportRGBA, WebPPictureImportBGRA,
+                          WebPPictureImportRGBX, WebPPictureImportBGRX};
+  /* Padded rows, both directions, spanning vector and tail widths. */
+  for (int k = 0; k < 6; ++k)
+    for (int w = 1; w <= 35; ++w) {
+      int step = k < 2 ? 3 : 4, pitch = step * w + 1;
+      int stride = w & 1 ? -pitch : pitch;
+      const uint8_t *first = rgba + 1 + (stride < 0 ? 2 * pitch : 0);
+      WebPPicture p;
+      EXPECT(WebPPictureInit(&p));
+      p.use_argb = 1;
+      p.width = w;
+      p.height = 3;
+      EXPECT(load[k](&p, first, stride) && p.argb);
+      for (int y = 0; y < 3 && p.argb; ++y)
+        for (int x = 0; x < w; ++x) {
+          const uint8_t *v = first + stride * y + step * x;
+          uint32_t alpha = k == 2 || k == 3 ? v[3] : 255;
+          uint32_t argb = alpha << 24 | v[k & 1 ? 2 : 0] << 16 | v[1] << 8 | v[k & 1 ? 0 : 2];
+          EXPECT(p.argb[y * p.argb_stride + x] == argb);
+        }
+      WebPPictureFree(&p);
+    }
+}
+
+static void check_import_alpha(void) {
+  /* Fully opaque rows on either side of transparent ones still need alpha
+   * samples when a picture is imported a few row pairs at a time. */
+  uint8_t input[sizeof(rgba)];
+  memcpy(input, rgba, sizeof(input));
+  for (int y = 0; y < H; ++y)
+    if (y < H / 3 || y >= H * 2 / 3)
+      for (int x = 0; x < W; ++x) input[4 * (y * W + x) + 3] = 255;
+  WebPPicture a, b;
+  EXPECT(WebPPictureInit(&a) && WebPPictureInit(&b));
+  a.width = b.width = W;
+  a.height = b.height = H;
+  EXPECT(WebPPictureImportRGBA(&a, input, 4 * W));
+  uint8_t *direct = NULL, *converted = NULL;
+  const size_t size = WebPEncodeRGBA(input, W, H, 4 * W, 75, &direct);
+  for (size_t i = 0; i < sizeof(input); i += 4) {
+    uint8_t red = input[i];
+    input[i] = input[i + 2];
+    input[i + 2] = red;
+  }
+  EXPECT(WebPPictureImportBGRA(&b, input, 4 * W));
+  const size_t other = WebPEncodeBGRA(input, W, H, 4 * W, 75, &converted);
+  EXPECT(size && size == other && !memcmp(direct, converted, size));
+  WebPFree(direct);
+  WebPFree(converted);
+  EXPECT(a.a && b.a);
+  for (int y = 0; y < H && a.a && b.a; ++y) {
+    EXPECT(!memcmp(a.y + y * a.y_stride, b.y + y * b.y_stride, W));
+    EXPECT(!memcmp(a.a + y * a.a_stride, b.a + y * b.a_stride, W));
+    if (y % 2 == 0) {
+      EXPECT(!memcmp(a.u + y / 2 * a.uv_stride, b.u + y / 2 * b.uv_stride, (W + 1) / 2));
+      EXPECT(!memcmp(a.v + y / 2 * a.uv_stride, b.v + y / 2 * b.uv_stride, (W + 1) / 2));
+    }
+  }
+  WebPPictureFree(&a);
+  WebPPictureFree(&b);
+}
+
 static double psnr(const uint8_t *a, const uint8_t *b) {
   double error = 0;
   int n = 0;
@@ -278,6 +344,8 @@ int main(void) {
   check_rescale();
   EXPECT(WebPGetEncoderVersion() == 0x010600 && WebPGetDecoderVersion() == 0x010600);
   paint();
+  check_import();
+  check_import_alpha();
   for (int lossless = 0; lossless < 2; ++lossless) {
     check_cancel(lossless);
     WebPAuxStats stats;

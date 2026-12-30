@@ -110,7 +110,7 @@ static void count_strips(void *opaque, size_t task) {
                      end);
     }
     st->hist = ctx->hist + i * ctx->symbols;
-    st->begin = st->cursor = ctx->events + st->start / ctx->divisor;
+    st->begin = st->cursor = ctx->events ? ctx->events + st->start / ctx->divisor : NULL;
     if (ctx->search)
       sparse(st, ctx->p, ctx->w, 0, ctx->dict + (task << ctx->hash_bits), ctx->hash_bits, 0,
              ctx->layout, ctx->symbols_out);
@@ -274,13 +274,15 @@ static int code_tiles(qw_workspace *mem, const Survey *options, Tiles *t, uint8_
    * least three pixels. A cache hit now fits in a literal symbol. */
   const size_t records = pixels / divisor + count;
   const size_t additional = fmt->packed && search ? pixels * sizeof(uint32_t) : 0;
-  events = qw_scratch(mem, records * sizeof(*events) + additional);
+  /* Ranking only reads the symbol counts. Skip the command stream
+   * and the second pixel buffer used for packed dictionary matches. */
+  if (out) events = qw_scratch(mem, records * sizeof(*events) + additional);
   if (search) dict = qw_scratch(mem, ((size_t)jobs * sizeof(*dict)) << hash_bits);
-  if (!events || (search && !dict)) goto done;
+  if ((out && !events) || (search && !dict)) goto done;
   const int symbols = (CACHE + slots(fmt)) * fmt->groups;
   hist = qw_scratch_zero(mem, (size_t)count * symbols, sizeof(*hist));
   if (!hist) goto done;
-  uint32_t *symbols_out = additional ? (uint32_t *)(events + records) : NULL;
+  uint32_t *symbols_out = events && additional ? (uint32_t *)(events + records) : NULL;
   CounterWork counts = {.count = count,
                         .jobs = jobs,
                         .strips = t->strips,
@@ -303,13 +305,7 @@ static int code_tiles(qw_workspace *mem, const Survey *options, Tiles *t, uint8_
   qw_parallel(jobs, &counts, count_strips);
   trim_groups(fmt);
   const uint32_t *p = symbols_out ? symbols_out : t->p;
-  if (out && options->enough) {
-    size_t body[MAX_STRIPS];
-    for (int i = 0; i < count; i++) body[i] = t->strips[i].bits;
-    ok = emit(mem, fmt, p, t->strips, count, jobs, NULL, size);
-    if (!ok || *size < options->enough) goto done;
-    for (int i = 0; i < count; i++) t->strips[i].bits = body[i];
-  }
+  fmt->enough = options->enough;
   ok = emit(mem, fmt, p, t->strips, count, jobs, out, size);
 done:
   qw_drop(mem, dict);

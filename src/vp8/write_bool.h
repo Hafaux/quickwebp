@@ -28,7 +28,8 @@ static void start_partition(Interval *a, size_t capacity) {
   a->failed = !a->bytes;
 }
 
-static int extend_partition(Interval *a) {
+/* Keep infrequent buffer management out of the unrolled coding loops. */
+static __attribute__((noinline)) int extend_partition(Interval *a) {
   if (a->failed || a->capacity > SIZE_MAX / 2 - 64) return 0;
   const size_t next = 2 * a->capacity + 64;
   uint8_t *data = realloc(a->bytes, next);
@@ -42,7 +43,7 @@ static void propagate(uint8_t *bytes, size_t n) {
   while (n && !++bytes[--n]) {}
 }
 
-static inline void flush_prefix(Interval *a) {
+static __attribute__((noinline)) void flush_prefix(Interval *a) {
   if (a->capacity - a->used < 4 && !extend_partition(a)) {
     a->failed = 1;
     a->pending = 0;
@@ -59,25 +60,21 @@ static inline void flush_prefix(Interval *a) {
   a->used += 4;
 }
 
+/* Record one binary decision. The caller chooses when to flush the
+ * accumulator so the mode writer can batch decisions in registers. */
+static inline void encode_decision(uint64_t *origin, unsigned *range, unsigned *pending,
+                                   unsigned p, unsigned bit) {
+  const unsigned split = 1 + (((*range - 1) * p) >> 8);
+  const unsigned width = bit ? *range - split : split;
+  const unsigned n = __builtin_clz(width) - 24;
+  *origin = (*origin + (bit ? split : 0)) << n;
+  *range = width << n;
+  *pending += n;
+}
+
 static inline void put_decision(Interval *a, unsigned p, unsigned bit) {
-  /* Compute just the chosen width. The right branch rounds up and
-   * the left branch rounds down then adds one (RFC 6386 section 7). */
-  unsigned probability = bit ? 256 - p : p;
-  unsigned width = ((a->range - 1) * probability + 256 - bit) >> 8;
-  unsigned n = __builtin_clz(width) - 24;
-  a->origin = (a->origin + (bit ? a->range - width : 0)) << n;
-  a->range = width << n;
-  a->pending += n;
+  encode_decision(&a->origin, &a->range, &a->pending, p, bit);
   if (a->pending >= 32) flush_prefix(a);
-}
-
-static inline void put_uint(Interval *a, unsigned v, int width) {
-  while (width) put_decision(a, 128, (v >> --width) & 1);
-}
-
-static inline void put_signed(Interval *a, int v, int width) {
-  put_decision(a, 128, v != 0);
-  if (v) put_uint(a, 2 * abs(v) + (v < 0), width + 1);
 }
 
 static int finish_partition(Interval *a) {

@@ -77,7 +77,9 @@ static inline int grade(unsigned count) {
   return 8 * scale + (int)(count >> scale);
 }
 
-static void lengths(const uint32_t *freq, int size, int limit, uint8_t *lens) {
+/* A singleton is described with length one but uses no payload bits.
+ * Report whether more than one symbol actually needs a code. */
+static int lengths(const uint32_t *freq, int size, int limit, uint8_t *lens) {
   int16_t links[MAX_GREEN * 2];
   uint32_t mass[MAX_GREEN * 2];
   int16_t queue[240];
@@ -85,7 +87,7 @@ static void lengths(const uint32_t *freq, int size, int limit, uint8_t *lens) {
    * the floor on positive frequencies. Equal weights always fit. */
   for (uint32_t floor = 1;; floor *= 2) {
     memset(queue, -1, sizeof(queue));
-    int active = 0;
+    int active = 0, last = 0;
     for (int i = 0; i < size; i++) {
       if (!freq[i]) continue;
       mass[i] = freq[i] < floor ? floor : freq[i];
@@ -93,6 +95,12 @@ static void lengths(const uint32_t *freq, int size, int limit, uint8_t *lens) {
       links[i] = queue[b];
       queue[b] = (int16_t)i;
       active++;
+      last = i;
+    }
+    if (active < 2) {
+      memset(lens, 0, (size_t)size);
+      lens[last] = 1;
+      return 0;
     }
     int b = 1, end = size + active - 1;
     for (int i = size; i < end; i++) {
@@ -117,7 +125,7 @@ static void lengths(const uint32_t *freq, int size, int limit, uint8_t *lens) {
       lens[i] = (uint8_t)n;
       longest = qw_max(longest, n);
     }
-    if (longest <= limit) return;
+    if (longest <= limit) return 1;
   }
 }
 
@@ -132,18 +140,10 @@ static inline unsigned reverse_bits(unsigned word) {
 #endif
 }
 
-static void alphabet(const uint32_t *freq, int size, int limit, Code *out, uint8_t *lens) {
-  int count = 0, last = 0;
-  memset(out, 0, (size_t)size * sizeof(*out));
-  for (int i = 0; i < size; i++) {
-    if (freq[i]) last = i, count++;
-  }
-  if (count < 2) {
-    memset(lens, 0, (size_t)size);
-    lens[last] = 1;
-    return;
-  }
-  lengths(freq, size, limit, lens);
+static int alphabet(const uint32_t *freq, int size, int limit, Code *out, uint8_t *lens) {
+  if (out) memset(out, 0, (size_t)size * sizeof(*out));
+  if (!lengths(freq, size, limit, lens)) return 0;
+  if (!out) return 1;
   unsigned next[16] = {0};
   for (int i = 0; i < size; i++) next[lens[i]]++;
   unsigned head = 0;
@@ -159,6 +159,7 @@ static void alphabet(const uint32_t *freq, int size, int limit, Code *out, uint8
       out[i] = (bits << 8) | (unsigned)n;
     }
   }
+  return 1;
 }
 
 typedef struct {
@@ -196,21 +197,27 @@ static int runs(const uint8_t *lens, int size, Repeat *seq) {
   return n;
 }
 
-static void describe(Sink *s, const uint32_t *freq, int size, Code *out) {
+/* With no output table, count the header and payload directly. The
+ * grouping pass makes many of these comparisons before choosing a tree. */
+static size_t describe(Sink *s, const uint32_t *freq, int size, Code *out) {
   static const uint8_t order[19] = {17, 18, 0, 1,  2,  3,  4,  5,  16, 6,
                                     7,  8,  9, 10, 11, 12, 13, 14, 15};
   uint8_t lens[MAX_GREEN];
-  alphabet(freq, size, 15, out, lens);
+  const int multiple = alphabet(freq, size, 15, out, lens);
   int last = size;
   while (!lens[last - 1]) last--;
   int first = 0;
   while (!lens[first]) first++;
+  size_t cost = 0;
+  if (!out && multiple)
+    for (int i = first; i < last; i++) cost += (size_t)freq[i] * lens[i];
   if (last <= 256 && lens[first] == 1 && lens[last - 1] == 1) {
     int more = last > first + 1;
+    if (!out) return cost + 3 + (first > 1 ? 8 : 1) + 8 * more;
     put(s, 1 + 2 * more + 4 * (first > 1), 3);
     put(s, first, first > 1 ? 8 : 1);
     if (more) put(s, last - 1, 8);
-    return;
+    return 0;
   }
   Repeat seq[MAX_GREEN];
   int n = runs(lens, size, seq);
@@ -223,9 +230,15 @@ static void describe(Sink *s, const uint32_t *freq, int size, Code *out) {
   for (int i = 0; i < trim; i++) hist[seq[i].symbol]++;
   Code secondary[19];
   uint8_t widths[19];
-  alphabet(hist, 19, 7, secondary, widths);
+  const int varied = alphabet(hist, 19, 7, out ? secondary : NULL, widths);
   int used = 19;
   while (used > 4 && !widths[order[used - 1]]) used--;
+  if (!out) {
+    if (varied)
+      for (int i = 0; i < 19; i++) cost += hist[i] * widths[i];
+    return cost + 6 + 3 * used + (trim < n ? 5 + 2 * k : 0) +
+           2 * hist[16] + 3 * hist[17] + 7 * hist[18];
+  }
   put(s, (used - 4) * 2, 5);
   for (int i = 0; i < used; i++) put(s, widths[order[i]], 3);
   put(s, trim < n, 1);
@@ -238,15 +251,17 @@ static void describe(Sink *s, const uint32_t *freq, int size, Code *out) {
     send(s, secondary[x]);
     if (x >= 16) put(s, seq[i].bits, x == 16 ? 2 : x == 17 ? 3 : 7);
   }
+  return 0;
 }
 
-static void tables(Sink *s, const uint32_t *freq, int colors, Code *out) {
-  out[RED + 256] = out[BLUE + 256] = 0;
-  describe(s, freq + GREEN, 280 + colors, out + GREEN);
-  describe(s, freq + RED, 256, out + RED);
-  describe(s, freq + BLUE, 256, out + BLUE);
-  describe(s, freq + ALPHA, 256, out + ALPHA);
-  describe(s, freq + DIST, 40, out + DIST);
+static size_t tables(Sink *s, const uint32_t *freq, int colors, Code *out) {
+  static const int start[] = {GREEN, RED, BLUE, ALPHA, DIST};
+  const int count[] = {280 + colors, 256, 256, 256, 40};
+  if (out) out[RED + 256] = out[BLUE + 256] = 0;
+  size_t bits = 0;
+  for (int i = 0; i < 5; i++)
+    bits += describe(s, freq + start[i], count[i], out ? out + start[i] : NULL);
+  return bits;
 }
 
 /* Usage at a strip boundary determines its exact starting bit. */

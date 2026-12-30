@@ -91,8 +91,9 @@ WRITE_INLINE void regional_counts(const Layout *fmt, Strip *st, const uint32_t *
 }
 
 WRITE_INLINE void packed_counts(const Layout *fmt, Strip *st, uint32_t *p, int alpha) {
+  const int bits = fmt->cache_bits;
   uint32_t cache[2048];
-  clear_cache(cache, fmt->cache_bits);
+  clear_cache(cache, bits);
   int w = fmt->pitch, block = 1 << fmt->tile_bits;
   int pos = st->start;
   int size_one = CACHE + slots(fmt);
@@ -105,7 +106,7 @@ WRITE_INLINE void packed_counts(const Layout *fmt, Strip *st, uint32_t *p, int a
       if (end - pos == 8 && p[pos] != p[pos + 1]) {
         WRITE_UNROLL
         for (int j = 0; j < 8; j++)
-          packed_one(p + pos + j, p[pos + j], h, cache, fmt->cache_bits,
+          packed_one(p + pos + j, p[pos + j], h, cache, bits,
                      alpha ? fmt->alpha_symbols + pos + j : NULL);
         pos = end;
         continue;
@@ -113,13 +114,13 @@ WRITE_INLINE void packed_counts(const Layout *fmt, Strip *st, uint32_t *p, int a
       while (pos < end) {
         if (pos + 3 < st->end && same_four(p + pos) && pos + 1 < end) {
           int n = long_run(p + pos + 1, qw_min(st->end - pos - 1, 4096));
-          packed_one(p + pos, p[pos], h, cache, fmt->cache_bits,
+          packed_one(p + pos, p[pos], h, cache, bits,
                      alpha ? fmt->alpha_symbols + pos : NULL);
           pos++;
           copy_pixels(st, h, pos, n, 2);
           pos += n;
         } else {
-          packed_one(p + pos, p[pos], h, cache, fmt->cache_bits,
+          packed_one(p + pos, p[pos], h, cache, bits,
                      alpha ? fmt->alpha_symbols + pos : NULL);
           pos++;
         }

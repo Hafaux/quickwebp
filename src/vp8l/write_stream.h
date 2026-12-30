@@ -4,6 +4,8 @@
 #define QUICKWEBP_WRITE_STREAM_H
 #include "write_body.h"
 
+static inline size_t map_capacity(int count) { return 4096 + (size_t)count * 8; }
+
 #ifndef QUICKWEBP_NO_LOSSLESS
 /* VP8L infers the table count from the largest group ID in the map.
  * A sampled cluster centre or the top palette band may be unoccupied. */
@@ -36,16 +38,19 @@ typedef struct {
   int width, count;
 } Map;
 
-/* How many values from `at` on repeat those `back` values earlier. */
+/* A repeated full colour replaces up to four literals. For single
+ * byte maps, require a longer match to pay for length and distance. */
 WRITE_INLINE int map_match(const Map *map, int at, int back) {
   const int n = qw_min(map->count - at, 4096);
   if (at < back) return 0;
   if (map->colours) {
     const uint32_t *p = map->colours + at;
-    return *p == *(p - back) ? repeat_length(p, p - back, n) : 0;
+    if (n < 2 || memcmp(p, p - back, 8)) return 0;
+    return repeat_length(p, p - back, n);
   }
   const uint8_t *p = map->bytes + at;
-  int i = 0;
+  if (n < 4 || memcmp(p, p - back, 4)) return 0;
+  int i = 4;
   while (i + 8 <= n && !memcmp(p + i, p + i - back, 8)) i += 8;
   while (i < n && p[i] == p[i - back]) i++;
   return i;
@@ -53,18 +58,26 @@ WRITE_INLINE int map_match(const Map *map, int at, int back) {
 
 /* A copy from the left or from above, if one is worth its codes. */
 WRITE_INLINE int map_copy(const Map *map, int at, int *code) {
-  enum { WORTH = 5 };
   const int left = map_match(map, at, 1), above = map_match(map, at, map->width);
   *code = above > left ? 1 : 2;
-  const int n = qw_max(left, above);
-  return n >= WORTH ? n : 0;
+  return qw_max(left, above);
 }
 
 static void metadata(Sink *s, const Map *map) {
   uint32_t hist[CACHE] = {0};
   Code book[CACHE];
+  /* Remember each copy while counting the symbols. Larger maps have
+   * 4096 bytes for tables plus eight per pixel (see emit). A literal
+   * takes at most 60 bits and a copy at most 40. Keeping two bytes per
+   * event at the back lets the bit writer consume them from the front
+   * without overwriting an unread event. Small maps include palettes. */
+  uint8_t small[256 * 2];
+  uint8_t *tokens = map->count <= 256 ? small : s->dst + map_capacity(map->count) - 2 * map->count;
+  int events = 0;
   for (int i = 0, code; i < map->count;) {
     const int run = map_copy(map, i, &code);
+    uint16_t token = (uint16_t)((run << 2) | code);
+    memcpy(tokens + 2 * events++, &token, 2);
     if (run) {
       hist[LENGTH + prefix(run)]++;
       hist[DIST + prefix(code)]++;
@@ -77,8 +90,10 @@ static void metadata(Sink *s, const Map *map) {
   }
   put(s, 0, 1);
   tables(s, hist, 0, book);
-  for (int i = 0, code; i < map->count;) {
-    const int run = map_copy(map, i, &code);
+  for (int i = 0, k = 0; i < map->count; ++k) {
+    uint16_t token;
+    memcpy(&token, tokens + 2 * k, 2);
+    int run = token >> 2, code = token & 3;
     if (run) {
       number(s, book + LENGTH, run);
       number(s, book + DIST, code);
@@ -305,7 +320,7 @@ static void parallel_tables(const Layout *fmt, Strip *strips, int count, int job
   if (fmt->modes) maps[m++] = (ImageMap){.map = mode_map(fmt)};
   if (fmt->coefficients) maps[m++] = (ImageMap){.map = colour_map(fmt)};
   if (fmt->groups > 1) maps[m++] = (ImageMap){.map = region_map(fmt)};
-  size_t capacity = 4096 + (size_t)qw_max(fmt->blocks, region_count(fmt)) * 8;
+  size_t capacity = map_capacity(qw_max(fmt->blocks, region_count(fmt)));
   for (int i = 0; i < m; i++)
     maps[i].start = head->dst + (size_t)(fmt->groups + 2) * 4096 + (size_t)fmt->entries * 8 +
                     i * capacity;
@@ -432,8 +447,9 @@ static int stream(qw_workspace *mem, const Layout *fmt, const uint32_t *p, Strip
   size_t content = 5 + (bits + 7) / 8;
   size_t size = mask ? content - 4 : 20 + content + (content & 1);
   if (mask && size >= 1 + (size_t)w * h) return 0;
-  /* A trial parse ends here. Only the winning parse reserves output. */
-  if (!out) {
+  /* The exact size is now known. Keep the tables and offsets for a winning
+   * trial, without reserving any output for a losing one. */
+  if (!out || size < fmt->enough || (fmt->limit && size >= fmt->limit)) {
     *out_size = size;
     return 1;
   }
@@ -487,8 +503,8 @@ static int emit(qw_workspace *mem, const Layout *fmt, const uint32_t *p, Strip *
    * repetition costs at most fourteen bits for three or more symbols.
    * Each map pixel takes at most 4 * 15 literal bits. */
   int words = (CACHE + slots(fmt)) * fmt->groups;
-  size_t head_size = (size_t)(fmt->groups + maps + 2) * 4096 +
-                     (size_t)qw_max(fmt->blocks, region_count(fmt)) * maps * 8 +
+  size_t head_size = (size_t)(fmt->groups + 2) * 4096 +
+                     map_capacity(qw_max(fmt->blocks, region_count(fmt))) * maps +
                      (size_t)fmt->entries * 8;
   size_t extra =
       jobs > 1 && (fmt->groups > 1 || maps) ? (size_t)fmt->groups * sizeof(Description) : 0;

@@ -482,6 +482,44 @@ static void smooth_segments(void) {
   free(rgba);
 }
 
+/* Exercise both the vector and tail pixels of a padded, bottom-up picture. */
+static void hidden_rgb(void) {
+  enum { W = 7, H = 5, STRIDE = 9 };
+  uint32_t src[STRIDE * H] = {0};
+  for (int i = 0; i < W * H; ++i) {
+    uint32_t alpha = i % 3 == 0 ? 0 : i % 3 == 1 ? 1 : 255;
+    src[(H - 1 - i / W) * STRIDE + i % W] = (alpha << 24) | (i + 1) * 0x020503u;
+  }
+  for (int exact = 0; exact <= 1; ++exact) {
+    WebPConfig c;
+    WebPPicture p;
+    WebPMemoryWriter file;
+    assert(WebPConfigInit(&c) && WebPPictureInit(&p));
+    c.lossless = 1;
+    c.exact = exact;
+    p.use_argb = 1;
+    p.width = W;
+    p.height = H;
+    p.argb = src + (H - 1) * STRIDE;
+    p.argb_stride = -STRIDE;
+    WebPMemoryWriterInit(&file);
+    p.writer = WebPMemoryWrite;
+    p.custom_ptr = &file;
+    assert(WebPEncode(&c, &p));
+    int w, h;
+    uint8_t *out = WebPDecodeBGRA(file.mem, file.size, &w, &h);
+    assert(out && w == W && h == H);
+    for (int i = 0; i < W * H; ++i) {
+      uint32_t expected = src[(H - 1 - i / W) * STRIDE + i % W];
+      if (!exact && !(expected >> 24)) expected = 0;
+      assert(!memcmp(out + 4 * i, &expected, 4));
+    }
+    WebPFree(out);
+    WebPMemoryWriterClear(&file);
+    WebPPictureFree(&p);
+  }
+}
+
 /* `exact` keeps hidden colors also when visible ones may change. */
 static void exact_near_lossless(void) {
   enum { W = 128, H = 128 };
@@ -747,6 +785,7 @@ int main(void) {
   statistics();
   alpha_statistics();
   smooth_segments();
+  hidden_rgb();
   exact_near_lossless();
   extreme_scale();
   widest_scale();

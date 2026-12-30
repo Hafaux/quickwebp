@@ -2,6 +2,8 @@
  * probability edits and one raster-ordered map of the predictions. */
 #ifndef QUICKWEBP_WRITE_LAYOUT_H
 #define QUICKWEBP_WRITE_LAYOUT_H
+#include <arm_neon.h>
+
 #include "vp8/write_symbols.h"
 
 typedef struct {
@@ -30,8 +32,18 @@ static void fit_alphabet(Alphabet *a, Transfers *bank, const Census *stats,
   qw_parallel(jobs, &job, fit_slice);
 }
 
-static void emit_settings(Interval *a, const qw_settings *s,
-                          const Alphabet *book, int parts) {
+/* Share the header field writer across the many constant widths. */
+static __attribute__((noinline)) void put_uint(Interval *a, unsigned v, int width) {
+  while (width) put_decision(a, 128, (v >> --width) & 1);
+}
+
+static __attribute__((noinline)) void put_signed(Interval *a, int v, int width) {
+  put_decision(a, 128, v != 0);
+  if (v) put_uint(a, 2 * abs(v) + (v < 0), width + 1);
+}
+
+static __attribute__((cold, noinline)) void
+emit_settings(Interval *a, const qw_settings *s, const Alphabet *book, int parts) {
   put_uint(a, 0, 2);
   put_decision(a, 128, s->groups > 1);
   if (s->groups > 1) {
@@ -76,45 +88,79 @@ static void emit_settings(Interval *a, const qw_settings *s,
   if (book->skip >= 0) put_uint(a, book->skip, 8);
 }
 
+/* A macroblock using 4x4 prediction has 16 luma paths and a chroma path. Split
+ * them into two batches, retrying individual decisions on a table miss
+ * or if the batch would use the carry bit of the accumulator. */
+static inline __attribute__((always_inline)) CodeWriter
+write_paths(CodeWriter r, Interval *restrict a, const uint16_t *path, int count) {
+  uint64_t origin = r.origin;
+  unsigned pending = r.pending, all = 128, range = r.range & 127;
+  for (int i = 0; i < count; ++i) {
+    const uint32_t x = intra_steps[path[i]].step[range];
+    const unsigned n = (x >> 8) & 15;
+    origin = (origin << n) + (x >> 12);
+    pending += n;
+    range = intra_next[path[i]][range];
+    all &= x;
+  }
+  if (__builtin_expect(!all || pending > MAX_PENDING, 0)) {
+    save_writer(a, r);
+    /* Segment and skip decisions may have filled the first 32 bits. */
+    if (a->pending >= 32) flush_prefix(a);
+    for (int i = 0; i < count; ++i) slow_symbol(a, &intra[path[i]]);
+    r = resume_writer(a);
+  } else {
+    r.origin = origin;
+    r.pending = pending;
+    r.range = range | 128;
+  }
+  return flush_steps(r, a);
+}
+
+static inline CodeWriter mode_bit(CodeWriter r, unsigned p, unsigned bit) {
+  encode_decision(&r.origin, &r.range, &r.pending, p, bit);
+  return r;
+}
+
 static void emit_modes(Interval *a, const qw_settings *s, const Alphabet *book,
                        const Prediction *map, int cols, int rows) {
-  uint8_t above[4096];
-  memset(above, 0, cols * 4);
-  static const uint8_t order[4] = {0, 3, 1, 2};
+  uint32_t above[1024];
+  memset(above, 0, (size_t)cols * sizeof(*above));
+  CodeWriter r = resume_writer(a);
   for (int y = 0; y < rows; ++y) {
-    uint8_t west[4] = {0};
+    uint32x4_t west = vdupq_n_u32(0);
     for (int x = 0; x < cols; ++x, ++map) {
       if (s->groups > 1) {
         const int half = map->seg >> 1;
-        put_decision(a, book->segment[0], half);
-        put_decision(a, book->segment[1 + half], map->seg & 1);
+        r = mode_bit(r, book->segment[0], half);
+        r = mode_bit(r, book->segment[1 + half], map->seg & 1);
       }
-      if (book->skip >= 0) put_decision(a, book->skip, map->skip);
-      put_decision(a, 145, map->y != 4);
-      uint8_t *up = above + 4 * x;
-      if (map->y == 4) {
-        for (int i = 0; i < 4; ++i) {
-          unsigned left = west[i];
-          for (int j = 0; j < 4; ++j) {
-            unsigned k = up[j] * 10 + left;
-            left = up[j] = map->small[4 * i + j];
-            emit_symbol(a, &intra_steps[k][left], &intra[k][left]);
-          }
-          west[i] = (uint8_t)left;
-        }
-      } else {
-        unsigned code = order[map->y];
-        put_decision(a, 156, code >> 1);
-        put_decision(a, code < 2 ? 163 : 128, code & 1);
-        memset(up, map->y, 4);
-        memset(west, map->y, 4);
+      if (book->skip >= 0) r = mode_bit(r, book->skip, map->skip);
+      uint16_t path[17];
+      if (map->y != 4) {
+        above[x] = map->y * 0x01010101u;
+        west = vdupq_n_u32(above[x]);
+        path[0] = (uint16_t)(WHOLE_BLOCK + 4 * map->y + map->uv);
+        r = write_paths(r, a, path, 1);
+        continue;
       }
-      unsigned uv = order[map->uv];
-      put_decision(a, 142, uv != 0);
-      if (uv) put_decision(a, 114, uv != 1);
-      if (uv >= 2) put_decision(a, 183, uv == 3);
+      const uint32x4_t small = vreinterpretq_u32_u8(vld1q_u8(map->small));
+      const uint8x16_t mode = vreinterpretq_u8_u32(small);
+      const uint8x16_t up = vreinterpretq_u8_u32(vextq_u32(vdupq_n_u32(above[x]), small, 3));
+      const uint8x16_t left = vreinterpretq_u8_u32(vsriq_n_u32(vshlq_n_u32(small, 8), west, 24));
+      uint16x8_t low = vaddw_u8(vmull_u8(vget_low_u8(up), vdup_n_u8(100)), vget_low_u8(mode));
+      uint16x8_t high = vaddw_u8(vmull_u8(vget_high_u8(up), vdup_n_u8(100)), vget_high_u8(mode));
+      vst1q_u16(path, vmlal_u8(low, vget_low_u8(left), vdup_n_u8(10)));
+      vst1q_u16(path + 8, vmlal_u8(high, vget_high_u8(left), vdup_n_u8(10)));
+      path[16] = (uint16_t)(SMALL_CHROMA + map->uv);
+      above[x] = vgetq_lane_u32(small, 3);
+      west = small;
+      r = mode_bit(r, 145, 0);
+      r = write_paths(r, a, path, 8);
+      r = write_paths(r, a, path + 8, 9);
     }
   }
+  save_writer(a, r);
 }
 
 static void bytes24(uint8_t *p, uint32_t x) {

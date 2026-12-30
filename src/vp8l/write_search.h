@@ -24,7 +24,9 @@ static inline int remember(uint32_t *slots, const uint32_t *p, int i, int bits) 
 }
 
 static inline unsigned cache_slot(uint32_t x, int bits) {
-  uint32_t argb = ((x & 255) << 16) | (x & 0xff00ff00u) | ((x >> 16) & 255);
+  /* Rotate reversed RGBA bytes back to an ARGB word for the cache. */
+  const uint32_t rgba = __builtin_bswap32(x);
+  const uint32_t argb = (rgba >> 8) | (rgba << 24);
   return qw_cache_slot(argb, bits);
 }
 
@@ -42,20 +44,17 @@ static inline void clear_cache(uint32_t *cache, int bits) {
 static inline void packed_one(uint32_t *p, uint32_t x, uint32_t *h, uint32_t *cache, int bits,
                               uint16_t *alpha_symbols) {
   unsigned index = cache_slot(x, bits);
-  int hit = cache[index] == x;
-  cache[index] = x;
-  unsigned g = hit ? CACHE + index : GREEN + ((x >> 8) & 255);
-  unsigned r = hit ? 256 : x & 255;
-  unsigned b = hit ? 256 : (x >> 16) & 255;
-  if (alpha_symbols) {
-    unsigned code = hit ? RED + 256 : ALPHA + (x >> 24);
-    *alpha_symbols = (uint16_t)code;
-    h[code]++;
+  if (cache[index] == x) {
+    h[CACHE + index]++;
+    if (alpha_symbols) *alpha_symbols = RED + 256;
+    *p = (CACHE + index) | (256u << 12) | (256u << 21);
+    return;
   }
-  h[g]++;
-  h[RED + r]++;
-  h[BLUE + b]++;
-  *p = g | (r << 12) | (b << 21);
+  cache[index] = x;
+  count_pixel(h, x, 1, alpha_symbols != NULL);
+  if (alpha_symbols) *alpha_symbols = (uint16_t)(ALPHA + (x >> 24));
+  const unsigned g = GREEN + ((x >> 8) & 255);
+  *p = g | ((x & 255) << 12) | (((x >> 16) & 255) << 21);
 }
 
 static inline void cache_literal(Strip *st, const uint32_t *p, int i, uint32_t *h,
@@ -70,7 +69,7 @@ static inline void cache_literal(Strip *st, const uint32_t *p, int i, uint32_t *
     uint32_t prior = cache[id];
     cache[id] = p[i];
     if (prior == p[i]) {
-      *st->cursor++ = (Command){i, id << 12};
+      if (st->cursor) *st->cursor++ = (Command){i, id << 12};
       h[CACHE + id]++;
       return;
     }
