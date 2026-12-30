@@ -160,11 +160,11 @@ WebPAnimDecoder *WebPAnimDecoderNewInternal(const WebPData *data,
   for (size_t n = 0; n < a->frame_count; n++) {
     const qw_anim_frame *f = d->demux->index.frames + n;
     size_t bytes = 4u * f->width * f->height;
-    if (bytes > scratch) scratch = bytes;
+    if (bytes > scratch && qw_needs_blend(f, n)) scratch = bytes;
   }
   d->canvas = malloc(4 * pixels);
-  d->scratch = malloc(scratch);
-  if (d->canvas && d->scratch) return d;
+  if (scratch) d->scratch = malloc(scratch);
+  if (d->canvas && (!scratch || d->scratch)) return d;
 fail:
   WebPAnimDecoderDelete(d);
   return NULL;
@@ -191,13 +191,15 @@ int WebPAnimDecoderGetNext(WebPAnimDecoder *d, uint8_t **buf, int *timestamp) {
   config.options.use_threads = d->options.use_threads;
   config.output.colorspace = d->options.color_mode;
   config.output.is_external_memory = 1;
+  int pitch;
+  uint8_t *dst = qw_frame_target(d->canvas, d->scratch, a, f, d->next, &pitch);
   config.output.u.RGBA =
-      (WebPRGBABuffer){d->scratch, 4 * f->width, 4u * f->width * f->height};
+      (WebPRGBABuffer){dst, pitch, (size_t)pitch * (f->height - 1) + 4u * f->width};
   VP8StatusCode s = WebPDecode(f->fragment, f->size, &config);
   WebPFreeDecBuffer(&config.output);
   if (s != VP8_STATUS_OK) return 0;
-  qw_compose(d->canvas, a->width, a->height, d->next ? f - 1 : NULL, f, d->scratch,
-             WebPIsPremultipliedMode(d->options.color_mode));
+  if (dst == d->scratch)
+    qw_blend(d->canvas, a->width, f, dst, WebPIsPremultipliedMode(d->options.color_mode));
   d->time += f->duration_ms;
   d->next++;
   *buf = d->canvas;

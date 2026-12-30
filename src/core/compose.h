@@ -21,24 +21,43 @@ static inline void qw_over(uint8_t *d, const uint8_t *s, int premultiplied) {
     d[3] = alpha;
   }
 }
-static inline void qw_compose(uint8_t *canvas, int w, int h, const qw_anim_frame *prev,
-                              const qw_anim_frame *f, const uint8_t *pixels,
-                              int premultiplied) {
-  size_t stride = 4u * w;
-  if (!prev)
-    memset(canvas, 0, stride * h);
-  else if (prev->dispose) {
-    for (int row = 0; row < prev->height; row++)
-      memset(canvas + (prev->y + row) * stride + 4 * prev->x, 0, 4u * prev->width);
+/* Only source-over frames with a previous canvas need a second buffer. */
+static inline int qw_needs_blend(const qw_anim_frame *f, size_t index) {
+  return index && !f->replace && f->has_alpha;
+}
+
+static inline uint8_t *qw_frame_target(uint8_t *canvas, uint8_t *scratch,
+                                       const qw_anim_info *a, const qw_anim_frame *f,
+                                       size_t index, int *pitch) {
+  const size_t stride = 4u * a->width;
+  const int blend = qw_needs_blend(f, index);
+  if (blend || f->width != a->width || f->height != a->height) {
+    if (!index)
+      memset(canvas, 0, stride * a->height);
+    else if (f[-1].dispose) {
+      const qw_anim_frame *prev = f - 1;
+      for (int row = 0; row < prev->height; row++)
+        memset(canvas + (prev->y + row) * stride + 4 * prev->x, 0, 4u * prev->width);
+    }
   }
+  *pitch = blend ? 4 * f->width : 4 * a->width;
+  return blend ? scratch : canvas + f->y * stride + 4 * f->x;
+}
+
+static inline void qw_blend(uint8_t *canvas, int w, const qw_anim_frame *f,
+                            const uint8_t *pixels, int premultiplied) {
+  const qw_anim_frame *prev = f - 1;
   for (int row = 0; row < f->height; row++) {
     int y = row + f->y;
-    uint8_t *d = canvas + stride * y + 4 * f->x;
-    if (!prev || f->replace || !f->has_alpha)
-      memcpy(d, pixels, 4u * f->width);
-    else {
-      int cleared = prev->dispose && y >= prev->y && y < prev->y + prev->height;
-      for (int x = 0; x < f->width; x++) {
+    uint8_t *d = canvas + 4u * (size_t)w * y + 4 * f->x;
+    int cleared = prev->dispose && y >= prev->y && y < prev->y + prev->height;
+    for (int start = 0; start < f->width; start += 16) {
+      /* Transparent black preserves the canvas, including any region
+       * already cleared by disposal. Hidden RGB still needs normal handling. */
+      static const uint8_t zero[64] = {0};
+      if (start + 16 <= f->width && !memcmp(pixels + 4 * start, zero, sizeof(zero))) continue;
+      int end = start + 16 < f->width ? start + 16 : f->width;
+      for (int x = start; x < end; x++) {
         int col = x + f->x;
         if (cleared && col >= prev->x && col < prev->x + prev->width)
           memcpy(d + 4 * x, pixels + 4 * x, 4);

@@ -111,6 +111,94 @@ static void sparse(void) {
   }
   qw_free(data);
 }
+static void expanding_bounds(void) {
+  uint8_t pixels[ROW * H], *data;
+  size_t size;
+  qw_anim_encoder *e;
+  assert(!qw_anim_encoder_new(W, H, 0, 0, NULL, &e));
+  update(pixels, 0);
+  assert(!qw_anim_encoder_add(e, pixels, ROW, 1, &exact));
+  /* The first and last differing rows establish neither horizontal edge.
+   * Exercise odd origins, unaligned rows and changes under zero alpha. */
+  pixels[ROW * 5 + 4 * 61] ^= 1;
+  pixels[ROW * 18 + 4 * 11 + 1] ^= 2;
+  pixels[ROW * 41 + 4 * 100 + 2] ^= 4;
+  pixels[ROW * 67 + 4 * 24 + 3] ^= 8;
+  pixels[ROW * 18 + 4 * 11 + 3] = 0;
+  assert(!qw_anim_encoder_add(e, pixels, ROW, 2, &exact));
+  pixels[ROW * 18 + 4 * 11 + 2] ^= 1;
+  for (int y = 0; y < H; y++) pixels[ROW * y + 4 * W] ^= 1;
+  assert(!qw_anim_encoder_add(e, pixels, ROW, 3, &exact));
+  assert(!qw_anim_encoder_assemble(e, &data, &size));
+  qw_anim_encoder_free(e);
+
+  qw_animation *a;
+  assert(!qw_animation_open(data, size, NULL, &a));
+  const qw_anim_frame *f = qw_animation_frame(a, 1);
+  assert(f && f->x == 10 && f->y == 4 && f->width == 91 && f->height == 64);
+  f = qw_animation_frame(a, 2);
+  assert(f && f->x == 10 && f->y == 18 && f->width == 2 && f->height == 1);
+  const uint8_t *rgba;
+  for (int i = 0; i < 3; i++) assert(!qw_animation_next(a, &rgba, NULL));
+  for (int y = 0; y < H; y++) assert(!memcmp(rgba + y * 4 * W, pixels + y * ROW, W * 4));
+  qw_animation_free(a);
+  qw_free(data);
+}
+static void overlay(uint8_t *pixels, int i) {
+  if (!i) {
+    update(pixels, 0);
+    return;
+  }
+  pixels[0] ^= 11;
+  pixels[3] = 255;
+  pixels[ROW * (H - 1) + 4 * (W - 1)] ^= 7;
+  pixels[ROW * (H - 1) + 4 * W - 1] = 255;
+  if (i == 3) {
+    pixels[ROW * 19 + 4 * 39 + 2] ^= 17;
+    pixels[ROW * 19 + 4 * 39 + 3] = 0;
+  }
+}
+static void consecutive_patches(void) {
+  uint8_t pixels[ROW * H], *data;
+  size_t size;
+  qw_anim_limits limits = QW_ANIM_LIMITS_INIT;
+  const qw_encode_options options = {1, 75, 1};
+  /* Measure once, then use an exact budget and one byte less. */
+  for (int pass = 0; pass < 3; pass++) {
+    qw_anim_encoder *e;
+    assert(!qw_anim_encoder_new(W, H, 0, 0, &limits, &e));
+    assert(!qw_anim_encoder_set_key_interval(e, 5));
+    for (int i = 0; i < 8; i++) {
+      overlay(pixels, i);
+      if (i == 2) {
+        const qw_encode_options invalid = {1, 101, 1};
+        assert(qw_anim_encoder_add(e, pixels, ROW, 1, &invalid) == QW_ERR_INVALID_ARG);
+      }
+      qw_status s = qw_anim_encoder_add(e, pixels, ROW, 1, &options);
+      assert(s == (pass == 2 && i == 7 ? QW_ERR_LIMIT : QW_OK));
+    }
+    if (pass == 2) {
+      qw_anim_encoder_free(e);
+      break;
+    }
+    assert(!qw_anim_encoder_assemble(e, &data, &size));
+    qw_anim_encoder_free(e);
+    if (pass) assert(size == limits.input_bytes);
+    limits.input_bytes = pass ? size - 1 : size;
+    qw_animation *a;
+    assert(!qw_animation_open(data, size, NULL, &a));
+    for (int i = 0; i < 8; i++) {
+      overlay(pixels, i);
+      const qw_anim_frame *f = qw_animation_frame(a, i);
+      assert(f && f->replace == (!i || i == 3 || i == 5));
+      const uint8_t *rgba;
+      assert(!qw_animation_next(a, &rgba, NULL));
+      for (int y = 0; y < H; y++) assert(!memcmp(rgba + y * 4 * W, pixels + y * ROW, W * 4));
+    }
+    qw_animation_free(a);
+    qw_free(data);
+  }
+}
 static void rectangles(void) {
   qw_encoder *codec = qw_encoder_new();
   qw_anim_encoder *e;
@@ -143,6 +231,8 @@ static void rectangles(void) {
 }
 int main(void) {
   sparse();
+  expanding_bounds();
+  consecutive_patches();
   rectangles();
   return 0;
 }

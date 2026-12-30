@@ -115,6 +115,118 @@ static void api_checks(void) {
 }
 
 #ifdef QUICKWEBP_NATIVE
+static int cancel_frame(int percent, const WebPPicture *picture) {
+  (void)percent;
+  (void)picture;
+  return 0;
+}
+
+static void badge_frame(uint8_t *rgba, int w, int h, int i) {
+  pattern(rgba, w, h, 0);
+  rgba[0] = rgba[4 * (w * h - 1)] = 17 + i;
+  rgba[3] = rgba[4 * w * h - 1] = 255;
+  if (i >= 3) rgba[4 * (w * h / 2) + 3] = 113;
+}
+
+/* Sparse opaque edits over a detailed background, including hidden colors.
+ * A partially transparent edit and a change of exact mode need replacement. */
+static void sparse_frames(void) {
+  enum { w = 96, h = 80, frames = 15 };
+  uint8_t rgba[w * h * 4];
+  WebPPicture p;
+  WebPConfig c;
+  WebPAnimEncoderOptions options;
+  assert(WebPPictureInit(&p) && WebPConfigInit(&c) && WebPAnimEncoderOptionsInit(&options));
+  p.use_argb = c.lossless = 1;
+  p.width = w;
+  p.height = h;
+  options.kmin = 5;
+  options.kmax = 6;
+  WebPAnimEncoder *e = WebPAnimEncoderNew(w, h, &options);
+  assert(e);
+  for (int i = 0; i < frames; ++i) {
+    badge_frame(rgba, w, h, i);
+    c.exact = i < 5 || i >= 8;
+    assert(WebPPictureImportRGBA(&p, rgba, 4 * w));
+    if (i == 2) {
+      p.progress_hook = cancel_frame;
+      assert(!WebPAnimEncoderAdd(e, &p, 17 * i, &c));
+      assert(p.error_code == VP8_ENC_ERROR_USER_ABORT);
+      p.progress_hook = NULL;
+    }
+    WebPAuxStats stats;
+    p.stats = i == 11 ? &stats : NULL;
+    assert(WebPAnimEncoderAdd(e, &p, 17 * i, &c));
+    if (p.stats) assert(stats.coded_size > 0);
+  }
+  WebPData data;
+  assert(WebPAnimEncoderAdd(e, NULL, 17 * frames, NULL));
+  assert(WebPAnimEncoderAssemble(e, &data));
+  WebPAnimEncoderDelete(e);
+  WebPPictureFree(&p);
+  WebPAnimDecoder *d = WebPAnimDecoderNew(&data, NULL);
+  assert(d);
+  for (int i = 0; i < frames; ++i) {
+    WebPIterator it;
+    assert(WebPDemuxGetFrame(WebPAnimDecoderGetDemuxer(d), i + 1, &it));
+    /* Exact-mode switches refresh the reference and restart the key interval.
+     * Frame 3 edits alpha, frame 11 requests stats, and frame 13 reaches kmin. */
+    int blend = i && i != 3 && i != 5 && i != 8 && i != 11 && i != 13;
+    assert(it.blend_method == (blend ? WEBP_MUX_BLEND : WEBP_MUX_NO_BLEND));
+    WebPDemuxReleaseIterator(&it);
+    int t;
+    uint8_t *out;
+    assert(WebPAnimDecoderGetNext(d, &out, &t) && t == (i + 1) * 17);
+    badge_frame(rgba, w, h, i);
+    if (i >= 5 && i < 8)
+      for (int j = 0; j < w * h; ++j)
+        if (!rgba[4 * j + 3]) memset(rgba + 4 * j, 0, 4);
+    assert(!memcmp(out, rgba, sizeof(rgba)));
+  }
+  WebPAnimDecoderDelete(d);
+  WebPDataClear(&data);
+}
+
+/* Identical input can require a new frame when hidden RGB becomes exact.
+ * Exercise a bottom-up view and a subsequent single-pixel update. */
+static void restore_hidden_rgb(void) {
+  enum { w = 5, h = 3, pitch = 7 };
+  uint32_t pixels[h * pitch] = {0};
+  WebPPicture p;
+  WebPConfig c;
+  assert(WebPPictureInit(&p) && WebPConfigInit(&c));
+  p.width = w;
+  p.height = h;
+  p.use_argb = c.lossless = 1;
+  p.argb = pixels + (h - 1) * pitch;
+  p.argb_stride = -pitch;
+  p.argb[0] = 0x00112233;
+  WebPAnimEncoder *e = WebPAnimEncoderNew(w, h, NULL);
+  assert(e && WebPAnimEncoderAdd(e, &p, 0, &c));
+  c.exact = 1;
+  assert(WebPAnimEncoderAdd(e, &p, 10, &c));
+  pixels[w - 1] = 0xff012345;
+  assert(WebPAnimEncoderAdd(e, &p, 20, &c));
+  assert(WebPAnimEncoderAdd(e, NULL, 30, NULL));
+  WebPData data;
+  assert(WebPAnimEncoderAssemble(e, &data));
+  WebPAnimEncoderDelete(e);
+  WebPAnimDecoder *d = WebPAnimDecoderNew(&data, NULL);
+  assert(d);
+  for (int i = 0; i < 3; ++i) {
+    uint8_t *out;
+    int t;
+    assert(WebPAnimDecoderGetNext(d, &out, &t) && t == (i + 1) * 10);
+    uint8_t expected[4 * w * h] = {0};
+    if (i) memcpy(expected, (const uint8_t[]){17, 34, 51, 0}, 4);
+    if (i == 2) memcpy(expected + sizeof(expected) - 4, (const uint8_t[]){1, 35, 69, 255}, 4);
+    assert(!memcmp(out, expected, sizeof(expected)));
+  }
+  assert(!WebPAnimDecoderHasMoreFrames(d));
+  WebPAnimDecoderDelete(d);
+  WebPDataClear(&data);
+}
+
 static WebPData native_encode(void) {
   qw_anim_encoder *encoder;
   assert(!qw_anim_encoder_new(W, H, 17, 0xab981234, NULL, &encoder));
@@ -330,6 +442,10 @@ int main(int argc, char **argv) {
   assert(WebPGetMuxVersion() == 0x010600 && WebPGetDemuxVersion() == 0x010600);
   if (argc == 1) {
     api_checks();
+#ifdef QUICKWEBP_NATIVE
+    sparse_frames();
+    restore_hidden_rgb();
+#endif
     for (int i = 0; i <= 4; i++) {
       WebPData data = i ? encode(i) : rectangles();
       inspect(&data, NULL, !i);

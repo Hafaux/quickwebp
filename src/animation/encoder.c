@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "animation/mux.h"
+#include "core/patch.h"
 #include "webp/encode.h"
 #include <stdio.h>
 #include <limits.h>
@@ -10,6 +11,8 @@ struct WebPAnimEncoder {
   uint32_t *previous;
   int start, last, finished, lossless;
   size_t added, since_key, bytes;
+  QwPatchHint hint;
+  int reference_mode;
   const char *error;
 };
 
@@ -70,33 +73,45 @@ static WebPEncodingError compress_rect(WebPPicture *p, const WebPConfig *config,
   WebPPictureFree(&view);
   return status;
 }
-/* In a sparse rectangle, unchanged pixels can be represented by transparent
- * black if every changed pixel is opaque. Compare both encodings. */
-static void try_blend(WebPAnimEncoder *e, WebPPicture *p, const WebPConfig *config,
-                      qw_anim_frame *r, WebPMemoryWriter *best) {
+static WebPEncodingError replacement(WebPPicture *p, WebPConfig *c, qw_anim_frame r,
+                                     int mixed, WebPMemoryWriter *best) {
+  WebPEncodingError code = compress_rect(p, c, r, best);
+  if (code == VP8_ENC_OK && mixed) {
+    WebPMemoryWriter other;
+    WebPMemoryWriterInit(&other);
+    WebPConfig alt = *c;
+    alt.lossless = !c->lossless;
+    if (compress_rect(p, &alt, r, &other) == VP8_ENC_OK && other.size < best->size) {
+      WebPMemoryWriterClear(best);
+      *best = other;
+      *c = alt;
+    } else
+      WebPMemoryWriterClear(&other);
+  }
+  return code;
+}
+
+/* Sparse opaque edits can use transparent black to preserve the background.
+ * The patch is optional. Leave the writer empty if it can't be encoded. */
+static int compress_patch(WebPAnimEncoder *e, WebPPicture *p, const WebPConfig *config,
+                           const qw_anim_frame *r, int minimum, WebPMemoryWriter *out) {
   WebPPicture patch;
-  if (!WebPPictureInit(&patch)) return;
+  if (!WebPPictureInit(&patch)) return 0;
   patch.width = r->width;
   patch.height = r->height;
   patch.use_argb = 1;
-  if (!WebPPictureAlloc(&patch)) return;
+  if (!WebPPictureAlloc(&patch)) return 0;
   const uint32_t *src = p->argb + (ptrdiff_t)r->y * p->argb_stride + r->x;
   const uint32_t *prev = e->previous + r->y * p->width + r->x;
-  if (!qw_blend_patch((const uint8_t *)src, 4u * p->argb_stride, (const uint8_t *)prev,
-                      4u * p->width, r->width, r->height, (uint8_t *)patch.argb))
-    goto done;
-  WebPMemoryWriter alternate;
-  WebPMemoryWriterInit(&alternate);
-  qw_anim_frame local = {.width = r->width, .height = r->height};
-  if (compress_rect(&patch, config, local, &alternate) == VP8_ENC_OK &&
-      alternate.size < best->size) {
-    WebPMemoryWriterClear(best);
-    *best = alternate;
-    r->replace = 0;
-  } else
-    WebPMemoryWriterClear(&alternate);
-done:
+  int unchanged = qw_blend_patch((const uint8_t *)src, (ptrdiff_t)p->argb_stride * 4,
+                                 (const uint8_t *)prev, 4u * p->width, r->width, r->height,
+                                 (uint8_t *)patch.argb, minimum);
+  if (unchanged) {
+    qw_anim_frame local = {.width = r->width, .height = r->height};
+    if (compress_rect(&patch, config, local, out) != VP8_ENC_OK) WebPMemoryWriterClear(out);
+  }
   WebPPictureFree(&patch);
+  return unchanged;
 }
 
 /* Equal frames share an ANMF until its 24-bit duration would overflow.
@@ -162,9 +177,16 @@ int WebPAnimEncoderAdd(WebPAnimEncoder *e, WebPPicture *p, int timestamp,
   if (!e->previous) e->previous = malloc(4u * w * h);
   if (!e->previous)
     return fail(e, p, VP8_ENC_ERROR_OUT_OF_MEMORY, "Cannot allocate reference frame");
+  /* A source-frame comparison cannot recover quantized or cleared pixels.
+   * Refresh the whole canvas before relying on a different lossless mode,
+   * even when two consecutive input frames are identical. */
+  const int mode = c.lossless && c.near_lossless == 100 && !e->options.allow_mixed
+                       ? 1 + c.exact : 0;
   int key = !n || e->since_key + 1 >= (size_t)e->options.kmax ||
-            (!e->lossless && c.lossless && !e->options.allow_mixed) || p->argb_stride < 0;
-  qw_anim_frame r = qw_difference((const uint8_t *)p->argb, (size_t)p->argb_stride * 4,
+            (!e->lossless && c.lossless && !e->options.allow_mixed) ||
+            (mode && mode != e->reference_mode);
+  const ptrdiff_t stride = (ptrdiff_t)p->argb_stride * 4;
+  qw_anim_frame r = qw_difference((const uint8_t *)p->argb, stride,
                                   key ? NULL : (const uint8_t *)e->previous, w, h);
   if (!r.width) {
     if (!extend(e, (int)elapsed))
@@ -179,26 +201,40 @@ int WebPAnimEncoderAdd(WebPAnimEncoder *e, WebPPicture *p, int timestamp,
     r = (qw_anim_frame){.width = w, .height = h, .replace = 1};
     key = 1;
   }
-  WebPMemoryWriter best;
+  const int area = r.width * r.height;
+  const int sparse = mode && !key && !e->options.minimize_size && !c.low_memory &&
+                     c.method <= 4 && c.quality < 90 && area >= 4096 &&
+                     !p->progress_hook && !p->stats && !p->extra_info;
+  const int first = sparse && qw_try_patch_first(&e->hint, &r, c.method);
+  const int minimum = qw_sparse_minimum(area);
+  QwPatchHint next = {0};
+  WebPMemoryWriter best, patch;
   WebPMemoryWriterInit(&best);
-  WebPEncodingError code = compress_rect(p, &c, r, &best);
-  if (code != VP8_ENC_OK) {
-    WebPMemoryWriterClear(&best);
-    return fail(e, p, code, "Cannot encode frame");
-  }
-  if (e->options.allow_mixed) {
-    WebPMemoryWriter other;
-    WebPMemoryWriterInit(&other);
-    WebPConfig alt = c;
-    alt.lossless = !c.lossless;
-    if (compress_rect(p, &alt, r, &other) == VP8_ENC_OK && other.size < best.size) {
+  WebPMemoryWriterInit(&patch);
+  int unchanged = first ? compress_patch(e, p, &c, &r, minimum, &patch) : 0;
+  if (first && patch.size <= UINT32_MAX - e->bytes &&
+      qw_reuse_patch(&e->hint, &r, unchanged, patch.size, &next)) {
+    best = patch;
+    r.replace = 0;
+  } else {
+    WebPEncodingError code = replacement(p, &c, r, e->options.allow_mixed, &best);
+    if (code != VP8_ENC_OK) {
       WebPMemoryWriterClear(&best);
-      best = other;
-      c = alt;
+      WebPMemoryWriterClear(&patch);
+      return fail(e, p, code, "Cannot encode frame");
+    }
+    if (!key && e->options.minimize_size)
+      compress_patch(e, p, &c, &r, 1, &patch);
+    else if (sparse && !first && best.size > 128)
+      unchanged = compress_patch(e, p, &c, &r, minimum, &patch);
+    if (patch.size && patch.size < best.size) {
+      if (sparse) next = qw_measure_patch(&r, c.method, unchanged, patch.size, best.size);
+      WebPMemoryWriterClear(&best);
+      best = patch;
+      r.replace = 0;
     } else
-      WebPMemoryWriterClear(&other);
+      WebPMemoryWriterClear(&patch);
   }
-  if (!key && e->options.minimize_size) try_blend(e, p, &c, &r, &best);
   if (best.size > UINT32_MAX - e->bytes) {
     WebPMemoryWriterClear(&best);
     return fail(e, p, VP8_ENC_ERROR_FILE_TOO_BIG, "File exceeds RIFF limit");
@@ -224,12 +260,13 @@ int WebPAnimEncoderAdd(WebPAnimEncoder *e, WebPPicture *p, int timestamp,
                 "Cannot store frame");
   }
   if (!n) e->start = timestamp;
-  for (int y = 0; y < h; y++)
-    memcpy(e->previous + y * w, p->argb + (ptrdiff_t)y * p->argb_stride, 4u * w);
+  qw_update_reference((uint8_t *)e->previous, w, (const uint8_t *)p->argb, stride, &r);
   e->added++;
   e->last = timestamp;
   e->since_key = key ? 0 : e->since_key + 1;
   e->lossless = c.lossless;
+  e->reference_mode = mode;
+  e->hint = next;
   e->finished = 0;
   e->bytes += f.bitstream.size;
   if (e->options.verbose)
