@@ -449,6 +449,9 @@ static int plan(Band *b, const qw_workspace *mem, int workers, size_t bytes, int
 #endif
   b->fused = parts >= 4 || (jobs == 1 && !b->paired) || lean;
   b->capacity = qw_min(rows, (b->fused ? 24576 : 8192) / b->cols);
+  /* A single reader needs no room for workers to run ahead. Keep its
+   * planes near half a MiB, with a few rows to amortize each carry. */
+  if (jobs == 1 && b->fused) b->capacity = qw_min(b->capacity, qw_max(4, 1024 / b->cols));
   if (mem && mem->budget) {
     while (b->capacity > 1 && !affordable(mem, space_needed(b)))
       b->capacity = (b->capacity + 1) / 2;

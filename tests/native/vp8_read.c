@@ -92,6 +92,15 @@ static void check_prefix(void) {
               assert(n == ref && !memcmp(fast, slow, sizeof(slow)));
               assert(a.range == b.range && a.value == b.value);
               assert(a.bits == b.bits && a.next == b.next && !a.error && !b.error);
+              /* The final code inside EOB still works with only the
+               * interval byte left and no refill available. */
+              if (!i && j) {
+                a = b = (Range){pad, pad, code, w, 0, 0};
+                assert(read_coeff(&a, &fmt, 1, fast, q, 15, ctx) == 15);
+                assert(read_slow(&b, fmt.prob[1], slow, q, 15, ctx, 0) == 15);
+                assert(a.range == b.range && a.value == b.value && a.bits == b.bits);
+                assert(a.next == pad && b.next == pad && !a.error && !b.error);
+              }
             }
           }
         }

@@ -6,6 +6,7 @@
 #include <stdint.h>
 #include <string.h>
 #include "core/parallel.h"
+#include "read_output.h"
 
 enum { PREDICT, CROSS_COLOR, ADD_GREEN, INDEX };
 
@@ -30,7 +31,7 @@ static inline uint32_t pixel32(uint8x8_t c) {
  * the same selection, or are constant. No horizontal reduction needed. */
 enum { GRAY_SELECT = 14 };
 
-static inline uint8x8_t predict(unsigned mode, uint8x8_t l, const uint32_t *above) {
+static inline uint8x8_t predict(unsigned mode, uint8x8_t l, const QwPixel *above) {
   uint8x8_t t = channels(*above);
   uint8x8_t corner = channels(above[-1]);
   /* The next column can still be in progress during tiled Select. */
@@ -81,7 +82,7 @@ static inline uint8x8_t predict(unsigned mode, uint8x8_t l, const uint32_t *abov
   }
 }
 
-static inline void prefix_row(uint32_t *p, int n, uint32_t previous) {
+static inline void prefix_row(QwPixel *p, int n, uint32_t previous) {
   /* Four independent byte sums per pixel, four pixels per iteration. */
   uint8x16_t zero = vdupq_n_u8(0);
   uint8x16_t carry = vreinterpretq_u8_u32(vdupq_n_u32(previous));
@@ -98,9 +99,9 @@ static inline void prefix_row(uint32_t *p, int n, uint32_t previous) {
   for (; x < n; ++x) p[x] = previous = add_pixel(previous, p[x]);
 }
 
-static inline int all_zero(const uint32_t *p, int width);
+static inline int all_zero(const QwPixel *p, int width);
 
-static inline void predict_run(uint32_t *row, int w, int x, int end, unsigned m) {
+static inline void predict_run(QwPixel *row, int w, int x, int end, unsigned m) {
   /* Both Select and the clamped gradient reduce to the top value
    * when the left pixel matches the top-left neighbor. */
   if ((m == 11 || m == 12) && end - x >= 16 && row[x - 1] == row[x - 1 - w] &&
@@ -113,7 +114,7 @@ static inline void predict_run(uint32_t *row, int w, int x, int end, unsigned m)
     return;
   }
   if (m <= 4 || m == 8 || m == 9) {
-    const uint32_t *ref = row + x - w;
+    const QwPixel *ref = row + x - w;
     if (m == 3 || m == 9) ++ref;
     if (m == 4 || m == 8) --ref;
     for (; x + 4 <= end; x += 4, ref += 4) {
@@ -179,7 +180,7 @@ static inline uint32x4_t distance4(uint8x16_t a, uint8x16_t b) {
  * so each bottom lane can pass its previous value to the next vector. */
 enum { DIAGS = 3, SELECT_CHUNK = 64 };
 
-static inline int skip_diagonal(uint32_t *p, int w, int vectors,
+static inline int skip_diagonal(QwPixel *p, int w, int vectors,
                                 uint32x4_t *left, uint32x4_t *corner) {
   uint32x4_t diff = vdupq_n_u32(0);
   for (int i = 0; i < vectors; ++i)
@@ -191,7 +192,7 @@ static inline int skip_diagonal(uint32_t *p, int w, int vectors,
    * preceding row. With a matching top-left and no deltas, Select
    * resolves to the top without computing channel distances. */
   for (int r = 0; r < 4 * vectors; ++r) {
-    uint32_t *q = p + r * (w - 1);
+    QwPixel *q = p + r * (w - 1);
     memcpy(q, q - w, SELECT_CHUNK * 4);
   }
   /* The skew at the new edge selects successive top-row pixels
@@ -203,13 +204,13 @@ static inline int skip_diagonal(uint32_t *p, int w, int vectors,
   return 1;
 }
 
-static inline __attribute__((always_inline)) void select_band(uint32_t *base, int w,
+static inline __attribute__((always_inline)) void select_band(QwPixel *base, int w,
                                                               int length, int vectors,
                                                               int left_edge) {
   const int rows = 4 * vectors;
   uint32_t a[4 * DIAGS], b[4 * DIAGS];
   for (int r = 0; r < rows; ++r) {
-    uint32_t *line = base + r * w;
+    QwPixel *line = base + r * w;
     if (left_edge) line[0] = add_pixel(line[0], line[-w]);
     predict_run(line, w, 1, rows - r, 11);
     a[r] = line[rows - 1 - r];
@@ -257,7 +258,7 @@ static inline __attribute__((always_inline)) void select_band(uint32_t *base, in
   for (int r = 0; r < rows; ++r) predict_run(base + r * w, w, x - r, length, 11);
 }
 
-static inline int all_zero(const uint32_t *p, int width) {
+static inline int all_zero(const QwPixel *p, int width) {
   if (p[0] || p[width / 2] || p[width - 1]) return 0;
   uint32x4_t bits = vdupq_n_u32(0);
   int x = 0;
@@ -273,13 +274,13 @@ static inline int all_zero(const uint32_t *p, int width) {
   return 1;
 }
 
-static void prediction(uint32_t *p, const Transform *t, int first, int height) {
+static void prediction(QwPixel *p, const Transform *t, int first, int height) {
   const int w = t->width;
   if (!first) prefix_row(p, w, 0xff000000);
   int y = !first;
   if (t->uniform == 11 && w >= 4 * DIAGS + 4) {
     while (y + 4 * DIAGS <= height) {
-      uint32_t *row = p + y * w;
+      QwPixel *row = p + y * w;
       /* On a zero row the left value equals the top-left at every
        * step, so Select always chooses the top pixel. */
       if (all_zero(row, w)) {
@@ -292,7 +293,7 @@ static void prediction(uint32_t *p, const Transform *t, int first, int height) {
     }
   }
   for (; y < height; ++y) {
-    uint32_t *row = p + y * w;
+    QwPixel *row = p + y * w;
     if (t->uniform == 11 && all_zero(row, w)) {
       memcpy(row, row - w, (size_t)w * 4);
       continue;
@@ -340,7 +341,7 @@ static inline uint32_t plus_green(uint32_t p) {
 }
 
 /* `out` may start at or after `in` in the same buffer. */
-static void expand_indices(uint32_t *out, const uint32_t *in, const Transform *t) {
+static void expand_indices(QwPixel *out, const QwPixel *in, const Transform *t) {
   const int bits = 8 >> t->scale;
   const unsigned bundle = (1u << t->scale) - 1;
   for (int x = t->width - 1; x >= 0; --x) {
@@ -353,12 +354,12 @@ static inline uint32_t red_blue(uint32_t p) {
   return (p & 0xff00ff00u) | ((p & 255) << 16) | ((p >> 16) & 255);
 }
 
-static void cross_rows(uint32_t *p, const Transform *t, int first, int h) {
+static void cross_rows(QwPixel *p, const Transform *t, int first, int h) {
   const int width = t->width;
   for (int y = 0; y < h; ++y) {
     const uint32_t *map = t->values + ((y + first) >> t->scale) * t->pitch;
     for (int x = 0; x < width; ++x) {
-      uint32_t *v = p + y * width + x;
+      QwPixel *v = p + y * width + x;
       uint32_t coeff = map[x >> t->scale];
       if (!(coeff & 0xffffffu)) {
         x |= (1 << t->scale) - 1; /* Identity transform for the entire tile. */

@@ -17,7 +17,8 @@
 static qw_status image(Bits *b, qw_workspace *m, int workers, int width, int height,
                         View *view) {
   Stream stream = {.width = width, .height = height};
-  uint32_t *pixels = NULL;
+  QwPixel *pixels = NULL;
+  int direct = 0;
   int full_width = view->count ? view->transforms->width : width;
   int pitch = view->count && view->transforms->type == INDEX ? width : full_width;
   size_t bytes = (size_t)pitch * height * 4;
@@ -30,7 +31,13 @@ static qw_status image(Bits *b, qw_workspace *m, int workers, int width, int hei
     if (rc != QW_ERR_UNSUPPORTED) goto done;
   }
 #endif
-  pixels = qw_scratch(m, bytes);
+  /* Lossless pixels can use aligned contiguous output for scratch. */
+  direct = !alpha_only(view) && view->stride == (size_t)full_width * 4 &&
+           (uintptr_t)view->dst % _Alignof(QwPixel) == 0;
+  /* Right-align bundled indices. Each word consumed produces at least
+   * one pixel, so forward palette expansion cannot overtake the input. */
+  pixels = direct ? (QwPixel *)view->dst + (full_width - pitch) * height
+                  : qw_scratch(m, bytes);
   if (!pixels) {
     rc = QW_ERR_OUT_OF_MEMORY;
     goto done;
@@ -61,7 +68,7 @@ done:
   stream_free(m, &stream);
   if (pixels) {
     if (rc == QW_OK && !view->emitted) restore(view, pixels, full_width, height, m);
-    qw_drop(m, pixels);
+    if (!direct) qw_drop(m, pixels);
   }
   return rc;
 }

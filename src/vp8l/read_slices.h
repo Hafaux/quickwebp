@@ -16,7 +16,7 @@ static inline Entry green_symbol(const Group *g, uint64_t word) {
 
 typedef struct {
   size_t first, end;
-  uint32_t *pixels;
+  QwPixel *pixels;
   int count, events;
 } Slice;
 
@@ -54,7 +54,7 @@ static inline __attribute__((always_inline)) void read_slice(const Bits *b, cons
   part->count = -1;
   uint64_t word = look(b, at);
   int i = 0, pending = cap, ready = 0;
-  uint32_t *out = part->pixels;
+  QwPixel *out = part->pixels;
   while (at < until) {
     if (i >= pending) return;
     Entry e;
@@ -112,7 +112,7 @@ typedef struct {
   const Bits *bits;
   const Stream *stream;
   Slice *parts;
-  uint32_t *storage, *output;
+  QwPixel *storage, *output;
   size_t span;
   int cap, jobs;
 } SliceJob;
@@ -136,7 +136,7 @@ static void read_range(void *opaque, size_t j) {
     read_slice(b, task->stream, part, cap, from, end, 0);
 }
 
-static int split_stream(Bits *b, const Stream *s, uint32_t *pixels, qw_workspace *m, int workers) {
+static int split_stream(Bits *b, const Stream *s, QwPixel *pixels, qw_workspace *m, int workers) {
   const int total = s->width * s->height;
   if (s->count != 1 || s->octets || s->cache || !s->groups->tree[GREEN].depth ||
       workers < 2 || total < 49152 || b->end - b->bit < 131072)
@@ -151,7 +151,7 @@ static int split_stream(Bits *b, const Stream *s, uint32_t *pixels, qw_workspace
   const int cap = (total > (1 << 24) ? 5 * mean / 2 : 3 * mean) + 128;
   size_t bytes = (size_t)(jobs - 1) * cap * sizeof(uint32_t);
   if (bytes > ((size_t)256 << 20)) return 0;
-  uint32_t *storage = accelerator(m, bytes);
+  QwPixel *storage = accelerator(m, bytes);
   if (!storage) return 0;
   Slice parts[QW_MAX_WORKERS];
   SliceJob task = {b, s, parts, storage, pixels, span, cap, jobs};

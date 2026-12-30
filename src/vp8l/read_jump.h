@@ -224,14 +224,14 @@ static inline __attribute__((always_inline)) Entry finish_pixel(
   return (Entry){n, v};
 }
 
-static inline void put_greens(uint32_t *p, const Group *g, Entry e) {
+static inline void put_greens(QwPixel *p, const Group *g, Entry e) {
   const uint8x16_t expand = {16, 0, 16, 16, 16, 1, 16, 16, 16, 2, 16, 16, 16, 3, 16, 16};
   uint8x16_t packed = vreinterpretq_u8_u32(vdupq_n_u32(e.value));
   uint8x16_t greens = vqtbl1q_u8(packed, expand);
   vst1q_u32(p, vorrq_u32(vdupq_n_u32(g->fixed), vreinterpretq_u32_u8(greens)));
 }
 
-static inline int green_run(const Bits *b, size_t *at, const Group *g, uint32_t *p, int i,
+static inline int green_run(const Bits *b, size_t *at, const Group *g, QwPixel *p, int i,
                             int stop, int total, int width, int octets) {
   size_t bit = *at;
   uint64_t word = look(b, bit);
@@ -286,7 +286,7 @@ static inline int green_run(const Bits *b, size_t *at, const Group *g, uint32_t 
 }
 
 static __attribute__((noinline)) int decode_span(Bits *restrict b, const Stream *restrict s,
-                                                 uint32_t *restrict pixels, int begin,
+                                                 QwPixel *restrict pixels, int begin,
                                                  int goal) {
   const int cached = s->cache != NULL;
   size_t at = b->bit;

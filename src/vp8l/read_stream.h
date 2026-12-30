@@ -56,8 +56,8 @@ static inline unsigned read_distance(const Bits *b, size_t *at, const Code *code
   return qw_back_pixels(expand_number(d >> 8, word >> (d & 255), at), width);
 }
 
-static __attribute__((noinline)) void repeat_pixels(uint32_t *p, int dist, int count) {
-  const uint32_t *q = p - dist;
+static __attribute__((noinline)) void repeat_pixels(QwPixel *p, int dist, int count) {
+  const QwPixel *q = p - dist;
   if (dist >= count) {
     memcpy(p, q, (size_t)count * 4);
   } else if (dist == 1) {
@@ -74,7 +74,7 @@ static inline void remember(const Stream *s, uint32_t v) {
 
 /* Decodes from pixel `*done` on. After an error `b` and `*done` are at the start of the symbol
  * that caused it, so decoding can continue once there is more data. */
-static qw_status unpack(Bits *b, const Stream *s, uint32_t *pixels, int *done) {
+static qw_status unpack(Bits *b, const Stream *s, QwPixel *pixels, int *done) {
   size_t at = b->bit;
   int i = *done, total = s->width * s->height;
   while (i < total) {

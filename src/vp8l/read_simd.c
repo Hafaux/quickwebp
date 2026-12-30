@@ -7,7 +7,7 @@
 
 #ifndef QUICKWEBP_NO_LOSSY
 /* Narrow the green byte of each BGRA word to a contiguous mask. */
-static inline void mask_row(const uint32_t *src, uint8_t *dst, int w) {
+static inline void mask_row(const QwPixel *src, uint8_t *dst, int w) {
   int x = 0;
 #if defined(__AVX2__)
   const __m256i gather =
@@ -45,7 +45,7 @@ static inline void mask_row(const uint32_t *src, uint8_t *dst, int w) {
 #endif
 
 #ifndef QUICKWEBP_NO_LOSSLESS
-static inline void color_row(const uint32_t *src, uint8_t *dst, const uint8_t *above, int w,
+static inline void color_row(const QwPixel *src, uint8_t *dst, const uint8_t *above, int w,
                              int green) {
   int x = 0;
 #if defined(__AVX2__)
@@ -98,7 +98,7 @@ static inline void color_row(const uint32_t *src, uint8_t *dst, const uint8_t *a
 }
 #endif
 
-void qw_read_pixels(const uint32_t *p, int width, int height, uint8_t *dst, size_t stride,
+void qw_read_pixels(const QwPixel *p, int width, int height, uint8_t *dst, size_t stride,
                     int alpha, int green, int top) {
 #ifdef QUICKWEBP_NO_LOSSY
   (void)alpha;
@@ -108,7 +108,7 @@ void qw_read_pixels(const uint32_t *p, int width, int height, uint8_t *dst, size
   (void)top;
 #endif
   for (int y = 0; y < height; ++y) {
-    const uint32_t *src = p + y * width;
+    const QwPixel *src = p + y * width;
     uint8_t *row = dst + y * stride;
 #ifndef QUICKWEBP_NO_LOSSY
 #ifndef QUICKWEBP_NO_LOSSLESS

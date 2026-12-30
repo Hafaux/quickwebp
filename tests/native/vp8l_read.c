@@ -16,7 +16,7 @@
 enum { W = 769, H = 257, STRIDE = 4 * W + 7 };
 static uint8_t input[1 << 20], expected[STRIDE * H];
 #ifndef QUICKWEBP_NO_LOSSLESS
-static uint8_t actual[STRIDE * H];
+static _Alignas(uint32_t) uint8_t actual[STRIDE * H];
 #endif
 #ifndef QUICKWEBP_NO_LOSSY
 static uint8_t mask[W * H];
@@ -70,6 +70,15 @@ static void check(void) {
     memset(actual, 0xd7, sizeof(actual));
     assert(qw_vp8l_read(&mem, workers, &frame, actual, STRIDE) == QW_OK);
     assert(!memcmp(expected, actual, sizeof(actual)));
+    /* A tightly packed surface can double as the residual history.
+     * Exercise both aligned storage and an unaligned byte buffer. */
+    const int offset = path == 2, row = 4 * frame.width;
+    memset(actual, 0xc3, sizeof(actual));
+    assert(qw_vp8l_read(&mem, workers, &frame, actual + offset, row) == QW_OK);
+    if (offset) assert(actual[0] == 0xc3);
+    for (int y = 0; y < frame.height; ++y)
+      assert(!memcmp(actual + offset + y * row, pixel(0, y), row));
+    assert(actual[offset + frame.height * row] == 0xc3);
 #endif
 #ifndef QUICKWEBP_NO_LOSSY
     memset(mask, 0xc3, sizeof(mask));
@@ -101,9 +110,27 @@ static void bounded_mask(void) {
 #endif
 }
 
+/* Restrict the workspace to less than even one eighth of an RGBA
+ * image. Both raw residuals and bundled indices can use the output. */
+static void bounded_rgba(size_t budget) {
+#ifndef QUICKWEBP_NO_LOSSLESS
+  qw_workspace small;
+  qw_workspace_init(&small, 0);
+  small.budget = budget;
+  for (int workers = 1; workers <= 4; workers *= 4) {
+    memset(actual, 0xc3, sizeof(actual));
+    assert(qw_vp8l_read(&small, workers, &frame, actual, W * 4) == QW_OK);
+    assert(!small.allocated && !small.exceeded);
+    for (int y = 0; y < H; ++y) assert(!memcmp(actual + y * W * 4, pixel(0, y), W * 4));
+    assert(actual[W * H * 4] == 0xc3);
+  }
+#endif
+}
+
 static void expect_error(qw_status status) {
 #ifndef QUICKWEBP_NO_LOSSLESS
   assert(qw_vp8l_read(&mem, 16, &frame, actual, STRIDE) == status);
+  assert(qw_vp8l_read(&mem, 1, &frame, actual, 4 * frame.width) == status);
 #endif
 #ifndef QUICKWEBP_NO_LOSSY
   assert(qw_vp8l_mask(&mem, 16, input + 5, frame.size - 5, mask, frame.width, frame.height) ==
@@ -281,6 +308,7 @@ static void green_copies(void) {
   }
   check();
   bounded_mask();
+  bounded_rgba(32768);
   --frame.size;
   reject();
   ++frame.size;
@@ -311,6 +339,53 @@ static void binary_indices(void) {
   }
   check();
   bounded_mask();
+  bounded_rgba(32768);
+}
+
+/* Top prediction changes the green residuals that later copies need.
+ * The cache forces pipelined decoding. Exercise both short history and
+ * a copy from halfway across the image, including a tight budget. */
+static void prediction_history(int prefix) {
+  begin(W, H);
+  put(1 | (3 << 3), 6); /* Predictor with 32-pixel tiles. */
+  put(0, 1);
+  fixed(0, 2, 0, 255);
+  put(2, 2);
+  put(1, 4);
+  put(0, 1);
+  uint8_t lengths[260] = {0};
+  lengths[9] = lengths[242] = lengths[258] = lengths[259] = 2;
+  normal(lengths, 260);
+  for (int j = 0; j < 3; ++j) simple(0, -1);
+  simple(prefix, -1);
+  const int bits = prefix / 2 - 1;
+  const int distance = (3 << bits) - 120;
+  for (int i = 0; i < W * H;) {
+    if (i >= distance && i + 3 <= W * H && !(i % 5)) {
+      put(1, 2); /* Three pixels at the maximum distance for this prefix. */
+      put((1 << bits) - 1, bits);
+      for (int j = 0; j < 3; ++j, ++i) {
+        int from = i - distance;
+        pixel(i % W, i / W)[1] = pixel(from % W, from / W)[1];
+      }
+    } else {
+      int bit = i % 11 < 4;
+      put(bit << 1, 2);
+      pixel(i % W, i / W)[1] = bit ? 242 : 9;
+      ++i;
+    }
+  }
+  for (int y = 0; y < H; ++y)
+    for (int x = 0; x < W; ++x) {
+      uint8_t *v = pixel(x, y);
+      v[0] = v[2] = 0;
+      v[1] += y ? pixel(x, y - 1)[1] : x ? pixel(x - 1, y)[1] : 0;
+      v[3] = 255;
+    }
+  check();
+  bounded_rgba(96 << 10);
+  --frame.size;
+  reject();
 }
 
 static void green_cache(int bits) {
@@ -844,6 +919,8 @@ int main(void) {
   almost_bytes();
   green_copies();
   binary_indices();
+  prediction_history(24);
+  prediction_history(32);
   green_cache(1);
   green_cache(10);
   restart_cache();

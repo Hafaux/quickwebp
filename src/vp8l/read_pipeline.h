@@ -23,7 +23,7 @@ typedef struct {
 typedef struct {
   PredictionProgress ready[SELECT_JOBS];
   atomic_int started;
-  uint32_t *pixels;
+  QwPixel *pixels;
   const View *view;
   int width, height, jobs;
 } PredictionJob;
@@ -38,7 +38,7 @@ static void predict_strip(void *opaque, size_t task) {
   const int unit = SELECT_ROWS, bands = (height - 1) / unit;
   int begin = 1 + (bands * j / job->jobs) * unit;
   int end = j + 1 == job->jobs ? height : 1 + (bands * (j + 1) / job->jobs) * unit;
-  uint32_t *p = job->pixels;
+  QwPixel *p = job->pixels;
   for (int x = 0; x < width;) {
     int stop = x + SELECT_TILE;
     if (stop + unit + 4 > width) stop = width;
@@ -53,13 +53,13 @@ static void predict_strip(void *opaque, size_t task) {
     }
     int y = begin;
     for (; y + unit <= end; y += unit) {
-      uint32_t *row = p + y * width;
+      QwPixel *row = p + y * width;
       /* Later tiles include one already predicted column as a seed. */
       int start = x ? x - 1 : 0;
       select_band(row + start, width, stop - start, DIAGS, !x);
     }
     for (; y < end; ++y) {
-      uint32_t *row = p + y * width;
+      QwPixel *row = p + y * width;
       if (!x) row[0] = add_pixel(row[0], row[-width]);
       predict_run(row, width, x ? x : 1, stop, 11);
     }
@@ -67,35 +67,60 @@ static void predict_strip(void *opaque, size_t task) {
     x = stop;
   }
   if (!j) begin = 0; /* The first job also emits the initial prefix row. */
+  /* The next job can still be reading our final row. */
+  if (j + 1 < job->jobs) --end;
   output_rows(p + begin * width, width, begin, end - begin, job->view,
               job->view->count == 2, 0);
 }
 
-static void parallel_predict(uint32_t *p, View *view, int w, int h, int workers) {
+static void parallel_predict(QwPixel *p, View *view, int w, int h, int workers) {
   const int jobs = qw_min(workers, qw_min(SELECT_JOBS, (h - 1) / (3 * SELECT_ROWS)));
   PredictionJob task = {.pixels = p, .view = view, .width = w, .height = h, .jobs = jobs};
   atomic_init(&task.started, 0);
   for (int j = 0; j < jobs; ++j) atomic_init(&task.ready[j].columns, 0);
   prefix_row(p, w, 0xff000000);
   qw_parallel(jobs, &task, predict_strip);
+  for (int j = 1; j < jobs; ++j) {
+    int y = ((h - 1) / SELECT_ROWS * j / jobs) * SELECT_ROWS;
+    output_rows(p + y * w, w, y, 1, view, view->count == 2, 0);
+  }
   view->emitted = 1;
 }
 
 typedef struct {
   Bits *bits;
   const Stream *stream;
-  uint32_t *pixels, *buf;
+  QwPixel *pixels, *buf;
   const View *view;
-  int step;
+  int step, lag;
   atomic_int started, ready;
 } Pipeline;
+
+/* The 120 plane offsets reach at most seven rows plus eight pixels.
+ * Larger distances use a prefix and up to 18 extra bits. Bound the
+ * history conservatively for groups with a second lookup level. */
+static int history_rows(const Stream *s) {
+  unsigned max_code = 0;
+  for (int i = 0; i < s->count; ++i) {
+    const Code *d = s->groups[i].tree + DISTANCE;
+    if (d->depth > ROOT) {
+      max_code = 39;
+      break;
+    }
+    for (unsigned j = 0; j <= d->mask; ++j)
+      if ((d->table[j] >> 8) > max_code) max_code = d->table[j] >> 8;
+  }
+  size_t bits = 0;
+  int distance = (int)expand_number(max_code, ~UINT64_C(0), &bits) - 120;
+  return (qw_max(7 * s->width + 8, distance) + s->width - 1) / s->width;
+}
 
 static void pipeline_run(void *opaque, size_t job) {
   Pipeline *task = opaque;
   Bits *b = task->bits;
   const Stream *s = task->stream;
   const View *view = task->view;
-  uint32_t *p = task->pixels, *buf = task->buf;
+  QwPixel *p = task->pixels, *buf = task->buf;
   const int step = task->step, w = s->width, h = s->height;
   const Transform *t = view->transforms;
   const int n = view->count, green = n > 0 && t[0].type == ADD_GREEN;
@@ -113,7 +138,10 @@ static void pipeline_run(void *opaque, size_t job) {
         atomic_store_explicit(&task->ready, -1, memory_order_release);
         return;
       }
-      atomic_store_explicit(&task->ready, target, memory_order_release);
+      /* Until the last batch, keep the full back-reference window
+       * untouched when output shares storage with residuals. */
+      int ready = target == h ? h : qw_max(0, target - task->lag);
+      atomic_store_explicit(&task->ready, ready, memory_order_release);
     } else {
       int complete;
       while ((complete = atomic_load_explicit(&task->ready, memory_order_acquire)) < target) {
@@ -141,7 +169,7 @@ static void pipeline_run(void *opaque, size_t job) {
 
 #endif
 
-static qw_status decode_accel(Bits *b, const Stream *s, uint32_t *p, View *view, qw_workspace *m,
+static qw_status decode_accel(Bits *b, const Stream *s, QwPixel *p, View *view, qw_workspace *m,
                                int workers) {
   const int w = s->width, h = s->height, total = w * h;
 #ifdef QUICKWEBP_NO_THREADS
@@ -162,15 +190,20 @@ static qw_status decode_accel(Bits *b, const Stream *s, uint32_t *p, View *view,
     for (int j = 0; j < n; ++j)
       if (t[j].type == PREDICT && t[j].uniform == 11)
         step = qw_max(1, step / SELECT_ROWS) * SELECT_ROWS;
-    uint32_t *buf = accelerator(m, (size_t)(step + 2) * w * 4);
+    int lag = (uint8_t *)p == view->dst ? history_rows(s) : 0;
+    QwPixel *buf = accelerator(m, (size_t)(step + 2) * w * 4);
     if (buf) {
+      /* Long copy ranges would serialize the pipeline. Retain separate
+       * history when it allows useful work to overlap. */
+      QwPixel *history = lag * 32 > h ? accelerator(m, (size_t)total * 4) : NULL;
       /* The first worker to start is always the producer. This also
        * works if the thread pool serializes both jobs. */
-      Pipeline task = {
-          .bits = b, .stream = s, .pixels = p, .buf = buf, .view = view, .step = step};
+      Pipeline task = {.bits = b, .stream = s, .pixels = history ? history : p, .buf = buf,
+                       .view = view, .step = step, .lag = history ? 0 : lag};
       atomic_init(&task.started, 0);
       atomic_init(&task.ready, 0);
       qw_parallel(2, &task, pipeline_run);
+      qw_drop(m, history);
       i = atomic_load_explicit(&task.ready, memory_order_relaxed) == h ? total : -1;
       view->emitted = 1;
     }

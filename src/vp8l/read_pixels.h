@@ -3,9 +3,6 @@
 #ifndef QUICKWEBP_READ_PIXELS_H
 #define QUICKWEBP_READ_PIXELS_H
 #include "read_stream.h"
-#ifdef QUICKWEBP_X86_DISPATCH
-#include "read_output.h"
-#endif
 
 typedef struct {
   Transform *transforms;
@@ -28,7 +25,7 @@ static inline int alpha_only(const View *view) {
 #endif
 }
 
-static void output_rows(const uint32_t *p, int w, int first, int h, const View *view,
+static void output_rows(const QwPixel *p, int w, int first, int h, const View *view,
                         int green, int top) {
   uint8_t *dst = view->dst + first * view->stride;
   size_t stride = view->stride;
@@ -38,7 +35,7 @@ static void output_rows(const uint32_t *p, int w, int first, int h, const View *
 #else
   for (int y = 0; y < h; ++y) {
     uint8_t *row = dst + y * stride;
-    const uint32_t *in = p + y * w;
+    const QwPixel *in = p + y * w;
     if (alpha) {
       for (int x = 0; x < w; ++x) row[x] = (uint8_t)(in[x] >> 8);
     } else {
@@ -68,7 +65,7 @@ static void output_rows(const uint32_t *p, int w, int first, int h, const View *
 
 /* A final indexing transform writes directly to the user stride. When
  * pixels are bundled, a byte selects a short sequence of ready colors. */
-static void indexed_output(const View *view, const uint32_t *p, int h, qw_workspace *m) {
+static void indexed_output(const View *view, const QwPixel *p, int h, qw_workspace *m) {
   const Transform *t = view->transforms;
   const int w = t->width, pitch = grid(w, t->scale);
   const int pack = 1 << t->scale, bits = 8 >> t->scale;
@@ -85,7 +82,7 @@ static void indexed_output(const View *view, const uint32_t *p, int h, qw_worksp
   }
   for (int y = 0; y < h; ++y) {
     uint8_t *row = view->dst + y * view->stride;
-    const uint32_t *src = p + y * pitch;
+    const QwPixel *src = p + y * pitch;
     int x = 0;
     if (table) {
       for (; x + pack <= w; x += pack) {
@@ -117,7 +114,7 @@ static void indexed_output(const View *view, const uint32_t *p, int h, qw_worksp
   qw_drop(m, table);
 }
 
-static void restore(const View *view, uint32_t *p, int w, int h, qw_workspace *m) {
+static void restore(const View *view, QwPixel *p, int w, int h, qw_workspace *m) {
   const Transform *transforms = view->transforms;
   int count = view->count;
   int green = count && transforms[0].type == ADD_GREEN;

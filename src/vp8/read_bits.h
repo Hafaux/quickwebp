@@ -77,13 +77,15 @@ static inline __attribute__((always_inline)) int sign_value(Range *r, int value)
   return negative ? -value : value;
 }
 
-static int literal(Range *r, int width) {
+/* Header fields occur once per frame. Share the decision loop across
+ * field widths and the streaming and one-shot readers. */
+static __attribute__((noinline)) int literal(Range *r, int width) {
   int value = 0;
   while (width--) value = 2 * value + decision(r, 128);
   return value;
 }
 
-static int optional_delta(Range *r, int width) {
+static __attribute__((noinline)) int optional_delta(Range *r, int width) {
   if (!decision(r, 128)) return 0;
   const int v = literal(r, width);
   return decision(r, 128) ? -v : v;
@@ -274,8 +276,8 @@ static void coefficient_updates(Range *r, int type, uint8_t prob[264]) {
 /* The first partition must already be present. A streaming reader only
  * knows offsets for the later partitions. Return -1 if their directory is
  * incomplete, 0 for an invalid layout or 1 for a complete header. */
-static int partition_layout(Format *fmt, const qw_frame *frame, size_t total,
-                            size_t *starts, size_t *ends) {
+static __attribute__((cold, noinline)) int
+partition_layout(Format *fmt, const qw_frame *frame, size_t total, size_t *starts, size_t *ends) {
   const uint8_t *p = frame->image;
   if (frame->size < 10 || (p[0] & 25) != 16 || memcmp(p + 3, "\x9d\x01\x2a", 3))
     return 0;
@@ -596,6 +598,20 @@ static inline __attribute__((always_inline)) int read_coeff(
     Range *r, const Format *fmt, int type, int16_t *out, Step q, int pos, int context) {
   if (!fmt->fast[type][0])
     return read_slow(r, fmt->prob[type], out, q, pos, context, type == 0);
+  /* Empty chroma and 16x16-mode blocks are common. The first interval
+   * needs just the high byte, so an EOB can bypass the coefficient loop
+   * even when its wider lookahead would require a refill. */
+  if (r->bits >= 0 && type != 3) {
+    unsigned slot = (context << 7) + r->range - 128;
+    unsigned end = fmt->fast[type][pos]->state[slot].end;
+    if (below(r->value, end, 8)) {
+      unsigned shift = end & 7;
+      r->value <<= shift;
+      r->bits -= (int)shift;
+      r->range = (uint8_t)(end >> 16);
+      return pos;
+    }
+  }
   return read_table(r, fmt, type, out, q, pos, context);
 }
 

@@ -18,7 +18,7 @@ typedef struct {
   const Bits *bits;
   const View *view;
   const uint8_t *map;
-  uint32_t *pixels;
+  QwPixel *pixels;
   uint32_t constant;
   int width, height, step, direct, green, jobs;
 } BytesJob;
@@ -28,7 +28,8 @@ static void read_bytes(void *opaque, size_t job) {
   const Bits *b = task->bits;
   const View *view = task->view;
   const uint8_t *map = task->map;
-  uint32_t *p = task->pixels, constant = task->constant;
+  QwPixel *p = task->pixels;
+  uint32_t constant = task->constant;
   const int width = task->width, height = task->height, total = width * height;
   const int jobs = task->jobs, step = task->step, direct = task->direct, green = task->green;
   const uint8x16_t gather = vld1q_u8(map);
@@ -92,7 +93,7 @@ static void read_bytes(void *opaque, size_t job) {
   }
 }
 
-static qw_status byte_image(Bits *b, const Stream *s, uint32_t *p, View *view, int workers) {
+static qw_status byte_image(Bits *b, const Stream *s, QwPixel *p, View *view, int workers) {
   const Code *c = s->groups->tree;
   int width = s->width, height = s->height, total = width * height;
   int green = view->count == 1 && view->transforms->type == ADD_GREEN;

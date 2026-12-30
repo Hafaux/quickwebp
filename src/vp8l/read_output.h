@@ -7,7 +7,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
-void qw_read_pixels(const uint32_t *p, int width, int height, uint8_t *dst, size_t stride,
+/* The residual words may occupy a caller-supplied array of bytes.
+ * Only aligned, contiguous RGBA output is borrowed for this purpose. */
+typedef uint32_t QwPixel __attribute__((__may_alias__));
+
+void qw_read_pixels(const QwPixel *p, int width, int height, uint8_t *dst, size_t stride,
                     int alpha, int green, int top);
 
 #endif
