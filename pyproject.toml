@@ -4,7 +4,7 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "quickwebp"
-version = "0.7.1"
+version = "0.7.2"
 description = "Lossless and lossy WebP encoding and decoding for RGBA buffers"
 requires-python = ">=3.10"
 readme = "bindings/python/README.md"

@@ -20,7 +20,7 @@
 use core::ffi::{c_char, c_int, c_void};
 use core::marker::{PhantomData, PhantomPinned};
 
-pub const QUICKWEBP_VERSION: &str = "0.7.1";
+pub const QUICKWEBP_VERSION: &str = "0.7.2";
 pub const QW_MAX_WORKERS: c_int = 16;
 pub const QW_MAX_DIMENSION: c_int = 16384;
 pub const QW_LOSSY_MAX_DIMENSION: c_int = 16383;

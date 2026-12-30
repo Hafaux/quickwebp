@@ -9,7 +9,7 @@
 extern "C" {
 #endif
 
-#define QUICKWEBP_VERSION "0.7.1"
+#define QUICKWEBP_VERSION "0.7.2"
 #define QW_MAX_WORKERS 16
 #define QW_MAX_DIMENSION 16384
 #define QW_LOSSY_MAX_DIMENSION 16383
